@@ -7,7 +7,9 @@ if [[ "$(id -u)" == 0 ]]; then
     exit 1
 fi
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/python}"
+REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/python [--rollback-rotation]}"
+MODE="${2:-}"
+[[ "$#" -le 2 && ( -z "$MODE" || "$MODE" == --rollback-rotation ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
 OLD=842a90dc63a52c968fce8cf0d44377e50a521d22
 NEW=6f4a6b7d129905bf842abc11c88653b959a50fa6
@@ -84,3 +86,62 @@ sha256sum -c "$WORK/before-apply.sha256"
     "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" verify "$TARGET" "$GROUP" "$OLD" "$NEW" "$OLD_SHA" "$NEW_SHA"
 )
 echo "S5.2 actual update checks passed; latest receipts and original paths preserved; no service started."
+
+if [[ "$MODE" != --rollback-rotation ]]; then
+    exit 0
+fi
+
+echo "=== S5.3 protect manual and incomplete groups ==="
+(
+    cd "$MAINT"
+    "$REF_PY" -B -m deploy.state_backup create-installation --directory "$TARGET" --destination "$TARGET/backups/manual-S5-3"
+)
+mkdir -m 700 "$TARGET/backups/update-incomplete"
+printf '%s\n' 'Synthetic incomplete group; must not rotate.' > "$TARGET/backups/update-incomplete/keep.txt"
+sha256sum "$TARGET/backups/manual-S5-3/manifest.json" "$TARGET/backups/update-incomplete/keep.txt" > "$WORK/protected.sha256"
+
+previous="$GROUP"
+active_commit="$NEW"
+active_sha="$NEW_SHA"
+expected_commit="$OLD"
+expected_sha="$OLD_SHA"
+for step in 1 2 3; do
+    echo "=== S5.3 actual rollback $step ==="
+    # Add one synthetic acceptance while the current installation is inert.
+    (
+        cd "$WORK/empty"
+        "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" append-next "$TARGET" "$step"
+    )
+    sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" "$TARGET/data/events.sqlite3.lock" "$TARGET/media/"*.jpg > "$WORK/before-rollback.sha256"
+    destination="$TARGET/backups/update-S5-3-$step"
+    args=()
+    # Exercise both full and explicitly partial backups in real maintenance.
+    if [[ "$step" == 2 ]]; then
+        args+=(--without-media)
+    fi
+    PYTHON="$REF_PY" bash "$MAINT/update.sh" --rollback --directory "$TARGET" --source "$previous" --destination "$destination" "${args[@]}"
+    sha256sum -c "$WORK/before-rollback.sha256"
+    sha256sum -c "$WORK/protected.sha256"
+    (
+        cd "$WORK/empty"
+        "$PY" -I -m pip --isolated check
+        "$TARGET/.venv/bin/ucon-trailcam-smtp" --help > "$WORK/rollback-help.txt"
+        grep -q -- '--queue-db' "$WORK/rollback-help.txt"
+        "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" verify-rollback "$TARGET" "$destination" "$active_commit" "$expected_commit" "$active_sha" "$expected_sha" "$step"
+    )
+    previous="$destination"
+    swap="$active_commit"; active_commit="$expected_commit"; expected_commit="$swap"
+    swap="$active_sha"; active_sha="$expected_sha"; expected_sha="$swap"
+done
+
+echo "=== S5.3 final rotation and protected backups ==="
+[[ ! -e "$GROUP" && ! -L "$GROUP" ]]
+for step in 1 2 3; do
+    [[ -f "$TARGET/backups/update-S5-3-$step/rotation.json" ]]
+done
+sha256sum -c "$WORK/protected.sha256"
+(
+    cd "$WORK/empty"
+    "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" verify-rotation "$TARGET"
+)
+echo "S5.3 actual rollback and backup rotation checks passed; five receipts preserved; three sealed groups retained; no service started."

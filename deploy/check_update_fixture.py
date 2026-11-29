@@ -98,6 +98,65 @@ def verify(root,group,old,new,old_sha,new_sha):
     print('Verified old program backup, new installed bundle and rotation seal.')
 
 
+def append_next(root, step):
+    assert step in (1,2,3)
+    queue = root/'data/events.sqlite3'
+    with batch_lock(queue), closing(sqlite3.connect(queue)) as db:
+        assert db.execute('SELECT count(*) FROM deliveries').fetchone() == (step+1,)
+        append(root,db,f'rollback-{step}',(step+2)*100)
+
+
+def expected_receipts(step):
+    return sorted([('first',120),('second',220)] +
+                  [(f'rollback-{i}',(i+2)*100+20) for i in range(1,step+1)])
+
+
+def verify_rollback(root,group,old,new,old_sha,new_sha,step):
+    from importlib import metadata
+    import ucon_trailcam_smtp as package
+    assert step in (1,2,3)
+    assert Path(sys.prefix) == root/'.venv'
+    assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+    assert metadata.version('ucon-trailcam-smtp') == '0.0.0.dev0'
+    info = read_info(root/'install-info.json')[1]
+    assert (info['source_commit'],info['bundle_sha256'],info['directory']) == (new,new_sha,str(root))
+    check_artifact(root/'artifacts/current.zip',info)
+    previous = verify_program(group/'program-backup')
+    assert (previous['source_commit'],previous['bundle_sha256']) == (old,old_sha)
+    partial = step == 2
+    expected = expected_receipts(step)
+    for name in ('state-backup','apply-state'):
+        backup = group/name
+        manifest = verify_backup(backup,allow_without_media=partial)
+        assert manifest['format'] == (2 if partial else 1)
+        assert manifest['event_counts'] == {'sent':step+2}
+        assert receipts(backup/'state/events.sqlite3') == expected
+        assert (backup/'state/media').is_dir() != partial
+    assert receipts(root/'data/events.sqlite3') == expected
+    assert not (group/'failed.json').exists()
+    verified_group(root,group)
+    assert not any((root/'logs').iterdir())
+    assert {p.name for p in (root/'media').iterdir()} == {name+'.jpg' for name,_ in expected}
+    retained = {'manual-S5-3','update-incomplete'} | {f'update-S5-3-{i}' for i in range(1,step+1)}
+    if step < 3:
+        retained.add('update-S5-2')
+    assert {p.name for p in (root/'backups').iterdir()} == retained
+    print(f'Rollback {step}: {len(expected)} receipts preserved; {"partial" if partial else "full"} backup verified.')
+
+
+def verify_rotation(root):
+    backups = root/'backups'
+    assert {p.name for p in backups.iterdir()} == {
+        'manual-S5-3','update-incomplete','update-S5-3-1','update-S5-3-2','update-S5-3-3'}
+    for step in (1,2,3):
+        verified_group(root,backups/f'update-S5-3-{step}')
+    assert verify_backup(backups/'manual-S5-3')['event_counts'] == {'sent':2}
+    assert receipts(backups/'manual-S5-3/state/events.sqlite3') == expected_receipts(0)
+    assert receipts(root/'data/events.sqlite3') == expected_receipts(3)
+    assert (backups/'update-incomplete/keep.txt').read_text() == 'Synthetic incomplete group; must not rotate.\n'
+    print('Rotation verified: oldest completed group removed; three verified groups, manual backup and incomplete group retained.')
+
+
 if __name__ == '__main__':
     action = sys.argv[1]
     root = Path(sys.argv[2]).resolve(strict=True)
@@ -109,5 +168,11 @@ if __name__ == '__main__':
         later(root)
     elif action == 'verify':
         verify(root,Path(sys.argv[3]),*sys.argv[4:])
+    elif action == 'append-next':
+        append_next(root,int(sys.argv[3]))
+    elif action == 'verify-rollback':
+        verify_rollback(root,Path(sys.argv[3]),*sys.argv[4:8],int(sys.argv[8]))
+    elif action == 'verify-rotation':
+        verify_rotation(root)
     else:
         raise ValueError('Unknown fixture action')

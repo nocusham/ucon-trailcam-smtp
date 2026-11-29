@@ -16,7 +16,7 @@ import zipfile
 
 from deploy.install import copy_verified, write_private
 from deploy.release_bundle import WHEEL, verify_bundle
-from deploy.state_backup import BackupError, directory, new_destination, disjoint
+from deploy.state_backup import BackupError, directory, installation_destination
 from deploy.systemd_unit import installation, private
 
 
@@ -66,12 +66,7 @@ def save_program(root, destination, *, bundle=None):
     raw, info = read_info(root/'install-info.json')
     if info['directory'] != str(root):
         raise BackupError('Installation marker mismatch')
-    destination = new_destination(destination)
-    if destination.is_relative_to(root):
-        if destination.parent != root/'backups':
-            raise BackupError('Use a fresh direct child of backups or external directory')
-    else:
-        disjoint(root,destination)
+    destination = installation_destination(root,destination)
     private(destination.parent,os.geteuid(),directory=True,modes=(0o700,))
     if bundle is None:
         private(root/'artifacts',os.geteuid(),directory=True,modes=(0o700,))

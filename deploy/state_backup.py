@@ -300,6 +300,22 @@ def locked_backup(config, state, destination):
         yield counts
 
 
+def installation_destination(root, destination):
+    """Allow direct backups, or one level inside a private update group."""
+    destination = new_destination(destination)
+    backups = root / 'backups'
+    if destination.is_relative_to(root):
+        parent = destination.parent
+        if parent != backups and not (
+                parent.parent == backups and parent.name.startswith('update-')):
+            raise BackupError('Use backups or a private update group or external directory')
+    else:
+        disjoint(root, destination)
+    if destination.parent.stat().st_mode & 0o077:
+        raise BackupError('Backup parent must be private')
+    return destination
+
+
 @contextmanager
 def locked_installation_backup(root, destination, *, include_media=True):
     """Verified backup of a completed installation, with reviewed schema.
@@ -311,11 +327,7 @@ def locked_installation_backup(root, destination, *, include_media=True):
         raise BackupError('Explicit boolean media selection required')
     from deploy.systemd_unit import installation
     root = installation(root, os.geteuid())
-    destination = new_destination(destination)
-    if destination.is_relative_to(root) and destination.parent != root / 'backups':
-        raise BackupError('Use a fresh direct child of backups or an external directory')
-    if destination.parent.stat().st_mode & 0o077:
-        raise BackupError('Backup parent must be private')
+    destination = installation_destination(root, destination)
     with _locked_backup(root / 'config', root / 'data', root / 'media',
                         destination, require_schema=True, include_media=include_media) as counts:
         yield counts

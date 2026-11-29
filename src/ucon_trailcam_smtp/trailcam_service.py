@@ -190,8 +190,11 @@ def main(argv=None):
     if argv and argv[0] == 'history':
         from ucon_trailcam_smtp.history import main as history_main
         return history_main(argv[1:])
+    if argv and argv[0] == 'resolve':
+        from ucon_trailcam_smtp.history_resolve import main as resolve_main
+        return resolve_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog='Use history --help for historical event preview.')
+                                     epilog='Use history --help for historical events; resolve --help for offline historical SMTP resolution.')
     parser.add_argument('--config', required=True, type=Path)
     parser.add_argument('--queue-db', required=True, type=Path)
     parser.add_argument('--output-dir', type=Path, default=Path('media/service'))

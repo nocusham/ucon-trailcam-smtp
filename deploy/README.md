@@ -411,3 +411,13 @@ Python version and path. On failure the new directory may remain without
 install-info.json; inspect it and use a different fresh path for retry.
 Do not start a partial installation. No automatic start, root/user management,
 upgrade, removal, systemd, or backup migration in this step.
+
+S2.1 reference verification at efc7aa3 (owner-provided): 8/8 installer tests in 0.011 s, 16/16 installer/bundle tests in 0.031 s, 377/377 full regression in 2.463 s. S2.2 adds deploy/check-install.sh: export committed source, build and verify the wheel and local bundle, perform a real non-root installation in a private disposable path containing spaces, verify layout/modes/ownership/metadata/templates/imports and pip check/CLI, refuse reinstall without changing config or marker, reject bad digest before target creation, confirm empty state directories. Local digest from the trusted build tests consistency, not third-party provenance. Separate build and installed venvs; dependency downloads only, no camera/cloud/SMTP or service activation. On success remove only the disposable workspace; on failure preserve it for inspection. No runtime or installer changes, 377 unit tests expected unchanged. Actual S2.2 reference execution pending; SDK license and target Debian 13 validation still open.
+
+Run from the detached refactor test checkout, never the live L3 checkout:
+
+```sh
+bash deploy/check-install.sh /absolute/path/to/reference/python
+```
+
+Expect `S2.2 disposable installation checks passed.` The reference interpreter is only used to create new virtual environments. No live state is copied. Package downloads require trusted sources and availability. The installer is still development-only.

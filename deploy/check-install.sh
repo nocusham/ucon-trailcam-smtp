@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Disposable local development installation; never activate the service.
+set -euo pipefail
+umask 077
+if [[ "$(id -u)" == 0 ]]; then
+    echo "Run this check as an ordinary user." >&2
+    exit 1
+fi
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+REF_PY="${1:?Usage: bash deploy/check-install.sh /absolute/path/to/reference/python}"
+[[ "$REF_PY" == /* && -x "$REF_PY" ]]
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-install-check.XXXXXXXX")"
+WORK="$(cd -- "$WORK" && pwd -P)"
+# Preserve only this disposable workspace on failure, for inspection.
+finish() {
+    result=$?
+    if [[ "$result" == 0 ]]; then
+        rm -rf -- "$WORK"
+    else
+        echo "Test failed; disposable workspace retained: $WORK" >&2
+    fi
+}
+trap finish EXIT
+export PYTHONDONTWRITEBYTECODE=1
+export PIP_DISABLE_PIP_VERSION_CHECK=1
+export PIP_CONFIG_FILE=/dev/null
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV UCON_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER
+
+echo "=== Committed source ==="
+COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
+echo "$COMMIT"
+SOURCE="$WORK/source"
+mkdir "$SOURCE" "$WORK/wheels" "$WORK/empty"
+git -C "$ROOT" archive "$COMMIT" | tar -xf - -C "$SOURCE"
+
+echo "=== Isolated wheel build ==="
+"$REF_PY" -I -m venv "$WORK/build"
+BUILD_PY="$WORK/build/bin/python"
+"$BUILD_PY" -I -m pip --isolated install -r "$SOURCE/deploy/requirements-build.txt"
+"$BUILD_PY" -I -m pip --isolated check
+"$BUILD_PY" -I -m pip --isolated wheel --no-deps --no-build-isolation --wheel-dir "$WORK/wheels" "$SOURCE"
+WHEEL="$WORK/wheels/ucon_trailcam_smtp-0.0.0.dev0-py3-none-any.whl"
+"$BUILD_PY" -I "$SOURCE/deploy/check_wheel.py" "$WHEEL" "$SOURCE/src"
+BUNDLE="$WORK/development.zip"
+(
+    cd "$SOURCE"
+    "$BUILD_PY" -m deploy.release_bundle build --source "$SOURCE" --wheel "$WHEEL" --commit "$COMMIT" --destination "$BUNDLE"
+    "$BUILD_PY" -m deploy.release_bundle verify --bundle "$BUNDLE" --commit "$COMMIT"
+)
+DIGEST="$(sha256sum "$BUNDLE" | cut -d ' ' -f 1)"
+
+echo "=== Actual fresh installation ==="
+TARGET="$WORK/install with spaces"
+PYTHON="$REF_PY" bash "$SOURCE/install.sh" --bundle "$BUNDLE" --commit "$COMMIT" --sha256 "$DIGEST" --directory "$TARGET"
+PY="$TARGET/.venv/bin/python"
+
+echo "=== Installed layout, metadata and runtime ==="
+(
+    cd "$WORK/empty"
+    "$PY" -I - "$TARGET" "$SOURCE" "$COMMIT" "$DIGEST" "$WHEEL" <<'PY'
+from importlib import import_module, metadata
+from pathlib import Path
+import hashlib
+import json
+import os
+import pkgutil
+import stat
+import sys
+import ucon_trailcam_smtp as package
+from ucon_trailcam_smtp.local_credentials import _default_secret_path, read_secret_values
+
+target, source = map(Path, sys.argv[1:3])
+commit, digest = sys.argv[3:5]
+wheel = Path(sys.argv[5])
+for path in [target, *(target / name for name in ('config','data','media','logs','backups'))]:
+    assert path.is_dir() and not path.is_symlink(), path.name
+    assert stat.S_IMODE(path.stat().st_mode) == 0o700, path.name
+    assert path.stat().st_uid == os.geteuid(), path.name
+for path in [target/'config/config.toml',target/'config/.env',target/'install-info.json']:
+    assert path.is_file() and not path.is_symlink(), path.name
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600, path.name
+    assert path.stat().st_uid == os.geteuid(), path.name
+assert (target/'config/config.toml').read_bytes() == (source/'config/config.example.toml').read_bytes()
+assert (target/'config/.env').read_bytes() == (source/'config/.env.example').read_bytes()
+info = json.loads((target/'install-info.json').read_text())
+assert info['format'] == 1 and info['status'] == 'development-only'
+assert info['source_commit'] == commit and info['bundle_sha256'] == digest
+assert info['wheel_sha256'] == hashlib.sha256(wheel.read_bytes()).hexdigest()
+assert info['directory'] == str(target)
+assert info['project_version'] == metadata.version('ucon-trailcam-smtp')
+assert not (target/'.install-info.pending').exists()
+assert Path(sys.prefix) == target/'.venv' and sys.prefix != sys.base_prefix
+path = Path(package.__file__).resolve()
+assert path.is_relative_to(Path(sys.prefix).resolve()) and 'site-packages' in path.parts
+assert _default_secret_path() is None
+values = read_secret_values(environ={}, path=target/'config/.env')
+assert values['UCON_ACCOUNT'] == values['UCON_PASSWORD'] == values['SMTP_PASSWORD'] == ''
+modules = list(pkgutil.iter_modules(package.__path__,package.__name__+'.'))
+for module in modules:
+    import_module(module.name)
+print(f'Installed layout, permissions, metadata, empty credentials and {len(modules)} module imports OK.')
+PY
+    "$PY" -I -m pip --isolated check
+    "$TARGET/.venv/bin/ucon-trailcam-smtp" --help > "$WORK/help.txt"
+    grep -q -- '--config' "$WORK/help.txt"
+    grep -q -- '--queue-db' "$WORK/help.txt"
+)
+
+echo "=== Existing installation must be refused ==="
+sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/install-info.json" > "$WORK/unchanged.sha256"
+if PYTHON="$REF_PY" bash "$SOURCE/install.sh" --bundle "$BUNDLE" --commit "$COMMIT" --sha256 "$DIGEST" --directory "$TARGET" > "$WORK/reinstall.log" 2>&1; then
+    echo "Unexpected successful reinstall." >&2
+    exit 1
+fi
+grep -q 'FileExistsError' "$WORK/reinstall.log"
+sha256sum -c "$WORK/unchanged.sha256"
+
+echo "=== Rejected bundle must not create a directory ==="
+BAD_DIGEST="$(printf '%064d' 0)"
+if PYTHON="$REF_PY" bash "$SOURCE/install.sh" --bundle "$BUNDLE" --commit "$COMMIT" --sha256 "$BAD_DIGEST" --directory "$WORK/rejected" > "$WORK/rejected.log" 2>&1; then
+    echo "Unexpected successful installation with wrong digest." >&2
+    exit 1
+fi
+grep -q 'ValueError' "$WORK/rejected.log"
+[[ ! -e "$WORK/rejected" && ! -L "$WORK/rejected" ]]
+
+echo "=== No service activation or state ==="
+"$PY" -I - "$TARGET" <<'PY'
+from pathlib import Path
+import sys
+target = Path(sys.argv[1])
+for name in ('data','media','logs','backups'):
+    assert not any((target/name).iterdir()), name
+print('No queue, media, logs or backups created.')
+PY
+echo "S2.2 disposable installation checks passed."

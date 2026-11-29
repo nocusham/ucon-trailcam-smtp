@@ -24,7 +24,7 @@ trap finish EXIT
 export PYTHONDONTWRITEBYTECODE=1
 export PIP_DISABLE_PIP_VERSION_CHECK=1
 export PIP_CONFIG_FILE=/dev/null
-unset PYTHONPATH PYTHONHOME VIRTUAL_ENV UCON_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV UCON_SECRETS_FILE PIP_TARGET PIP_PREFIX PIP_USER PIP_REQUIRE_VIRTUALENV
 
 echo "=== Committed source ==="
 COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
@@ -207,3 +207,37 @@ echo "=== S4.2a retained program artifact ==="
     "$REF_PY" -m deploy.program_backup verify --backup "$TARGET/backups/program-check"
 )
 echo "S4.2a program artifact checks passed."
+
+echo "=== S5.1 isolated maintenance entry points (help only) ==="
+(
+    cd "$WORK/empty"
+    export PYTHON="$PY"
+    bash -n "$SOURCE/install.sh"
+    bash -n "$SOURCE/update.sh"
+    bash -n "$SOURCE/uninstall.sh"
+    bash "$SOURCE/install.sh" --help > "$WORK/install-help.txt"
+    bash "$SOURCE/update.sh" --help > "$WORK/update-help.txt"
+    bash "$SOURCE/update.sh" --apply --help > "$WORK/apply-help.txt"
+    bash "$SOURCE/update.sh" --rollback --help > "$WORK/rollback-help.txt"
+    bash "$SOURCE/uninstall.sh" --help > "$WORK/uninstall-help.txt"
+    grep -q -- '--sha256' "$WORK/install-help.txt"
+    grep -q -- '--without-media' "$WORK/update-help.txt"
+    grep -q -- '--prepared' "$WORK/apply-help.txt"
+    grep -q -- '--source' "$WORK/rollback-help.txt"
+    grep -q -- '--purge' "$WORK/uninstall-help.txt"
+    grep -q -- '--confirm-directory' "$WORK/uninstall-help.txt"
+)
+sha256sum -c "$WORK/unchanged.sha256"
+"$PY" -I - "$TARGET" "$DIGEST" <<'PY'
+from pathlib import Path
+import hashlib
+import sys
+target = Path(sys.argv[1])
+assert hashlib.sha256((target/'artifacts/current.zip').read_bytes()).hexdigest() == sys.argv[2]
+for name in ('data','media','logs'):
+    assert not any((target/name).iterdir()), name
+assert {p.name for p in (target/'backups').iterdir()} == {'program-check'}
+assert not (target/'uninstalling.json').exists()
+assert not (target/'uninstalled.json').exists()
+PY
+echo "S5.1 disposable installation and maintenance entry-point checks passed."

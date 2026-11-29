@@ -28,6 +28,7 @@ ucon-trailcam-smtp/
   media/
   logs/                 # manual/file logging only
   backups/
+  artifacts/current.zip  # verified original development bundle
   install-info.json
 ```
 
@@ -579,3 +580,5 @@ bash uninstall.sh --directory "$INSTALL" --purge --execute --confirm-directory "
 ```
 
 Purge removes the ENTIRE directory including credentials, all local manual and automatic backups, database and receipts, images, logs, artifact, markers and unrelated files inside it. Preview is read-only. Full cleanup also accepts a successfully completed keep-data uninstall with verified original artifact and matching records. No data retention in this mode. A private sibling `.<installation-name>.uninstall-purge/installation` is used during deletion; on interruption inspect it manually, no automatic retry. Refuse unsafe permissions, hardlinks, foreign ownership and mount points throughout the tree. Links are removed, not followed. The lock excludes cooperating writers only. No secure erase guarantee. External files, backups, historical exports, systemd unit files, journal and accounts are not touched. For full service cleanup stop/disable the exact installed unit in the applicable user/system manager, review its FragmentPath and manually remove only that known unit file, then daemon-reload in the same manager. Never remove unrelated units or users. Do not use on active L3.
+
+S4.3a owner-provided reference verification at 013ab5d under umask 0002: 23/23 uninstall tests in 0.063 s, 124/124 related in 1.472 s, 484/484 full regression in 3.801 s. S4 implementation and automated regression complete; no production authorization. S5.1 hardens disposable package check (non-root, explicit isolated pip/no-cache, scrub target/prefix/venv environment, preserve temporary workspace only on failure) and extends actual installation check with isolated maintenance wrapper help smoke tests outside source/installation, unchanged config/marker/artifact and expected empty state except verified program backup. No runtime/schema or new unit tests; 484 expected. Refresh stale current-status documentation. Run both checks on committed export; cache-free package check may need network/build dependencies, while check-install may use cached dependencies. No service start or live data. S5.2 onward real update/rollback/rotation/uninstall, systemd and Debian 13 acceptance, SDK licensing and isolated live validation pending.

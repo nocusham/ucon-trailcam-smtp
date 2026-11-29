@@ -534,3 +534,15 @@ bash update.sh --apply --directory "$INSTALL" --prepared "$INSTALL/backups/updat
 ```
 
 The tool takes a new state backup (`apply-state`) and checks current configuration/schema; the old preparation is not a substitute for current state. It builds a new venv at the original path, keeping the old venv temporarily in the group (not runnable there). On caught failure it attempts restoration to the original paths; no state restore. `applied.json` marks success; `applying.json` without success or `failed.json` requires inspection before any restart. A hard kill/power loss or restoration error is not guaranteed recoverable automatically. Keep all writers stopped; never start an incomplete group. No service-manager actions, automatic deletion or rollback to an older accepted release in this phase. Existing absolute unit/CLI paths remain the same. Only disposable acceptance testing authorized until later gates.
+
+S4.2b.2 reference verification at e1e5780 (owner-provided): 10/10 apply tests in 0.167 s, 83/83 related in 0.470 s, 443/443 full in 2.803 s. S4.2c.1 adds explicit update.sh --rollback using the immediately preceding successful update group: check applied/prepared markers, current commit/digest and exact installed_utc, verify prior program artifact, prepare and apply in a fresh update-NAME group with current state backups and candidate compatibility checks. Rebuild older code at final path, never restore saved state or run relocated venv. Full media default, optional --without-media. Refuse stale, failed, incomplete or tampered source; all writers and other maintenance stopped. Nine additional offline tests (452 expected); reference execution pending. No automatic restart, deletion, rotation or crash recovery. Pinned dependency availability and real pip rollback validation pending.
+
+### S4.2c.1 explicit code-only rollback (development only)
+
+After a successfully applied update, stop ALL writers and other maintenance. Use a trusted maintenance interpreter outside the installation. Select the group that produced the current installation (matching commit, bundle digest and installation timestamp):
+
+```sh
+bash update.sh --rollback --directory "$INSTALL" --source "$INSTALL/backups/update-PREVIOUS" --destination "$INSTALL/backups/update-rollback-NAME"
+```
+
+The command prepares and applies the verified prior program ZIP through the same update path, with fresh state and program backups. Optional --without-media applies to the NEW backups. Current configuration, credentials, DB/receipts and images are retained. The old code must accept the current configuration and exact schema; no downgrade migration. Failed/incomplete source groups cannot be used. The old venv is not executed from a relocated path. A successful rollback is itself a completed update group. If a later failure is caught during apply, the previously running program is restored where possible, not its state. No service start or automatic deletion. Inspect interrupted groups; power loss/hard kill is not automatically recoverable. Actual dependency installation/rollback validation remains pending.

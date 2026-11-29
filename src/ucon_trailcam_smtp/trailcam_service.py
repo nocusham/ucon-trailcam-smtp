@@ -223,10 +223,16 @@ def main(argv=None):
         parser.error('cycles 1–1000; interval 10–900 seconds; batch-limit 1–100')
     if args.log_level == 'DEBUG' and args.log_file is None:
         parser.error('--log-level DEBUG requires --log-file')
-    from ucon_trailcam_smtp.local_logging import local_logging
+    from ucon_trailcam_smtp.local_logging import local_logging, parse_logging
     logging.disable(logging.CRITICAL)
     try:
-        with local_logging(args.log_file, args.log_level):
+        with args.config.open('rb') as source:
+            log_settings = parse_logging(tomllib.load(source).get('logging'))
+    except (OSError, ValueError):
+        print('Service stopped; invalid or unreadable configuration.', file=sys.stderr)
+        return 1
+    try:
+        with local_logging(args.log_file, args.log_level, settings=log_settings):
             try:
                 return asyncio.run(run(args))
             except KeyboardInterrupt:

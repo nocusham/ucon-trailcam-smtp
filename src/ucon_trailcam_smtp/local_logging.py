@@ -5,6 +5,7 @@ raw SDK output, credentials, or exception text is intentionally replayed.
 """
 from contextlib import contextmanager, redirect_stdout
 import datetime as dt
+from dataclasses import dataclass
 import fcntl
 import os
 from pathlib import Path
@@ -15,6 +16,35 @@ import time
 MAX_BYTES = 5 * 1024 * 1024
 BACKUPS = 5
 MAX_AGE = 30 * 86400
+MAX_BACKUPS = 20
+
+
+@dataclass(frozen=True)
+class LogSettings:
+    max_mib: int = 5
+    backups: int = BACKUPS
+    retention_days: int = 30
+
+    @property
+    def max_bytes(self):
+        return self.max_mib * 1024 * 1024
+
+    @property
+    def max_age(self):
+        return self.retention_days * 86400
+
+
+def parse_logging(raw):
+    if raw is None:
+        return LogSettings()
+    limits = {'max_mib': (1, 100), 'backups': (0, MAX_BACKUPS), 'retention_days': (1, 3650)}
+    if not isinstance(raw, dict) or set(raw) - limits.keys():
+        raise ValueError('Invalid logging configuration')
+    for key, value in raw.items():
+        low, high = limits[key]
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError('Invalid logging configuration')
+    return LogSettings(**raw)
 
 
 def private_file(path):
@@ -53,6 +83,10 @@ class LocalLog:
         if (parent.resolve() != parent or not stat.S_ISDIR(info.st_mode)
                 or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700):
             raise ValueError('Local log directory must be private and owned by the process user')
+        if (type(backups) is not int or not 0 <= backups <= MAX_BACKUPS
+                or type(max_bytes) is not int or max_bytes < 1
+                or type(max_age) is not int or max_age < 1):
+            raise ValueError('Invalid local log limits')
         self.max_bytes, self.backups, self.max_age = max_bytes, backups, max_age
         self.paths = [self.path] + [self.path.with_name(f'service.log.{i}')
                                   for i in range(1, backups+1)]
@@ -78,9 +112,11 @@ class LocalLog:
 
     def prune(self, now):
         # Check every recognized path before deleting anything.
-        files = [(path,private_file(path)) for path in self.paths]
-        for path, info in files:
-            if info is not None and now-info.st_mtime >= self.max_age:
+        recognized = [self.path] + [self.path.with_name(f'service.log.{i}')
+                                    for i in range(1, MAX_BACKUPS+1)]
+        files = [(path,private_file(path)) for path in recognized]
+        for i, (path, info) in enumerate(files):
+            if info is not None and (i > self.backups or now-info.st_mtime >= self.max_age):
                 path.unlink()
         self.next_prune = now+3600
 
@@ -137,11 +173,13 @@ class LineMirror:
 
 
 @contextmanager
-def local_logging(path, level='INFO'):
+def local_logging(path, level='INFO', *, settings=None):
     if path is None:
         yield
         return
-    with LocalLog(path) as log:
+    settings = LogSettings() if settings is None else settings
+    with LocalLog(path, max_bytes=settings.max_bytes, backups=settings.backups,
+                  max_age=settings.max_age) as log:
         if level == 'DEBUG':
             log.emit('Local file logging enabled; SDK and library diagnostics suppressed.','DEBUG')
         mirror = LineMirror(sys.stdout,log)

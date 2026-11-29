@@ -5,6 +5,15 @@
 # Store private passwords in .env, not in this file.
 # Create a separate [[cameras]] section for each camera.
 
+[logging]
+# Only opt-in local --log-file; systemd journal retention is independent.
+# Maximum size per new/actively written log file (1–100 MiB).
+max_mib = 5
+# Number of rotated files (0–20); reducing this removes excess known archives.
+backups = 5
+# Whole-file retention by last modification (1–3650 days).
+retention_days = 30
+
 [smtp_pacing]
 # Global minimum seconds between image and alarm SMTP attempts (1–3600).
 # No daily limit; persisted in the queue. A service cycle may delay further.

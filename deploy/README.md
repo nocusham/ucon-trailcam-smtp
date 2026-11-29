@@ -468,3 +468,7 @@ persistent failure before reset/start. SIGINT requests existing CLI
 interrupt behavior; timeout and forced kill can leave an uncertain SMTP
 receipt, which must be resolved manually, not blindly resent.
 Actual systemd service lifecycle remains an S5/isolated acceptance gate.
+
+S3.2 reference verification at 61aca02 (owner-provided): 8/8 systemd tests in 0.007 s, 33/33 related in 0.039 s, 394/394 full regression in 2.488 s.
+
+S3.3 adds optional [logging] max_mib=5 (1–100), backups=5 (0–20), retention_days=30 (1–3650), integer only; absent section or keys keep defaults. Validate on service startup (including console/journal mode) and offline config check, before service operations; local file logging still explicitly opt-in. Changes apply at restart; under the existing writer lock validate all canonical service.log and service.log.1–20 paths before pruning expired or excess archives. Other names untouched, unsafe files fail closed. Zero archives removes the current file on rotation. Already oversized older archives are not truncated; new writes respect the new size limit, older archives age out or rotate out. Journal retention unchanged. Six additional logging tests and one offline config test (401 expected full); reference execution pending. No live changes.

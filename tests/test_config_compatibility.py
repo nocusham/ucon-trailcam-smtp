@@ -77,6 +77,11 @@ password_env = "ALERT_PASSWORD"
             out.write('ALERT_PASSWORD=synthetic\n')
         self.assertTrue(check_config(self.config,self.secrets)['alerts_enabled'])
 
+    def test_invalid_logging_config_rejected_offline(self):
+        self.config.write_text(CONFIG + '\n[logging]\nmax_mib=true\n')
+        with self.assertRaisesRegex(ValueError,'Invalid logging configuration'):
+            check_config(self.config,self.secrets)
+
 
 if __name__ == '__main__':
     unittest.main()

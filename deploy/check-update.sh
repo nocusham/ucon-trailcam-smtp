@@ -7,9 +7,9 @@ if [[ "$(id -u)" == 0 ]]; then
     exit 1
 fi
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/python [--rollback-rotation]}"
+REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/python [--rollback-rotation|--uninstall]}"
 MODE="${2:-}"
-[[ "$#" -le 2 && ( -z "$MODE" || "$MODE" == --rollback-rotation ) ]]
+[[ "$#" -le 2 && ( -z "$MODE" || "$MODE" == --rollback-rotation || "$MODE" == --uninstall ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
 OLD=842a90dc63a52c968fce8cf0d44377e50a521d22
 NEW=6f4a6b7d129905bf842abc11c88653b959a50fa6
@@ -86,6 +86,103 @@ sha256sum -c "$WORK/before-apply.sha256"
     "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" verify "$TARGET" "$GROUP" "$OLD" "$NEW" "$OLD_SHA" "$NEW_SHA"
 )
 echo "S5.2 actual update checks passed; latest receipts and original paths preserved; no service started."
+
+if [[ "$MODE" == --uninstall ]]; then
+    echo "=== S5.4 prepare retained state and external backup ==="
+    printf '%s\n' 'Synthetic local service log' > "$TARGET/logs/service.log"
+    (
+        cd "$MAINT"
+        "$REF_PY" -B -m deploy.state_backup create-installation --directory "$TARGET" --destination "$TARGET/backups/manual-S5-4"
+        "$REF_PY" -B -m deploy.state_backup create-installation --directory "$TARGET" --destination "$WORK/external-backup"
+    )
+    # External files are outside the removal boundary; links must not be followed.
+    mkdir -m 700 "$WORK/external"
+    printf '%s\n' 'External sentinel' > "$WORK/external/keep.txt"
+    ln -s "$WORK/external" "$TARGET/media/external-link"
+    cp "$TARGET/install-info.json" "$WORK/original-marker.json"
+    snapshot() {
+        "$REF_PY" -I -B - "$MAINT" "$TARGET" "$1" <<'PY'
+import json
+from pathlib import Path
+import sys
+sys.path.insert(0,sys.argv[1])
+from deploy.backup_rotation import tree_digest
+root = Path(sys.argv[2])
+if sys.argv[3] == 'all':
+    print(tree_digest(root))
+elif sys.argv[3] == 'preserved':
+    print(json.dumps({name:tree_digest(root/name) for name in
+                      ('config','data','media','logs','backups','artifacts')},sort_keys=True))
+elif sys.argv[3] == 'external':
+    print(tree_digest(root.parent/'external-backup'))
+else:
+    raise ValueError('Unexpected snapshot mode')
+PY
+    }
+    snapshot external > "$WORK/external.digest"
+    sha256sum "$WORK/external/keep.txt" > "$WORK/external.sha256"
+    snapshot all > "$WORK/preview-before.digest"
+    snapshot preserved > "$WORK/preserved-before.digest"
+
+    echo "=== S5.4 preview and rejected unconfirmed purge ==="
+    PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET"
+    PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --purge
+    if PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --purge --execute; then
+        echo "Unexpected unconfirmed purge." >&2
+        exit 1
+    fi
+    if PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --purge --execute --confirm-directory "$WORK"; then
+        echo "Unexpected purge with wrong confirmation." >&2
+        exit 1
+    fi
+    snapshot all > "$WORK/preview-after.digest"
+    cmp "$WORK/preview-before.digest" "$WORK/preview-after.digest"
+
+    echo "=== S5.4 actual keep-data uninstall ==="
+    PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --execute
+    [[ ! -e "$TARGET/.venv" && ! -L "$TARGET/.venv" ]]
+    [[ ! -e "$TARGET/install-info.json" && ! -e "$TARGET/.uninstall-venv" ]]
+    [[ -f "$TARGET/uninstalled.json" && -f "$TARGET/uninstalling.json" ]]
+    cmp "$WORK/original-marker.json" "$TARGET/uninstalled-install-info.json"
+    snapshot preserved > "$WORK/preserved-after.digest"
+    cmp "$WORK/preserved-before.digest" "$WORK/preserved-after.digest"
+    (
+        cd "$MAINT"
+        "$REF_PY" -B -m deploy.state_backup verify --backup "$TARGET/backups/manual-S5-4"
+    )
+    echo "Keep-data uninstall verified: config, credentials, queue, media, logs, artifacts and backups unchanged."
+
+    echo "=== S5.4 actual purge after keep-data uninstall ==="
+    PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --purge
+    PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --purge --execute --confirm-directory "$TARGET"
+    [[ ! -e "$TARGET" && ! -L "$TARGET" ]]
+    [[ ! -e "$WORK/.install with spaces.uninstall-purge" && ! -L "$WORK/.install with spaces.uninstall-purge" ]]
+    snapshot external > "$WORK/external-after.digest"
+    cmp "$WORK/external.digest" "$WORK/external-after.digest"
+    sha256sum -c "$WORK/external.sha256"
+
+    echo "=== S5.4 fresh reinstall and direct purge ==="
+    PYTHON="$REF_PY" bash "$WORK/new-source/install.sh" --directory "$TARGET" --bundle "$WORK/new.zip" --commit "$NEW" --sha256 "$NEW_SHA"
+    (
+        cd "$WORK/empty"
+        "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" seed "$TARGET"
+    )
+    ln -s "$WORK/external" "$TARGET/media/external-link"
+    PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --purge
+    PYTHON="$REF_PY" bash "$MAINT/uninstall.sh" --directory "$TARGET" --purge --execute --confirm-directory "$TARGET"
+    [[ ! -e "$TARGET" && ! -L "$TARGET" ]]
+    [[ ! -e "$WORK/.install with spaces.uninstall-purge" && ! -L "$WORK/.install with spaces.uninstall-purge" ]]
+    snapshot external > "$WORK/external-after.digest"
+    cmp "$WORK/external.digest" "$WORK/external-after.digest"
+    sha256sum -c "$WORK/external.sha256"
+    (
+        cd "$MAINT"
+        "$REF_PY" -B -m deploy.state_backup verify --backup "$WORK/external-backup"
+    )
+    echo "Both purge paths verified; external backup and symlink target unchanged."
+    echo "S5.4 actual uninstall and full purge checks passed; no service started."
+    exit 0
+fi
 
 if [[ "$MODE" != --rollback-rotation ]]; then
     exit 0

@@ -22,6 +22,7 @@ class UninstallTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.root,self.queue,self.marker = fixture.root,fixture.state,fixture.marker
+        self.queue.chmod(0o600)
         self.venv = self.root/'.venv'
         (self.venv/'pyvenv.cfg').chmod(0o600)
         self.runtime = self.venv/'runtime'
@@ -31,6 +32,7 @@ class UninstallTests(unittest.TestCase):
             pass
         for name in ('media/original.jpg','logs/service.log','backups/manual'):
             (self.root/name).write_text('preserve')
+            (self.root/name).chmod(0o600)
         self.before = {p:p.read_bytes() for p in (
             self.queue,self.root/'config/config.toml',self.root/'config/.env',
             self.root/'media/original.jpg',self.root/'logs/service.log',
@@ -160,4 +162,108 @@ class UninstallTests(unittest.TestCase):
             self.assertEqual(main(['--directory',str(self.root)]),0)
         self.assertIn('Preview only',out.getvalue())
         self.assertNotIn('PRIVATE-SECRET',out.getvalue())
+        self.unchanged()
+
+    def purge(self,*,execute=True,**kw):
+        args = dict(purge=True,execute=execute,
+                    confirm_directory=str(self.root) if execute else None)
+        args.update(kw)
+        return uninstall(self.root,**args)
+
+    def test_group_writable_queue_refused(self):
+        self.queue.chmod(0o660)
+        with self.assertRaisesRegex(BackupError,'operator-owned regular file'):
+            uninstall(self.root,execute=True)
+        self.unchanged()
+
+    def test_purge_preview_and_exact_confirmation(self):
+        result = self.purge(execute=False)
+        self.assertEqual(result['remove'],[str(self.root)])
+        self.assertEqual(result['status'],'preview')
+        for confirmation in (None,str(self.root.parent),str(self.root)+'/'):
+            with self.assertRaisesRegex(BackupError,'confirm-directory'):
+                self.purge(confirm_directory=confirmation)
+        self.unchanged()
+
+    def test_full_purge_removes_everything_only_inside_target(self):
+        outside = self.root.parent/'outside'
+        outside.mkdir(mode=0o700)
+        keep = outside/'keep'
+        keep.write_text('external')
+        (self.root/'media/external').symlink_to(outside)
+        (self.root/'extra').write_text('also removed')
+        (self.root/'extra').chmod(0o600)
+        result = self.purge()
+        self.assertEqual(result['status'],'purged')
+        self.assertFalse(self.root.exists())
+        self.assertFalse(Path(result['quarantine']).exists())
+        self.assertEqual(keep.read_text(),'external')
+
+    def test_purge_after_completed_keep_data_uninstall(self):
+        uninstall(self.root,execute=True)
+        self.assertEqual(self.purge(execute=False)['status'],'preview')
+        self.purge()
+        self.assertFalse(self.root.exists())
+
+    def test_purge_busy_queue_and_missing_lock(self):
+        with batch_lock(self.queue):
+            with self.assertRaisesRegex(BackupError,'locked'):
+                self.purge()
+        lock = self.root/'data/events.sqlite3.lock'
+        lock.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.purge()
+        self.unchanged()
+
+    def test_purge_mount_outside_venv_refused(self):
+        with patch('deploy.uninstall.mount_paths',return_value={self.root/'media'}):
+            with self.assertRaisesRegex(BackupError,'Mount'):
+                self.purge()
+        self.unchanged()
+
+    def test_purge_hardlink_outside_venv_refused(self):
+        alias = self.root.parent/'external-hardlink'
+        alias.hardlink_to(self.root/'media/original.jpg')
+        with self.assertRaisesRegex(BackupError,'Unsafe virtual environment file'):
+            self.purge()
+        self.unchanged()
+        self.assertEqual(alias.read_text(),'preserve')
+
+    def test_purge_refuses_unsafe_current_directory_and_home(self):
+        with patch('deploy.uninstall.Path.cwd',return_value=self.root/'data'):
+            with self.assertRaisesRegex(BackupError,'outside'):
+                self.purge()
+        with patch('deploy.uninstall.Path.home',return_value=self.root):
+            with self.assertRaisesRegex(BackupError,'outside'):
+                self.purge()
+        self.unchanged()
+
+    def test_purge_refuses_incomplete_previous_uninstall(self):
+        uninstall(self.root,execute=True)
+        (self.root/'uninstalled.json').unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.purge()
+        self.assertTrue(self.queue.exists())
+
+    def test_interrupted_purge_retains_quarantine_and_lock(self):
+        quarantine = self.root.with_name('.'+self.root.name+'.uninstall-purge')
+        def fail(path):
+            self.assertEqual(path,quarantine/'installation')
+            with self.assertRaises(BlockingIOError):
+                with batch_lock(path/'data/events.sqlite3'):
+                    pass
+            raise OSError('fixture')
+        with patch('deploy.uninstall.shutil.rmtree',side_effect=fail) as mocked:
+            mocked.avoids_symlink_attacks = True
+            with self.assertRaises(OSError):
+                self.purge()
+        self.assertFalse(self.root.exists())
+        self.assertTrue((quarantine/'installation/data/events.sqlite3').exists())
+        self.assertTrue((quarantine/'installation/backups/manual').exists())
+
+    def test_purge_cli_requires_confirmation(self):
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(['--directory',str(self.root),'--purge']),0)
+        self.assertIn('WARNING',out.getvalue())
+        self.assertEqual(main(['--directory',str(self.root),'--purge','--execute']),1)
         self.unchanged()

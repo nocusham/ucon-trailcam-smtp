@@ -1,5 +1,5 @@
 # Ucon Trailcam SMTP — local configuration
-# Copy once to config.local.toml in the repository root and set mode 600.
+# Source checkout: copy to config.local.toml; installation: config/config.toml (mode 600).
 # Keep existing local configuration on updates; add new fields manually.
 # config.local.toml and .env are ignored by Git.
 # Store private passwords in .env, not in this file.

@@ -21,6 +21,4 @@ python3 -m venv /path/to/new-test/.venv
 Replace the test path with a fresh directory. Do not start the service or
 reuse live credentials or state. Reference Python 3.14.4 Linux x86_64 has
 been tested; Debian 13/Python 3.13 target verification remains open.
-The SDK license remains unresolved. This bundle is not an installer;
-the simplified install/update/uninstall scripts and systemd templates
-are planned separately. See the matching repository's deploy/README.md.
+The SDK license remains unresolved. Use install.sh from the matching trusted source checkout for fresh development installation; see deploy/README.md there. Update/uninstall scripts and systemd templates remain planned. See the matching repository's deploy/README.md.

@@ -427,3 +427,44 @@ S2.2 reference installation verified at 8787eb4 (owner-provided final success ma
 S3.1: optional --log-file /absolute/private/logs/service.log mirrors existing sanitized service stdout with UTC timestamps and INFO level; --log-level DEBUG adds only a safe startup marker, not SDK/library diagnostics. Without the flag console behavior is unchanged; systemd journal mode is separate. 5 MiB per file, five numbered rotated files, remove recognized files whose mtime is at least 30 days old at startup and hourly on writes; file-age retention, not per-record retention. Private existing owner directory 0700, log/lock files 0600, reject symlinks/hardlinks/nonregular files, separate nonblocking log writer lock. No arbitrary stderr replay. Nine offline tests (386 expected full), reference execution pending. No automatic service start or live changes; S3.2 systemd templates follow.
 
 Manual file logging is opt-in on the normal service CLI, e.g. append `--log-file "$INSTALL/logs/service.log"` to an explicitly authorized service invocation. Use an existing private logs directory created by the installer. `--log-level DEBUG` adds a safe startup marker only. No SDK debug or arbitrary stderr in the file. Logs are mirrored to the terminal. File-based retention uses mtime (30 days); continuously appended active files may contain older records. Size limit 5 MiB, five rotated files. No background retention task when service is idle/stopped. Log lock is separate from queue lock and does not replace it. Do not run manual and systemd modes concurrently.
+
+S3.1 reference verification at 55b181b (owner-provided): 9/9 local logging tests in 0.005 s, 32/32 related in 1.244 s, 386/386 full regression in 2.472 s.
+
+S3.2 adds deploy/systemd_unit.py, a stdout-only unit generator from the matching trusted source checkout, requiring a completed private installation owned by the selected non-root account. User and system modes use the same absolute config, queue and media paths, explicit UCON_SECRETS_FILE, unbuffered isolated venv Python, journal only, umask 0077, no-new-privileges, bounded restart-on-failure, SIGINT stop with 90-second timeout. Default unit is discovery-only when explicitly started; download/image SMTP/alert SMTP flags opt in separately. No daemon calls, unit copying, account creation, enabling or starting. Supports ordinary absolute canonical paths with spaces, refuses unit syntax/expansion characters and symlink paths. Eight offline tests (394 expected on non-root reference); actual systemd verification and lifecycle tests pending. File-log limit configurability remains pending. No L3 changes.
+
+## S3.2 rendering systemd units (development only)
+
+Run from the trusted matching source checkout as the installation owner.
+The generator prints a unit and never executes systemctl. For example,
+for a completed isolated installation at "$INSTALL":
+
+```sh
+python3 -m deploy.systemd_unit --directory "$INSTALL" --mode user
+python3 -m deploy.systemd_unit --directory "$INSTALL" --mode system --user "$(id -un)"
+```
+
+Review the output. To deliberately select original download, image SMTP and
+alert SMTP, add --download --send --send-alerts individually. Even without
+these flags, starting the service logs into the cloud and updates its queue.
+Do not start a second worker for the same camera/account during L3.
+Generation requires existing private directories, a completion marker,
+and a non-root owner. Ordinary paths with spaces work; paths containing
+unit expansion/escape characters, control characters, leading/trailing
+component whitespace or symlinks are refused.
+
+After isolated live acceptance only, generate into a new staging file,
+review it, and validate with systemd-analyze verify. User units belong in
+~/.config/systemd/user/ucon-trailcam-smtp.service, system units in
+/etc/systemd/system/ucon-trailcam-smtp.service (admin copies reviewed unit).
+Do not overwrite an existing unit; use one mode only. User manager
+availability and boot-time lingering require host-specific checks.
+Use systemctl --user daemon-reload for user units or administrator
+systemctl daemon-reload for system units; start/enable only on explicit
+operator decision. Use journalctl --user -u ucon-trailcam-smtp.service
+or journalctl -u ucon-trailcam-smtp.service respectively. Journal retention
+is managed by the host. No local --log-file in the generated units.
+Restart-on-failure is limited to three starts per ten minutes; inspect
+persistent failure before reset/start. SIGINT requests existing CLI
+interrupt behavior; timeout and forced kill can leave an uncertain SMTP
+receipt, which must be resolved manually, not blindly resent.
+Actual systemd service lifecycle remains an S5/isolated acceptance gate.

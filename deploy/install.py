@@ -74,6 +74,32 @@ def run_command(argv, *, cwd):
     subprocess.run([str(arg) for arg in argv], cwd=cwd, env=env, check=True)
 
 
+def build_runtime(target, work, *, runner=run_command):
+    """Create the venv at its final path; work contains verified wheel and pins."""
+    py = target/'.venv/bin/python'
+    runner([sys.executable,'-I','-m','venv',target/'.venv'],cwd=work)
+    runner([py,'-I','-m','pip','--isolated','install','-r',work/REQUIREMENTS],cwd=work)
+    runner([py,'-I','-m','pip','--isolated','install','--no-deps',work/WHEEL],cwd=work)
+    runner([py,'-I','-m','pip','--isolated','check'],cwd=work)
+    # Verify installed versions, import location and lack of implicit secrets.
+    code = """from importlib.metadata import version
+from pathlib import Path
+import sys
+import ucon_trailcam_smtp as package
+from ucon_trailcam_smtp.local_credentials import _default_secret_path
+assert sys.prefix != sys.base_prefix
+assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+assert version('ucon-trailcam-smtp') == '0.0.0.dev0'
+assert _default_secret_path() is None
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if line.strip() and not line.startswith('#'):
+        name, expected = line.split('==')
+        assert version(name) == expected, name
+"""
+    runner([py,'-I','-c',code,work/REQUIREMENTS],cwd=work)
+    runner([target/'.venv/bin/ucon-trailcam-smtp','--help'],cwd=work)
+
+
 def install(bundle, target, commit, digest, *, runner=run_command):
     if os.geteuid() == 0:
         raise ValueError('Run application installation as a non-root user')
@@ -98,28 +124,7 @@ def install(bundle, target, commit, digest, *, runner=run_command):
                 (target/name).mkdir(mode=0o700)
             write_private(target/'config/config.toml',(work/'config/config.example.toml').read_bytes())
             write_private(target/'config/.env',(work/'config/.env.example').read_bytes())
-            py = target/'.venv/bin/python'
-            runner([sys.executable,'-I','-m','venv',target/'.venv'],cwd=work)
-            runner([py,'-I','-m','pip','--isolated','install','-r',work/REQUIREMENTS],cwd=work)
-            runner([py,'-I','-m','pip','--isolated','install','--no-deps',work/WHEEL],cwd=work)
-            runner([py,'-I','-m','pip','--isolated','check'],cwd=work)
-            # Verify installed versions, import location and lack of implicit secrets.
-            code = """from importlib.metadata import version
-from pathlib import Path
-import sys
-import ucon_trailcam_smtp as package
-from ucon_trailcam_smtp.local_credentials import _default_secret_path
-assert sys.prefix != sys.base_prefix
-assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
-assert version('ucon-trailcam-smtp') == '0.0.0.dev0'
-assert _default_secret_path() is None
-for line in Path(sys.argv[1]).read_text().splitlines():
-    if line.strip() and not line.startswith('#'):
-        name, expected = line.split('==')
-        assert version(name) == expected, name
-"""
-            runner([py,'-I','-c',code,work/REQUIREMENTS],cwd=work)
-            runner([target/'.venv/bin/ucon-trailcam-smtp','--help'],cwd=work)
+            build_runtime(target,work,runner=runner)
             info = {'format':1,'status':'development-only','source_commit':manifest['source_commit'],
                     'bundle_sha256':digest,'wheel_sha256':manifest['files'][WHEEL]['sha256'],
                     'project_version':VERSION,'python':platform.python_version(),

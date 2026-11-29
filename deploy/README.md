@@ -522,3 +522,15 @@ bash update.sh --directory "$INSTALL" --bundle "$NEW_BUNDLE" --commit "$NEW_COMM
 ```
 
 The group contains state-backup/, program-backup/, candidate/ (fresh installation with a separate venv) and prepared.json only after successful checks. Optional --without-media marks the state backup partial. Candidate config validation uses the saved private config/secrets, not the candidate public placeholders. Exact schema check uses the saved SQLite snapshot, not live DB. Candidate dependencies may be downloaded; no camera/cloud/SMTP or service activation. The candidate is not moved into the live installation. An interrupted or failed group is preserved for inspection; no automatic cleanup or rotation. The prepare marker is not authorization to start a candidate. Apply/rollback must separately validate current state, prevent stale preparation, and account for venv absolute paths. No currently installed program file is replaced in this phase.
+
+S4.2b.1 owner-provided regression at f0bf1f9: 8/8 preparation (0.060 s), 73/73 related (0.306 s), 433/433 full (2.636 s). S4.2b.2 explicit update.sh --apply uses prepared group, verifies both program artifacts and old backups, refuses stale/used groups and an interpreter inside target, creates fresh state backup under queue lock, checks current config/schema using candidate then final venv, builds at final .venv path via shared installer helper, retains previous venv/marker/bundle in group, publishes applied.json. On caught failure after switch begins restore previous program paths only, retain failed venv, never restore DB/config/media. Interrupted process/power loss not transactionally recoverable; inspect applying.json and program paths before any start. No automatic restart, rotation, explicit post-success rollback or live activation. Ten new tests (443 expected), real pip/apply validation pending.
+
+### S4.2b.2 apply prepared update (development only)
+
+Stop ALL writers and concurrent maintenance; use a Python >=3.12 interpreter outside the target installation. From the trusted checkout, after reviewing a prepared group:
+
+```sh
+bash update.sh --apply --directory "$INSTALL" --prepared "$INSTALL/backups/update-NAME"
+```
+
+The tool takes a new state backup (`apply-state`) and checks current configuration/schema; the old preparation is not a substitute for current state. It builds a new venv at the original path, keeping the old venv temporarily in the group (not runnable there). On caught failure it attempts restoration to the original paths; no state restore. `applied.json` marks success; `applying.json` without success or `failed.json` requires inspection before any restart. A hard kill/power loss or restoration error is not guaranteed recoverable automatically. Keep all writers stopped; never start an incomplete group. No service-manager actions, automatic deletion or rollback to an older accepted release in this phase. Existing absolute unit/CLI paths remain the same. Only disposable acceptance testing authorized until later gates.

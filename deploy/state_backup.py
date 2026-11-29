@@ -127,6 +127,7 @@ def inventory(root):
 
 
 def check_state(db_path, media, original_media):
+    """Validate receipts; media=None checks database consistency only."""
     regular(db_path)
     with closing(read_db(db_path)) as db:
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
@@ -184,22 +185,39 @@ def check_state(db_path, media, original_media):
                 if not relative.parts or relative in seen or state not in ('sent','downloaded','uncertain','expired','sent_manual'):
                     raise BackupError('Invalid original receipt')
                 seen.add(relative)
-                local = media / relative
                 if removed:
-                    if state not in ('sent','expired','sent_manual') or local.exists() or local.is_symlink():
+                    if state not in ('sent','expired','sent_manual'):
                         raise BackupError('Cleanup receipt disagrees with media')
-                elif state == 'expired' or fingerprint(local) != {'sha256': digest, 'size': size}:
-                    raise BackupError('Original differs from receipt')
+                    if media is not None:
+                        local = media / relative
+                        if local.exists() or local.is_symlink():
+                            raise BackupError('Cleanup receipt disagrees with media')
+                else:
+                    if state == 'expired':
+                        raise BackupError('Original differs from receipt')
+                    if media is not None:
+                        local = media / relative
+                        if local.resolve() != local or fingerprint(local) != {'sha256': digest, 'size': size}:
+                            raise BackupError('Original differs from receipt')
     return counts
 
 
-def verify_backup(root):
+def verify_backup(root, *, allow_without_media=False):
     root = directory(root)
     marker = root / 'manifest.json'
     if regular(marker).st_mode & 0o077:
         raise BackupError('Backup manifest is not private')
     manifest = json.loads(marker.read_text(encoding='utf-8'))
-    if not isinstance(manifest, dict) or manifest.get('format') != 1:
+    if not isinstance(manifest, dict) or type(manifest.get('format')) is not int:
+        raise BackupError('Unsupported backup manifest')
+    partial = manifest['format'] == 2
+    if partial:
+        if (set(manifest) != {'format','original_media','event_counts','files','media_included'}
+                or manifest['media_included'] is not False):
+            raise BackupError('Unsupported backup manifest')
+        if not allow_without_media:
+            raise BackupError('Backup excludes media; explicit partial verification required')
+    elif manifest['format'] != 1 or set(manifest) != {'format','original_media','event_counts','files'}:
         raise BackupError('Unsupported backup manifest')
     files = inventory(root)
     if files != manifest.get('files'):
@@ -211,18 +229,27 @@ def verify_backup(root):
     original_media = Path(manifest['original_media'])
     if not original_media.is_absolute() or '..' in original_media.parts:
         raise BackupError('Invalid original media root')
-    counts = check_state(root / 'state/events.sqlite3', directory(root / 'state/media'), original_media)
+    if partial:
+        if set(files) != required or (root/'state/media').exists() or (root/'state/media').is_symlink():
+            raise BackupError('Unexpected media in partial backup')
+        media = None
+    else:
+        media = directory(root / 'state/media')
+    counts = check_state(root / 'state/events.sqlite3', media, original_media)
     if counts != manifest.get('event_counts'):
         raise BackupError('Backup event counts disagree')
     return manifest
 
 
-def finalize_backup(destination, media):
+def finalize_backup(destination, media, *, include_media=True):
     """Verify a private completed payload and publish its integrity manifest."""
+    # Even when media is omitted, verify the source originals while locked.
     counts = check_state(destination / 'state/events.sqlite3',
-                         destination / 'state/media', media)
-    manifest = {'format': 1, 'original_media': str(media),
+                         destination / 'state/media' if include_media else media, media)
+    manifest = {'format': 1 if include_media else 2, 'original_media': str(media),
                 'event_counts': counts, 'files': inventory(destination)}
+    if not include_media:
+        manifest['media_included'] = False
     marker = destination / 'manifest.json'
     temporary = destination / '.manifest.pending'
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -231,7 +258,7 @@ def finalize_backup(destination, media):
             json.dump(manifest, stream, sort_keys=True, indent=2)
             stream.write('\n')
         os.replace(temporary, marker)
-        verify_backup(destination)
+        verify_backup(destination, allow_without_media=not include_media)
     except BaseException:
         marker.unlink(missing_ok=True)
         raise
@@ -239,8 +266,8 @@ def finalize_backup(destination, media):
 
 
 @contextmanager
-def _locked_backup(config, state, media, destination, *, require_schema=False):
-    """Shared full-media implementation; keep the queue lock until caller exits."""
+def _locked_backup(config, state, media, destination, *, require_schema=False, include_media=True):
+    """Shared implementation; keep the queue lock until caller exits."""
     config, state, media = map(directory, (config, state, media))
     destination = new_destination(destination)
     disjoint(config, state, destination)
@@ -260,8 +287,9 @@ def _locked_backup(config, state, media, destination, *, require_schema=False):
             from deploy.schema_compatibility import check_schema
             with closing(read_db(destination / 'state/events.sqlite3')) as saved:
                 check_schema(saved)
-        copy_tree(media, destination / 'state/media')
-        counts = finalize_backup(destination, media)
+        if include_media:
+            copy_tree(media, destination / 'state/media')
+        counts = finalize_backup(destination, media, include_media=include_media)
         yield counts
 
 
@@ -273,12 +301,14 @@ def locked_backup(config, state, destination):
 
 
 @contextmanager
-def locked_installation_backup(root, destination):
-    """Full verified backup of a completed installation, with reviewed schema.
+def locked_installation_backup(root, destination, *, include_media=True):
+    """Verified backup of a completed installation, with reviewed schema.
 
     All writers must be stopped by the operator before entry. Keep the
     lock through subsequent offline update checks; no nested queue lock.
     """
+    if type(include_media) is not bool:
+        raise BackupError('Explicit boolean media selection required')
     from deploy.systemd_unit import installation
     root = installation(root, os.geteuid())
     destination = new_destination(destination)
@@ -287,12 +317,12 @@ def locked_installation_backup(root, destination):
     if destination.parent.stat().st_mode & 0o077:
         raise BackupError('Backup parent must be private')
     with _locked_backup(root / 'config', root / 'data', root / 'media',
-                        destination, require_schema=True) as counts:
+                        destination, require_schema=True, include_media=include_media) as counts:
         yield counts
 
 
-def create_installation_backup(root, destination):
-    with locked_installation_backup(root, destination) as counts:
+def create_installation_backup(root, destination, *, include_media=True):
+    with locked_installation_backup(root, destination, include_media=include_media) as counts:
         return counts
 
 
@@ -333,8 +363,10 @@ def main():
     installed = sub.add_parser('create-installation', help='Full backup of a completed installation; stop all writers first')
     installed.add_argument('--directory', required=True, type=Path)
     installed.add_argument('--destination', required=True, type=Path)
+    installed.add_argument('--without-media', action='store_true', help='Partial backup only; not full recovery')
     verify = sub.add_parser('verify')
     verify.add_argument('--backup', required=True, type=Path)
+    verify.add_argument('--allow-without-media', action='store_true', help='Explicitly accept partial backup verification')
     restore = sub.add_parser('rehearse')
     restore.add_argument('--backup', required=True, type=Path)
     restore.add_argument('--destination', required=True, type=Path)
@@ -342,19 +374,25 @@ def main():
     if os.geteuid() == 0:
         parser.error('Development backup tools must not run as root')
     os.umask(0o077)
+    partial = False
     try:
         if args.command == 'create':
             counts = create_backup(args.config, args.state, args.destination)
         elif args.command == 'create-installation':
-            counts = create_installation_backup(args.directory, args.destination)
+            partial = args.without_media
+            counts = create_installation_backup(args.directory, args.destination,
+                                                include_media=not partial)
         elif args.command == 'verify':
-            counts = verify_backup(args.backup)['event_counts']
+            manifest = verify_backup(args.backup, allow_without_media=args.allow_without_media)
+            partial = manifest['format'] == 2
+            counts = manifest['event_counts']
         else:
             counts = rehearse(args.backup, args.destination)
     except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as exc:
         print(f'Backup check failed ({type(exc).__name__}); no activation performed.', file=sys.stderr)
         return 1
-    print('Backup check passed; event counts: ' + json.dumps(counts, sort_keys=True))
+    prefix = 'Partial backup check passed (media excluded; not full recovery)' if partial else 'Backup check passed'
+    print(prefix + '; event counts: ' + json.dumps(counts, sort_keys=True))
     return 0
 
 

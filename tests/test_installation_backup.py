@@ -142,3 +142,86 @@ class InstallationBackupTests(unittest.TestCase):
         target = external/'manual'
         self.assertEqual(create_installation_backup(self.root,target),{'sent':1})
         self.assertEqual(verify_backup(target)['event_counts'],{'sent':1})
+
+    def create_partial(self):
+        return create_installation_backup(self.root,self.destination,include_media=False)
+
+    def test_partial_backup_explicit_format_and_offline_verification(self):
+        self.assertEqual(self.create_partial(),{'sent':1})
+        self.assertEqual(self.original.read_bytes(),b'original')
+        self.assertFalse((self.destination/'state/media').exists())
+        self.original.unlink()
+        with self.assertRaisesRegex(BackupError,'excludes media'):
+            verify_backup(self.destination)
+        manifest = verify_backup(self.destination,allow_without_media=True)
+        self.assertEqual(manifest['format'],2)
+        self.assertIs(manifest['media_included'],False)
+        self.assertEqual(set(manifest['files']),
+                         {'config/config.toml','config/.env','state/events.sqlite3'})
+        with closing(sqlite3.connect(self.destination/'state/events.sqlite3')) as db:
+            self.assertEqual(db.execute('SELECT accepted_utc FROM deliveries').fetchone(),(123,))
+        with self.assertRaisesRegex(BackupError,'excludes media'):
+            check_backup_schema(self.destination)
+        self.assertEqual(check_backup_schema(self.destination,allow_without_media=True)['schema_contract'],1)
+
+    def test_partial_backup_refuses_recovery_rehearsal(self):
+        self.create_partial()
+        recovery = self.root/'backups/rehearsal'
+        with self.assertRaisesRegex(BackupError,'excludes media'):
+            rehearse(self.destination,recovery)
+        self.assertFalse(recovery.exists())
+
+    def test_partial_creation_requires_intact_originals(self):
+        self.original.write_bytes(b'changed')
+        with self.assertRaisesRegex(BackupError,'Original differs'):
+            self.create_partial()
+        self.assertFalse((self.destination/'manifest.json').exists())
+        self.assertEqual(self.original.read_bytes(),b'changed')
+
+    def test_partial_creation_refuses_inconsistent_receipts(self):
+        with closing(sqlite3.connect(self.queue)) as db, db:
+            db.execute('UPDATE deliveries SET accepted_utc=NULL')
+        with self.assertRaisesRegex(BackupError,'receipt disagree'):
+            self.create_partial()
+        self.assertFalse((self.destination/'manifest.json').exists())
+
+    def test_partial_backup_tamper_detected(self):
+        self.create_partial()
+        (self.destination/'config/config.toml').write_text('changed')
+        with self.assertRaisesRegex(BackupError,'digest mismatch'):
+            verify_backup(self.destination,allow_without_media=True)
+
+    def test_partial_cannot_be_relabelled_as_full(self):
+        self.create_partial()
+        path = self.destination/'manifest.json'
+        manifest = json.loads(path.read_text())
+        manifest['format'] = 1
+        path.write_text(json.dumps(manifest))
+        with self.assertRaises(BackupError):
+            verify_backup(self.destination)
+        del manifest['media_included']
+        path.write_text(json.dumps(manifest))
+        with self.assertRaises((BackupError,FileNotFoundError)):
+            verify_backup(self.destination)
+
+    def test_partial_manifest_rejects_media_directory_and_invalid_flag(self):
+        self.create_partial()
+        media = self.destination/'state/media'
+        media.mkdir(mode=0o700)
+        with self.assertRaisesRegex(BackupError,'Unexpected media'):
+            verify_backup(self.destination,allow_without_media=True)
+        media.rmdir()
+        path = self.destination/'manifest.json'
+        manifest = json.loads(path.read_text())
+        manifest['media_included'] = True
+        path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(BackupError,'Unsupported backup manifest'):
+            verify_backup(self.destination,allow_without_media=True)
+
+    def test_partial_lock_retained(self):
+        with locked_installation_backup(self.root,self.destination,include_media=False):
+            with self.assertRaises(BlockingIOError):
+                with batch_lock(self.queue):
+                    pass
+        with batch_lock(self.queue):
+            pass

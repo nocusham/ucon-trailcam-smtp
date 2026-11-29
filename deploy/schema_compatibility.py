@@ -114,9 +114,9 @@ def check_schema(db):
     return {'schema_contract': SCHEMA_VERSION, 'tables': len(tables)}
 
 
-def check_backup_schema(backup):
+def check_backup_schema(backup, *, allow_without_media=False):
     """Validate private backup integrity and compare the standalone schema."""
     backup = Path(backup).absolute()
-    verify_backup(backup)
+    verify_backup(backup, allow_without_media=allow_without_media)
     with closing(read_db(backup / 'state/events.sqlite3')) as db:
         return check_schema(db)

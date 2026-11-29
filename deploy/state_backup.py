@@ -239,16 +239,13 @@ def finalize_backup(destination, media):
 
 
 @contextmanager
-def locked_backup(config, state, destination):
-    """Create a verified backup and retain the queue lock through the caller's checks.
-
-    Same-owner development paths only. All writers must already be stopped.
-    Do not call another queue-locking helper from inside this context.
-    """
-    config, state = directory(config), directory(state)
+def _locked_backup(config, state, media, destination, *, require_schema=False):
+    """Shared full-media implementation; keep the queue lock until caller exits."""
+    config, state, media = map(directory, (config, state, media))
     destination = new_destination(destination)
     disjoint(config, state, destination)
-    db, media = state / 'events.sqlite3', directory(state / 'media')
+    disjoint(config, media, destination)
+    db = state / 'events.sqlite3'
     regular(db)
     with queue_lock(db):
         destination.mkdir(mode=0o700)
@@ -259,9 +256,44 @@ def locked_backup(config, state, destination):
                 raise BackupError('Credential file is not private')
             copy_file(config / name, destination / 'config' / name)
         snapshot(db, destination / 'state/events.sqlite3')
+        if require_schema:
+            from deploy.schema_compatibility import check_schema
+            with closing(read_db(destination / 'state/events.sqlite3')) as saved:
+                check_schema(saved)
         copy_tree(media, destination / 'state/media')
         counts = finalize_backup(destination, media)
         yield counts
+
+
+@contextmanager
+def locked_backup(config, state, destination):
+    """Legacy layout; retain existing offline API for reference fixtures."""
+    with _locked_backup(config, state, Path(state) / 'media', destination) as counts:
+        yield counts
+
+
+@contextmanager
+def locked_installation_backup(root, destination):
+    """Full verified backup of a completed installation, with reviewed schema.
+
+    All writers must be stopped by the operator before entry. Keep the
+    lock through subsequent offline update checks; no nested queue lock.
+    """
+    from deploy.systemd_unit import installation
+    root = installation(root, os.geteuid())
+    destination = new_destination(destination)
+    if destination.is_relative_to(root) and destination.parent != root / 'backups':
+        raise BackupError('Use a fresh direct child of backups or an external directory')
+    if destination.parent.stat().st_mode & 0o077:
+        raise BackupError('Backup parent must be private')
+    with _locked_backup(root / 'config', root / 'data', root / 'media',
+                        destination, require_schema=True) as counts:
+        yield counts
+
+
+def create_installation_backup(root, destination):
+    with locked_installation_backup(root, destination) as counts:
+        return counts
 
 
 def create_backup(config, state, destination):
@@ -298,6 +330,9 @@ def main():
     create = sub.add_parser('create')
     for flag in ('config', 'state', 'destination'):
         create.add_argument('--' + flag, required=True, type=Path)
+    installed = sub.add_parser('create-installation', help='Full backup of a completed installation; stop all writers first')
+    installed.add_argument('--directory', required=True, type=Path)
+    installed.add_argument('--destination', required=True, type=Path)
     verify = sub.add_parser('verify')
     verify.add_argument('--backup', required=True, type=Path)
     restore = sub.add_parser('rehearse')
@@ -310,6 +345,8 @@ def main():
     try:
         if args.command == 'create':
             counts = create_backup(args.config, args.state, args.destination)
+        elif args.command == 'create-installation':
+            counts = create_installation_backup(args.directory, args.destination)
         elif args.command == 'verify':
             counts = verify_backup(args.backup)['event_counts']
         else:

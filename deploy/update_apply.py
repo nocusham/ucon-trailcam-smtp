@@ -1,6 +1,6 @@
 """Apply a prepared development update, with all writers stopped.
 
-Never start the service. No state restore, migration or rotation. A killed
+Never start the service. No state restore or migration. A killed
 process or power loss requires manual inspection; do not start an interrupted
 installation. All maintenance must be serialized by the operator.
 """
@@ -166,8 +166,15 @@ def apply(root, group, *, builder=build_runtime, runner=run_command):
                     check_artifact(artifact,previous)
                     publish(group/'failed.json',dict(result,status='previous-program-restored'))
                     raise
-                # Keep applying.json as an audit record; applied.json is the
-                # successful completion marker. No automatic restart.
+                # Rotation is post-commit, under the same queue lock. A
+                # maintenance failure must never revert a successful update.
+                try:
+                    from deploy.backup_rotation import rotate
+                    removed,retained = rotate(root,group)
+                    print(f'Update backup rotation: removed={removed}; unverified groups retained={retained}.')
+                except Exception as exc:
+                    print(f'Update applied; backup rotation incomplete ({type(exc).__name__}). Inspect backups.',
+                          file=sys.stderr)
                 return result
     finally:
         os.umask(old_umask)

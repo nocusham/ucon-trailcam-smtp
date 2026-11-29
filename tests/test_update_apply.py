@@ -25,6 +25,9 @@ class UpdateApplyTests(unittest.TestCase):
         self.fixture.run_prepare()
         self.venv = self.root/'.venv'
         (self.venv/'old-runtime').write_text('previous')
+        # Match a private installer venv even under an operator umask of 0002.
+        (self.venv/'old-runtime').chmod(0o600)
+        (self.venv/'pyvenv.cfg').chmod(0o600)
         self.calls = []
 
     def builder(self,root,work,*,runner):

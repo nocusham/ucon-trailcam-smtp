@@ -62,8 +62,12 @@ def mailbox(value):
 def load_profiles(path):
     with Path(path).open('rb') as source:
         data = tomllib.load(source)
-    if set(data) - {'cameras', 'alerts', 'download_retry', 'retention', 'download', 'smtp_pacing'} or not isinstance(data.get('cameras'), list) or not data['cameras']:
+    if set(data) - {'cameras', 'alerts', 'download_retry', 'retention', 'download', 'smtp_pacing', 'logging'}:
+        raise DeliveryError('Unknown top-level configuration option')
+    if not isinstance(data.get('cameras'), list) or not data['cameras']:
         raise DeliveryError('Expected a nonempty [[cameras]] list')
+    from ucon_trailcam_smtp.local_logging import parse_logging
+    parse_logging(data.get('logging'))
     from ucon_trailcam_smtp.health_alerts import parse_alerts
     parse_alerts(data.get('alerts'))
     from ucon_trailcam_smtp.download_retry import parse_retry

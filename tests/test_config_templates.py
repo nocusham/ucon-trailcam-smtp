@@ -4,7 +4,8 @@ import tempfile
 import tomllib
 import unittest
 
-from ucon_trailcam_smtp.camera_smtp import load_profiles
+from ucon_trailcam_smtp.camera_smtp import load_profiles, DeliveryError
+from ucon_trailcam_smtp.local_logging import parse_logging
 from ucon_trailcam_smtp.health_alerts import parse_alerts
 from ucon_trailcam_smtp.download_retry import parse_retry
 from ucon_trailcam_smtp.media_retention import parse_retention
@@ -37,6 +38,30 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(parse_retry(raw['download_retry']), parse_retry(None))
         from ucon_trailcam_smtp.smtp_pacing import parse_interval
         self.assertEqual(parse_interval(raw['smtp_pacing']), 30)
+        self.assertEqual(parse_logging(raw['logging']), parse_logging(None))
+
+    def test_shared_profile_parser_validates_logging_and_unknown_sections(self):
+        entry = ('[[cameras]]\nname = "one"\nuid = "fixture"\n'
+                 '[cameras.smtp]\nhost = "smtp.example.invalid"\n'
+                 'from = "sender@example.invalid"\nto = "recipient@example.invalid"\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'config.toml'
+            for prefix in ('', '[logging]\n', '[logging]\nmax_mib=1\nbackups=0\nretention_days=2\n'):
+                with self.subTest(prefix=prefix):
+                    path.write_text(prefix + entry)
+                    self.assertEqual(load_profiles(path)[0].name, 'one')
+            for prefix in ('logging=true\n', '[logging]\nbackups=true\n',
+                           '[logging]\nunknown=2\n', '[logging]\nmax_mib=101\n'):
+                with self.subTest(prefix=prefix):
+                    path.write_text(prefix + entry)
+                    with self.assertRaisesRegex(ValueError, 'Invalid logging configuration'):
+                        load_profiles(path)
+            path.write_text('[unknown]\nvalue=1\n' + entry)
+            with self.assertRaisesRegex(DeliveryError, 'Unknown top-level configuration option'):
+                load_profiles(path)
+            path.write_text('[logging]\n')
+            with self.assertRaisesRegex(DeliveryError, 'Expected a nonempty'):
+                load_profiles(path)
 
     def test_global_and_per_camera_download_limits(self):
         entry = (

@@ -134,3 +134,65 @@ for name in ('data','media','logs','backups'):
 print('No queue, media, logs or backups created.')
 PY
 echo "S2.2 disposable installation checks passed."
+
+echo "=== S3 installed configuration and local logging ==="
+(
+    cd "$WORK/empty"
+    "$PY" -I - "$TARGET" "$WORK" <<'PY'
+from pathlib import Path
+import os
+import sys
+import tomllib
+from ucon_trailcam_smtp.camera_smtp import load_profiles
+from ucon_trailcam_smtp.local_logging import LogSettings, local_logging, parse_logging
+
+target, work = map(Path, sys.argv[1:])
+config = target/'config/config.toml'
+profiles = load_profiles(config)
+assert len(profiles) == 1 and profiles[0].uid == 'REPLACE_WITH_CAMERA_UID'
+with config.open('rb') as source:
+    settings = parse_logging(tomllib.load(source)['logging'])
+assert settings == LogSettings()
+# Exercise the installed logger with synthetic records only, outside install.
+logs = work/'synthetic-logs'
+logs.mkdir(mode=0o700)
+log = logs/'service.log'
+with local_logging(log, settings=LogSettings(max_mib=1, backups=1, retention_days=2)):
+    print('Synthetic S3 logging check')
+assert ' INFO Synthetic S3 logging check\n' in log.read_text()
+assert log.stat().st_mode & 0o777 == 0o600
+print('Installed configuration and local logging OK.')
+PY
+    grep -q -- '--log-file' "$WORK/help.txt"
+    grep -q -- '--log-level' "$WORK/help.txt"
+)
+
+echo "=== S3 unit generation for actual installation ==="
+(
+    cd "$SOURCE"
+    "$REF_PY" -m deploy.systemd_unit --directory "$TARGET" --mode user > "$WORK/user.service"
+    "$REF_PY" -m deploy.systemd_unit --directory "$TARGET" --mode system --user "$(id -un)" > "$WORK/system.service"
+)
+grep -Fx "WorkingDirectory=$TARGET" "$WORK/user.service"
+grep -Fx "WorkingDirectory=$TARGET" "$WORK/system.service"
+grep -Fx "User=$(id -un)" "$WORK/system.service"
+grep -Fx 'WantedBy=default.target' "$WORK/user.service"
+grep -Fx 'WantedBy=multi-user.target' "$WORK/system.service"
+for unit in "$WORK/user.service" "$WORK/system.service"; do
+    grep -Fx 'StandardOutput=journal' "$unit"
+    grep -Fx 'StandardError=journal' "$unit"
+    if grep -Eq -- '--log-file|--download|--send|^EnvironmentFile=' "$unit"; then
+        echo "Unexpected opt-in action or file logging in default unit." >&2
+        exit 1
+    fi
+done
+echo "Both units rendered; no daemon contacted and no unit installed."
+# Assert the installation is still inert after S3 checks.
+"$PY" -I - "$TARGET" <<'PY'
+from pathlib import Path
+import sys
+target = Path(sys.argv[1])
+for name in ('data','media','logs','backups'):
+    assert not any((target/name).iterdir()), name
+PY
+echo "S3.4 installed configuration, logging and unit generation checks passed."

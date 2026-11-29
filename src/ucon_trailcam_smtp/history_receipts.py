@@ -4,6 +4,7 @@ All writes require the existing queue lock. A reservation is uncertain
 until confirmed accepted or proven not submitted.
 """
 import json
+from typing import NamedTuple
 
 
 def exists(db):
@@ -113,3 +114,77 @@ def rollback_unsent(db, uid, message_id, count):
                          'AND accepted_utc IS NULL',(uid,message_id))
         if cur.rowcount!=count:
             raise ValueError('Historical receipt rollback mismatch')
+
+
+class UncertainMessage(NamedTuple):
+    """Private operator snapshot of one complete unresolved historical message."""
+    camera_uid: str
+    message_id: str
+    started_utc: int
+    route_json: str
+    items: tuple
+
+
+def _uncertain_message(db, uid, message_id):
+    rows = db.execute(
+        'SELECT itemid,et_utc,started_utc,accepted_utc,route_json '
+        'FROM historical_deliveries WHERE camera_uid=? AND message_id=? ORDER BY itemid',
+        (uid,message_id)).fetchall()
+    if not rows:
+        raise ValueError('Historical message not found')
+    started, route = rows[0][2], rows[0][4]
+    if (type(started) is not int or started<=0 or not isinstance(route,str)
+            or not isinstance(json.loads(route),dict)):
+        raise ValueError('Invalid historical message evidence')
+    if any(type(stamp) is not int or stamp<=0 or not isinstance(ident,str) or not ident
+           or type(began) is not int or began!=started or accepted is not None or saved_route!=route
+           for ident,stamp,began,accepted,saved_route in rows):
+        raise ValueError('Historical message is not consistently unresolved')
+    return UncertainMessage(uid,message_id,started,route,
+                            tuple((ident,stamp) for ident,stamp,_,_,_ in rows))
+
+
+def list_uncertain(db, uid):
+    """Read-only snapshot; no lazy schema initialization or receipt writes."""
+    if not exists(db):
+        return []
+    ids = db.execute('SELECT DISTINCT message_id FROM historical_deliveries '
+                     'WHERE camera_uid=? AND accepted_utc IS NULL',(uid,)).fetchall()
+    return sorted((_uncertain_message(db,uid,mid) for mid, in ids),
+                  key=lambda m:(m.started_utc,m.message_id))
+
+
+def resolve_uncertain(db, expected, decision, now):
+    """Resolve a complete message after explicit operator verification.
+
+    The caller must hold the shared queue lock and ensure the service is
+    stopped. The expected snapshot must come from list_uncertain. The
+    accepted decision records the confirmation time, not an inferred
+    transport timestamp. not-submitted requires positive evidence that
+    SMTP did not accept the message; absence from an inbox is insufficient.
+    No transport, event transitions, retry reset or file deletion here.
+    """
+    if not isinstance(expected,UncertainMessage) or decision not in ('accepted','not-submitted'):
+        raise ValueError('Invalid historical resolution decision')
+    if type(now) is not int or now<=0 or now<expected.started_utc:
+        raise ValueError('Invalid historical resolution timestamp')
+    if db.in_transaction:
+        raise ValueError('Historical resolution requires an idle transaction')
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        if not exists(db):
+            raise ValueError('Historical message not found')
+        current = _uncertain_message(db,expected.camera_uid,expected.message_id)
+        if current!=expected:
+            raise ValueError('Historical message changed since inspection')
+        if decision=='accepted':
+            cur = db.execute('UPDATE historical_deliveries SET accepted_utc=? '
+                             'WHERE camera_uid=? AND message_id=? AND accepted_utc IS NULL',
+                             (now,current.camera_uid,current.message_id))
+        else:
+            cur = db.execute('DELETE FROM historical_deliveries '
+                             'WHERE camera_uid=? AND message_id=? AND accepted_utc IS NULL',
+                             (current.camera_uid,current.message_id))
+        if cur.rowcount!=len(current.items):
+            raise ValueError('Historical resolution group mismatch')
+    return len(current.items)

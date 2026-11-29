@@ -215,16 +215,27 @@ def main(argv=None):
     parser.add_argument('--send-alerts', action='store_true')
     parser.add_argument('--resume-login', action='store_true')
     parser.add_argument('--cleanup', action='store_true', help='Explicit local image cleanup even without --send (legacy disable respected)')
+    parser.add_argument('--log-file', type=Path, help='Opt-in private local service.log; omit for journal/console only')
+    parser.add_argument('--log-level', choices=('INFO', 'DEBUG'), default='INFO',
+                        help='Local log verbosity; DEBUG adds safe operational diagnostics only')
     args = parser.parse_args(argv)
     if not 1 <= args.cycles <= 1000 or not 10 <= args.interval <= 900 or (args.batch_limit is not None and not 1 <= args.batch_limit <= MAX_BATCH_LIMIT):
         parser.error('cycles 1–1000; interval 10–900 seconds; batch-limit 1–100')
+    if args.log_level == 'DEBUG' and args.log_file is None:
+        parser.error('--log-level DEBUG requires --log-file')
+    from ucon_trailcam_smtp.local_logging import local_logging
     logging.disable(logging.CRITICAL)
     try:
-        return asyncio.run(run(args))
-    except KeyboardInterrupt:
-        return 130
-    except Exception as exc:
-        print(f'Service stopped; {error_fields(exc)}.')
+        with local_logging(args.log_file, args.log_level):
+            try:
+                return asyncio.run(run(args))
+            except KeyboardInterrupt:
+                return 130
+            except Exception as exc:
+                print(f'Service stopped; {error_fields(exc)}.')
+                return 1
+    except (OSError, ValueError):
+        print('Service stopped; local file logging failed.', file=sys.stderr)
         return 1
 
 

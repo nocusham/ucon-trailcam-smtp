@@ -45,7 +45,10 @@ class LocalLogTests(unittest.TestCase):
         stdout = sys.stdout
         with local_logging(None):
             self.assertIs(sys.stdout,stdout)
-        self.assertEqual(list(self.root.iterdir()),[])
+        # The shared fixture already contains config.toml; logging must
+        # neither create any other file nor modify that configuration.
+        self.assertEqual(list(self.root.iterdir()),[self.config])
+        self.assertEqual(self.config.read_bytes(),b'')
 
     def test_debug_safe_marker(self):
         with local_logging(self.path,'DEBUG'):

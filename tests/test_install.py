@@ -64,6 +64,9 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(info['bundle_sha256'],self.digest)
         self.assertEqual(info['wheel_sha256'],self.manifest['files'][WHEEL]['sha256'])
         self.assertEqual(info['directory'],str(self.target))
+        artifact = self.target/'artifacts/current.zip'
+        self.assertEqual(artifact.read_bytes(),self.bundle.read_bytes())
+        self.assertEqual(stat.S_IMODE(artifact.stat().st_mode),0o600)
         self.assertEqual(len(self.commands),6)
         self.assertIn('venv',self.commands[0])
         self.assertIn('--no-deps',self.commands[2])

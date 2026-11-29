@@ -72,7 +72,7 @@ from ucon_trailcam_smtp.local_credentials import _default_secret_path, read_secr
 target, source = map(Path, sys.argv[1:3])
 commit, digest = sys.argv[3:5]
 wheel = Path(sys.argv[5])
-for path in [target, *(target / name for name in ('config','data','media','logs','backups'))]:
+for path in [target, *(target / name for name in ('config','data','media','logs','backups','artifacts'))]:
     assert path.is_dir() and not path.is_symlink(), path.name
     assert stat.S_IMODE(path.stat().st_mode) == 0o700, path.name
     assert path.stat().st_uid == os.geteuid(), path.name
@@ -87,6 +87,9 @@ assert info['format'] == 1 and info['status'] == 'development-only'
 assert info['source_commit'] == commit and info['bundle_sha256'] == digest
 assert info['wheel_sha256'] == hashlib.sha256(wheel.read_bytes()).hexdigest()
 assert info['directory'] == str(target)
+artifact = target/'artifacts/current.zip'
+assert artifact.stat().st_mode & 0o777 == 0o600
+assert hashlib.sha256(artifact.read_bytes()).hexdigest() == digest
 assert info['project_version'] == metadata.version('ucon-trailcam-smtp')
 assert not (target/'.install-info.pending').exists()
 assert Path(sys.prefix) == target/'.venv' and sys.prefix != sys.base_prefix
@@ -196,3 +199,11 @@ for name in ('data','media','logs','backups'):
     assert not any((target/name).iterdir()), name
 PY
 echo "S3.4 installed configuration, logging and unit generation checks passed."
+
+echo "=== S4.2a retained program artifact ==="
+(
+    cd "$SOURCE"
+    "$REF_PY" -m deploy.program_backup save --directory "$TARGET" --destination "$TARGET/backups/program-check"
+    "$REF_PY" -m deploy.program_backup verify --backup "$TARGET/backups/program-check"
+)
+echo "S4.2a program artifact checks passed."

@@ -497,3 +497,16 @@ S4.1a owner-provided reference verification at 7011f1c: 8/8 installation backup 
 ### S4.1b partial backup without managed images
 
 Only when deliberately selected for an offline maintenance checkpoint, append `--without-media` to `create-installation`. Verify with `python3 -m deploy.state_backup verify --backup "$BACKUP" --allow-without-media`. The command reports a partial backup, not full recovery. Format 2 has `media_included: false` and no `state/media` directory. Original receipts and absolute paths are preserved in the database; image files are not copied. Source referenced images are checked while the queue lock is held at creation, not during later partial verification. No source files are removed. A partial backup cannot replace missing images or be used for full recovery rehearsal. Both backup types include secrets and need private storage. External historical exports still excluded. Default full verification rejects partial backups. Do not rewind current SMTP acceptance records during rollback.
+
+S4.1b reference verification at b23d865 (owner-provided): 16/16 installation backup tests in 0.084 s, 48/48 related in 0.238 s, 418/418 full regression in 2.564 s. S4.2a retains the exact verified source ZIP at artifacts/current.zip for new installs before publishing install-info; 0700 directory and 0600 artifact. Separate deploy.program_backup save/verify snapshots contain only original install-info and project bundle, validate commit, outer digest, bundle contents and wheel digest, reject existing targets. Older installations may explicitly supply the exact original ZIP matching recorded digest; missing artifact blocks snapshot. No venv relocation, dependency wheelhouse, state restore, automatic activation or backup rotation. Stop writers and concurrent maintenance before use. Seven additional offline tests (425 expected); disposable install check extended. Reference execution pending; code rollback remains dependent on availability of pinned dependencies and supported interpreter.
+
+## S4.2a program artifact snapshot (development only)
+
+New installations retain `artifacts/current.zip`. From the trusted matching source checkout, after stopping writers and other maintenance:
+
+```sh
+python3 -m deploy.program_backup save --directory "$INSTALL" --destination "$INSTALL/backups/program-YYYYMMDD-HHMMSS"
+python3 -m deploy.program_backup verify --backup "$INSTALL/backups/program-YYYYMMDD-HHMMSS"
+```
+
+For pre-S4.2a installs, explicitly add `--bundle /path/to/original.zip` to save; the exact digest in install-info must match. Do not reconstruct or substitute a same-version bundle. Program snapshots are distinct from state backups and contain no local credentials or state. They are not self-contained offline installers: third-party dependencies are not redistributed. Verification establishes artifact consistency, not the integrity of currently installed package files or authenticity of a modified local marker. No restore or update is performed in this step. The update procedure must keep the queue lock throughout maintenance, check current state and never rewind the database. No automatic deletion.

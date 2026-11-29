@@ -24,7 +24,7 @@ if __package__ in (None, ''):
 from deploy.release_bundle import verify_bundle, commit_id, WHEEL
 
 MAX_ARCHIVE = 64 * 1024 * 1024
-DIRECTORIES = ('config', 'data', 'media', 'logs', 'backups')
+DIRECTORIES = ('config', 'data', 'media', 'logs', 'backups', 'artifacts')
 VERSION = '0.0.0.dev0'
 REQUIREMENTS = 'deploy/requirements-reference.txt'
 
@@ -125,6 +125,8 @@ for line in Path(sys.argv[1]).read_text().splitlines():
                     'project_version':VERSION,'python':platform.python_version(),
                     'installed_utc':dt.datetime.now(dt.timezone.utc).isoformat(),
                     'directory':str(target)}
+            # Retain the exact verified input, not a reconstructed wheel.
+            write_private(target/'artifacts/current.zip',snapshot.read_bytes())
             # Publish the completion marker only after its full contents exist.
             # A failed install can leave files, but has no verified marker.
             marker = target/'.install-info.pending'

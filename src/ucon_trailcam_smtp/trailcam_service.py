@@ -43,10 +43,12 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
     session = DiagnosticRelay(uid, password)
     session.started = time.monotonic()
     reserve(db, uid, ids, int(time.time()), policy)
+    # relay_compat suppresses both SDK streams, including callback prints.
+    # Buffer only allowlisted reasons after a successful database commit.
+    retry_reasons = []
     def failed(ident, reason):
         record_failure(db, uid, ident, int(time.time()), reason, policy)
-        safe_reason = allowed(reason, ('relay_timeout', 'missing', 'ambiguous', 'download_timeout'))
-        print(f'Camera {profile.name}: original retry scheduled; reason={safe_reason}.')
+        retry_reasons.append(allowed(reason, ('relay_timeout', 'missing', 'ambiguous', 'download_timeout')))
     listing = True
     print(f'Camera {profile.name}: due={len(ids)}; opening one relay.')
     try:
@@ -65,6 +67,10 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
         print(f'Camera {profile.name}: confirmed remote timeout; stage={"relay_or_list" if listing else "file_transfer"}; retry scheduled.')
         return 1
     finally:
+        # The relay context has exited, even on timeout or another exception.
+        # Never replay raw SDK output, identifiers or exception text.
+        for reason in retry_reasons:
+            print(f'Camera {profile.name}: original retry scheduled; reason={reason}.')
         sync_download_health(db, uid, int(time.time()), threshold)
         print(f'Camera {profile.name}: relay finished; elapsed={time.monotonic()-session.started:.1f}s.')
 

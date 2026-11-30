@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S5.5a/b: target platform acceptance, no service activation or live state.
+# S5.5a/b/c.1: target acceptance; optional local systemd probe only.
 set -euo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -9,7 +9,7 @@ if [[ "$(id -u)" == 0 ]]; then
 fi
 PY=/usr/bin/python3
 MODE="${1:-}"
-[[ "$#" -le 1 && ( -z "$MODE" || "$MODE" == --maintenance ) && -x "$PY" ]]
+[[ "$#" -le 1 && ( -z "$MODE" || "$MODE" == --maintenance || "$MODE" == --systemd-user ) && -x "$PY" ]]
 "$PY" -I -B - <<'PYTHON'
 import platform
 import sys
@@ -30,6 +30,13 @@ git -C "$ROOT" rev-parse HEAD
 uname -sr
 systemctl --version
 dpkg-query -W python3 python3-venv
+if [[ "$MODE" == --systemd-user ]]; then
+    echo "=== S5.5c.1 user manager preflight ==="
+    [[ "${XDG_RUNTIME_DIR:-}" == "/run/user/$(id -u)" ]]
+    systemctl --user show-environment >/dev/null
+    bash "$ROOT/deploy/check-install.sh" "$PY" --systemd-user
+    exit 0
+fi
 if [[ "$MODE" == --maintenance ]]; then
     echo "=== S5.5b actual update, rollback and rotation ==="
     bash "$ROOT/deploy/check-update.sh" "$PY" --rollback-rotation

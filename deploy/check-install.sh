@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable local development installation; never activate the service.
+# Disposable local development installation; optional local systemd probe only.
 set -euo pipefail
 umask 077
 if [[ "$(id -u)" == 0 ]]; then
@@ -7,7 +7,9 @@ if [[ "$(id -u)" == 0 ]]; then
     exit 1
 fi
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-REF_PY="${1:?Usage: bash deploy/check-install.sh /absolute/path/to/reference/python}"
+REF_PY="${1:?Usage: bash deploy/check-install.sh /absolute/path/to/reference/python [--systemd-user]}"
+MODE="${2:-}"
+[[ "$#" -le 2 && ( -z "$MODE" || "$MODE" == --systemd-user ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-install-check.XXXXXXXX")"
 WORK="$(cd -- "$WORK" && pwd -P)"
@@ -241,3 +243,17 @@ assert not (target/'uninstalling.json').exists()
 assert not (target/'uninstalled.json').exists()
 PY
 echo "S5.1 disposable installation and maintenance entry-point checks passed."
+
+if [[ "$MODE" == --systemd-user ]]; then
+    bash "$SOURCE/deploy/check-systemd-user.sh" "$WORK" "$TARGET"
+    sha256sum -c "$WORK/unchanged.sha256"
+    "$PY" -I -B - "$TARGET" <<'PYTHON'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+for name in ('data','media','logs'):
+    assert not any((root/name).iterdir()), name
+assert {p.name for p in (root/'backups').iterdir()} == {'program-check'}
+PYTHON
+    echo "S5.5c.1 user systemd lifecycle checks passed; no camera worker started."
+fi

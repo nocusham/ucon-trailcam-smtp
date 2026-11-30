@@ -4,6 +4,8 @@ This records development milestones, not a published production release.
 
 ## Unreleased — 2026-11-28
 
+- 2026-11-30: establish [Release roadmap A–G](docs/RELEASE_ROADMAP.md) and independent Phase A audit brief; technical acceptance complete, live/release gates unchanged. Documentation only.
+
 ### Reference camera identification (documentation correction)
 
 - The owner confirmed DEATTI as the manufacturer and DL04 as the model designation printed on the camera and retail box on 2026-11-26. The earlier `H4` label in the development history refers to this same reference camera; its origin is not established. It must not be presented as a confirmed manufacturer model or hardware designation. No runtime changes or new compatibility claims.

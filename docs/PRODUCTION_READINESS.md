@@ -9,6 +9,8 @@ Last verified complete prototype run: 328/328 at 4cfbabe, 2.271 s;
 the later 340-test suite was not executed. S1 removes obsolete
 prototype-specific tests, not runtime regression coverage.
 
+**Current release coordination (2026-11-30):** [Release roadmap A–G](RELEASE_ROADMAP.md). Phase A is a read-only independent audit; technical acceptance is complete, production approval is not granted.
+
 ## Remaining gates
 
 - S1 passed: owner confirmed 56979da, 253/253 in 2.141 s and package/development bundle success.

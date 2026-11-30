@@ -6,6 +6,8 @@ Experimental self-hosted SMTP bridge for Ucon 4G trail cameras, using original S
 
 **Development status (2026-11-27):** the DEATTI DL04 reference camera's cloud discovery, SD original download and SMTP delivery are live-tested. The reference-server soak run reached 1,529 cycles; six new SMTP acceptances and six relay openings were reported in the latest cumulative counters, all six messages were confirmed received by the owner, and three transient cloud failures recovered automatically. The process restart completed 3/3 cycles without error, relay or resend; the queue remained at ten sent events. Sustained outages, actual SMTP/SD failure recovery and production deployment remain pending. Do not treat this version as an unattended production release.
 
+**Current release coordination (2026-11-30):** [Release roadmap A–G](docs/RELEASE_ROADMAP.md). Phase A is a read-only independent audit; technical acceptance is complete, production approval is not granted.
+
 ## Current status
 
 | Component | Status |

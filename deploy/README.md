@@ -7,6 +7,8 @@ prototype through c895064 is superseded; its final 340-test suite was not
 run. See Git history for that prototype. Do not alter the active L3
 checkout or venv, create the production LXC or publish a release yet.
 
+**Current release coordination (2026-11-30):** [Release roadmap A–G](../docs/RELEASE_ROADMAP.md). Phase A is a read-only independent audit; technical acceptance is complete, production approval is not granted.
+
 ## Installation contract
 
 Linux; Debian 13 is the reference target, not a container requirement.

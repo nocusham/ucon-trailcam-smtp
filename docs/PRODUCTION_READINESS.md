@@ -1,0 +1,28 @@
+# Verification and production readiness
+
+Technical acceptance covers S1–S5.5 at [e29b269514fc10cd7880d9269076250daadc5ea4](https://github.com/nocusham/ucon-trailcam-smtp/commit/e29b269514fc10cd7880d9269076250daadc5ea4). The [release roadmap](RELEASE_ROADMAP.md) owns approval status. The following results refer to the specified setup and evidence source.
+
+## Verification scope
+
+| Evidence | Environment | Verified scope and limit |
+| --- | --- | --- |
+| S1–S5.1 · owner reports | Ubuntu, CPython 3.14.4 | 484-test regression and disposable installation with maintenance-entry checks. The separate Ubuntu S5.1 package final marker was not supplied. |
+| S5.2–S5.4 · owner reports | Reference test environment | Actual update, code rollback with current receipts preserved, three-generation automatic backup rotation, keep-data uninstall and complete purge. Fixtures used synthetic state. |
+| S5.5a/b · owner reports | Unprivileged Debian 13 x86-64 Proxmox LXC, CPython 3.13.5 | Confirmed full package check, pinned dependencies including KCP, full regression, installation and disposable maintenance. |
+| S5.5c · owner reports | Same disposable LXC | User systemd and system service lifecycle, failure restart and journal. Lingering startup after reboot, graceful stop, integrity and cleanup. Tests ran local probe processes. |
+| Phase A · independent audit | Debian 13.7, CPython 3.13.5 and 3.14.4 | 484/484 on both interpreters at `a26bb7f0296b022250a04a2179f9ab6b2fb6ee65`. Separate 3.13.5 builds and disposable install/update/rollback/purge checks passed. Application live behavior, systemd lifecycle and hard interruptions remained outside the audit execution. |
+| Phase B · documentation verification | Isolated Debian 13, CPython 3.13.5 | On the Phase B review candidate, 484/484 regression tests passed during package verification. A separate disposable installation also passed, including unit rendering. |
+
+[Detailed historical milestones and source links](development/TEST_EVIDENCE.md)
+
+## Capability status
+
+| Status | Scope |
+| --- | --- |
+| Implemented and verified offline | Per-camera queue and receipt state, automatic/historical selection, TLS modes, retry and pacing, retention, installation, backup, update, code rollback, rotation, uninstall and Unit rendering. |
+| Implemented with representative live evidence | Selected DEATTI DL04 event discovery, matching, SD originals and single-recipient SMTP on historical reference runs. The validation concerns documented earlier builds and test periods. |
+| Implemented with open behavior or scope | Automatic uncertain-outcome detection and hold, cloud completeness, multi-camera fault isolation, grouped live SMTP, interruption recovery, alarm ambiguity and authenticated reach of the relay path. See the [Phase A findings](RELEASE_ROADMAP.md#phase-a-findings). |
+| Planned or deferred | S5.6, Revierwelt live validation, validation of other models, optional image footer, supported automatic SMTP resolution and a verified operator recovery guide. |
+| Superseded | Fixed-path privileged deployment and release switching from the [earlier prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e). The current architecture uses one private installation per user-selected target. |
+
+The evidence for normal maintenance does not imply a recovery guarantee after power loss. Acceptance by an SMTP server also does not establish inbox delivery. A production decision requires completion of the documented live, licensing and release gates.

@@ -1,32 +1,19 @@
-# Lokale Zugangsdaten und Neustart
+# Local credentials
 
-Die Installation verwendet zwei lokale, nicht versionierte Dateien: config.local.toml (Kamera- und SMTP-Einstellungen) und .env (vertrauliche Zugangsdaten). Beide bleiben auf dem Datenträger erhalten. Standardpfad der .env ist neben den Python-Skripten; optional setzt der Betreiber UCON_SECRETS_FILE auf einen anderen absoluten Dateipfad. Kein Shell-Sourcing, keine neue Abhängigkeit und kein interaktiver Passwortmanager nötig.
+Use private files owned by the application account. The credential loader opens a regular UTF-8 file of at most 64 KiB with file mode `0600` or `0400`. It rejects a symbolic link at the secret file itself, invalid keys, duplicate keys and malformed lines. Format each value as literal `NAME=value`. Comments occupy separate lines. The reader does not perform shell expansion, quoting or interpolation. [Public template](../config/.env.example)
 
-```sh
-umask 077
-test -e .env || cp .env.example .env
-test -e config.local.toml || cp config.example.toml config.local.toml
-chmod 600 .env config.local.toml
-nano .env
-```
+| Context | Credential source |
+| --- | --- |
+| Installed service | The generator sets `UCON_SECRETS_FILE` to the absolute path of `config/.env`. An installed wheel has no implicit lookup path. For a manual invocation, select the private file explicitly or provide the required keys in the process environment. |
+| Source checkout | The fallback file is the checkout-root `.env`. An explicit `UCON_SECRETS_FILE` overrides that path. |
+| Offline installed compatibility check | The selected private file is passed explicitly, with an empty environment fallback. Update preparation therefore expects required credentials in the file. |
 
-Die Datei muss dem ausführenden Benutzer gehören und Modus 600 oder 400 haben. Symbolische Links, nicht reguläre Dateien, doppelte Schlüssel und fehlerhafte Einträge werden abgelehnt. UTF-8; NAME=Wert, eine Zeile je Schlüssel; kein export und keine Anführungszeichen als Syntax. Der gesamte Inhalt hinter dem ersten Gleichheitszeichen wird als Literal gelesen, auch Sonderzeichen und Leerzeichen. Kommentare nur auf eigenen Zeilen. Nicht mit source ausführen. Dateiwerte haben Vorrang vor schon exportierten Variablen, fehlende Schlüssel greifen auf die Prozessumgebung zurück. Wenn die Standarddatei fehlt, bleibt das bisherige Verhalten erhalten. Explizit gesetzter, fehlender UCON_SECRETS_FILE ist ein Fehler. Keine Dateiinhalte oder Kennwörter in Logs.
+File values override same-named environment values even when the file value is empty. Absent keys fall back to the environment where the caller permits it. A missing explicit file is an error. Use the file directly and keep it out of shell arguments, source control and shared output. The generated unit sets a path through `Environment=`. Do not use `EnvironmentFile=` for this format.
 
-```dotenv
-UCON_ACCOUNT=mein-konto@example.invalid
-UCON_PASSWORD=MEIN_UCON_PASSWORT
-SMTP_PASSWORD=MEIN_SMTP_PASSWORT
-SMTP_PASSWORD_KAMERA2=WEITERES_SMTP_PASSWORT
-```
+| Key | Purpose |
+| --- | --- |
+| `UCON_ACCOUNT` and `UCON_PASSWORD` | Required for account discovery in unattended mode. Checkout probes can prompt for missing values. |
+| Configured `password_env` keys | Reference a password in the selected source for camera and alert SMTP. Common template names are `SMTP_PASSWORD` and `ALERT_SMTP_PASSWORD`. |
+| Legacy `SMTP_HOST`, `SMTP_FROM`, `SMTP_TO`, `SMTP_SECURITY`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` | Settings for the standalone SMTP probe and legacy queue sender. HOST, FROM and TO are required for that sender. TLS mode defaults to STARTTLS and controls the default port. Auth pairs username and password. `SMTP_MODE` is a process-environment default for the legacy queue sender. |
 
-In config.local.toml verweist password_env auf den Schlüsselnamen, nicht auf das Passwort. Alternativ ist ausschließlich das öffentlich dokumentierte Revierwelt-Passwort password = "mail" zugelassen, wenn host smtp.revierwelt.de und Empfänger @revierwelt.de sind. Dann password_env weglassen. username ohne Passwortquelle bzw. beide Quellen gleichzeitig werden abgelehnt. Bei SMTP ohne Anmeldung username und beide Passwortfelder weglassen. Kein Revierwelt-Livetest bis Projektabschluss.
-
-Die manuellen Ucon-Probes nutzen read_credentials(); bei fehlenden Werten dürfen sie interaktiv nachfragen. Der spätere unbeaufsichtigte Dienst muss read_credentials(interactive=False) nutzen und bei fehlenden Angaben mit einem verständlichen, geheimnisfreien Fehler beenden. camera_smtp.py lädt Zugangsdaten nur beim tatsächlichen Versand. Die alten SMTP-Probes lesen ihre globalen SMTP_* Einstellungen ebenfalls über den lokalen Loader; diese globalen Einstellungen sind nicht die Mehrkamera-Konfiguration.
-
-Beim späteren systemd-Dienst wird der dedizierte, unprivilegierte Benutzer die private Datei direkt lesen, optional UCON_SECRETS_FILE=/absoluter/pfad/.env in der Unit (nur Pfad, keine Geheimnisse). Ein Neustart benötigt keine manuelle Anmeldung oder export-Befehle, sofern der Dienst aktiviert und die Datei vorhanden und lesbar ist. Die systemd-Unit und tatsächlicher Neustarttest stehen noch aus. Nicht als systemd EnvironmentFile interpretieren, da dieses eine andere Quoting-Syntax hat.
-
-Dateirechte sind kein Schutz vor root, kompromittiertem Dienst, Datenträgerdiebstahl oder ungeschützten Backups. Backups von Konfiguration, Datenbank und Zugangsdaten vertraulich behandeln. Eine private Passwortdatei ist nicht verschlüsselt. SMTP ohne TLS überträgt auch private Inhalte unverschlüsselt; das öffentliche Passwort ändert daran nichts.
-
-## Bestätigter Teststand (26.11.2026)
-
-Die Anmeldung aus der lokalen .env nach Entfernen der exportierten Variablen war erfolgreich. Beide lokalen Dateien hatten Modus 600. Die Tests zur Ucon-Anmeldung sind seit Commit 49f6de4 vom tatsächlichen Installationsverzeichnis isoliert; Vergleichsfehler geben keine Zugangsdaten aus. Die vollständige Suite mit 108 Tests war anschließend auf dem konfigurierten Testserver erfolgreich. Bei absichtlich falschem Passwort meldete die Login-API Code 20005. Das geplante Anhalten automatischer Login-Wiederholungen für diesen Fall ist noch nicht implementiert. Bei versehentlich offengelegten Zugangsdaten das Passwort ändern und .env aktualisieren; keine Geheimnisse in Fehlerberichte übernehmen.
+The [configuration reference](CONFIGURATION.md#camera-smtp) describes the narrow public Revierwelt literal-password exception. Private SMTP passwords belong in referenced keys. Choose TLS or STARTTLS for private mail. Private backups include the credential file and can include personal device information and images. Keep backup destinations restricted and treat any exported evidence as confidential. [Backup and restore limits](../deploy/README.md#backups-and-restore)

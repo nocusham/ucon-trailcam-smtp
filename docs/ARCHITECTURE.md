@@ -1,0 +1,45 @@
+# Runtime architecture
+
+Start with the [service guide](SERVICE.md) for entry points and the [configuration reference](CONFIGURATION.md) for defaults. The [repository layout](REPOSITORY_LAYOUT.md) maps application modules to the checkout and installed wheel.
+
+## From event to delivery receipt
+
+1. `trailcam_service` runs a sequential cycle. `cloud_api` and `cloud_intake` authenticate to UBIA, resolve configured camera UIDs, poll bounded event windows and persist cursors and backoff.
+2. `event_queue` inserts photo events by `(camera_uid, itemid)`. A replay preserves existing state. An existing ID with a different capture timestamp aborts the item batch. The program advances the cursor after the event transaction succeeds. Ordinary poll windows overlap by five minutes and catch up at most one hour at a time. A newly initialized cursor starts at current time, subject to the automatic age limit.
+3. `service_download` and `download_retry` select due originals. `sdk_relay` wraps the pinned P4P SDK and `h4_events` requires a complete SD list. `event_match` uses a two-second tolerance and refuses ambiguous matches. `h4_download` validates transfer blocks, a camera-reported MD5 when required and the expected JPEG result. `queue_download` records a private attempt and saves the path, SHA-256, byte size and dimensions with the state change.
+4. `camera_smtp` resolves each camera's route. `queue_smtp` rechecks the original against its receipt and verifies the MIME attachment bytes. `smtp_transport` handles SMTP and certificate-verified TLS/STARTTLS. SMTP submission is preceded by a durable uncertain state and Message-ID.
+5. `media_retention` prunes eligible originals and metadata. It journals a verified deletion intent before unlink and can reconcile a missing file after an interrupted unlink. `download_attempts` handles registered abandoned attempts. Delivery receipts, event metadata, images and telemetry have separate age rules.
+
+The worker uses UTC epoch seconds for persistent event and retry timestamps. `smtp_pacing` stores the most recent attempt in epoch nanoseconds. The loop and relay timing use monotonic deadlines for work in progress. Historical date ranges use local calendar dates in `--tz`, then the application internally uses a half-open UTC interval. Camera-profile subject lines always use capture time in Europe/Berlin. Clock regressions can defer persisted work and an intake cursor refuses to move backwards.
+
+## Queue state and tables
+
+| Event state | Meaning and next step |
+| --- | --- |
+| `pending` | A photo is known and has no committed original. A due, eligible event can be matched, downloaded and committed as `downloaded`. |
+| `downloaded` | A verified original and receipt exist. Eligible automatic submission first changes the message group to `uncertain`. |
+| `uncertain` | The automatic message has a reservation with no committed acceptance. A known pre-submission setup failure returns the group to `downloaded` with cooldown. Ambiguous attempts stay reserved. |
+| `sent` | SMTP acceptance was committed. After file cleanup and receipt expiry, an eligible record may become `sent_history` or be removed according to the age rules. |
+| `expired` | Automatic age policy retired a definitely unsent event. An eligible event may still be selected through the explicit historical path. |
+| `sent_manual` | A known historical acceptance has been reconciled to an event with a managed original receipt. |
+| `sent_history` | A known accepted event is represented by a compact success marker. Detailed or original receipts may have been retired. |
+
+`unknown_history` describes a cloud-only item in a historical preview or export. The program stores historical attempts in `historical_deliveries`, independently of the primary automatic receipt. Historical acceptance can later be reconciled by retention. Historical resolution covers a complete Message-ID group. See the [service guide](SERVICE.md#historical-delivery-and-resolution).
+
+| Data | SQLite tables |
+| --- | --- |
+| Identity and progress | `events`, `cloud_runtime`, `cloud_cursors` |
+| Device state and incidents | `camera_telemetry`, `camera_telemetry_history`, `health_incidents` |
+| Retry and original evidence | `download_retries`, `download_attempts`, `downloads`, `media_cleanup` |
+| Route and delivery evidence | `deliveries`, `delivery_routes`, `historical_deliveries`, `smtp_retries`, `smtp_pacing` |
+
+Some tables are initialized on first use. [Schema compatibility](../deploy/schema_compatibility.py) enumerates the required and optional catalog for verified maintenance. The database lock is advisory. It coordinates cooperating commands on the same queue, including the service and installed backup. Use detached test queues for the [legacy diagnostics](../tools/README.md), which include a cloud writer outside that lock.
+
+## Failures and review limits
+
+- Cloud and SMTP setup retry scheduling are persisted. A failed cloud cycle skips Relay work, while already verified local originals may still be considered for SMTP. A missing or failed enabled camera can currently block shared cloud/relay work for other cameras.
+- The fixed intake overlap has no verified upstream completeness or pagination contract. A synthetic delayed-visibility case in Phase A was missed. Whether the provider exposes similar delays or truncation remains open.
+- A lost SMTP acknowledgment or a process/receipt failure can leave an automatic attempt uncertain. The supported historical resolver does not resolve automatic attempts. A later SQLite rollback cannot reverse external SMTP acceptance.
+- The download path accepts up to 16 MiB. The SMTP image reader accepts up to 8 MiB. Phase A verified that a valid JPEG can pass the first check and fail the second, holding up later images for that camera.
+- Original creation and the SQLite receipt are separate durability steps. Abrupt host failure can leave them inconsistent. The network reachability and actual impact of the missing relay sender check are also open. See [release gates](RELEASE_ROADMAP.md#phase-a-findings).
+- [Credential loading](CREDENTIALS.md), [alerting](ALERTS.md) and [local logging](SERVICE.md#logs-and-local-state) document current privacy and monitoring boundaries. The ordinary application path uses SDK-mediated compatibility code specific to the validated camera family.

@@ -1,0 +1,17 @@
+# Development tests
+
+Run from a separate repository checkout with a dedicated environment. The tests use synthetic credentials, temporary locations and mocks. Review any verification script for side effects before use, especially when invoking an optional systemd local-probe mode.
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -t . -v
+```
+
+| What to verify | Where |
+| --- | --- |
+| Runtime, receipt transitions, retry and retention | The `tests/test_*.py` suite. Network boundaries use stubs or mock transports, and the socket traffic test uses UDP loopback. |
+| Source layout and SDK boundaries | `tests.test_package_layout`, `tests.test_runtime_boundaries`, `tests.test_sdk_boundaries` and `tests.test_cli_help`. |
+| Packaging and disposable maintenance | The development scripts in [deployment](../deploy/README.md). |
+| Disposable Proxmox LXC and systemd probes | [Debian LXC](../docs/LXC.md). |
+
+The tests cover rendered units and mocked SMTP. The test count alone does not establish live delivery, inbox acceptance, shared-queue behavior under arbitrary writers or crash recovery. See the [readiness matrix](../docs/PRODUCTION_READINESS.md) and the [historical test evidence](../docs/development/TEST_EVIDENCE.md) for version-specific results and removed prototype tests.

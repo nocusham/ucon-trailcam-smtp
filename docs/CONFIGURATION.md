@@ -1,0 +1,83 @@
+# Configuration reference
+
+The installed development bundle creates private `config/config.toml` and `config/.env`. Source checkout examples commonly use `config.local.toml` and a root `.env`. The service requires an explicit `--config` path. See the [public templates](../config/README.md) and [credential file rules](CREDENTIALS.md).
+
+The tables list parser defaults. The public TOML may explicitly repeat a default or provide a placeholder. The shared parser rejects unknown keys and requires at least one camera table. The service and offline installed-config check require at least one enabled camera.
+
+## Camera profiles
+
+| Table and key | Type | Default or requirement | Values and effect |
+| --- | --- | --- | --- |
+| `[[cameras]].name` | String | Required | Unique local alias, 1–64 ASCII letters, digits, `_` or `-`. Used for CLI selection and subjects. |
+| `[[cameras]].uid` | String | Required | Unique stable Ucon device UID. Use the actual UID for the intended device. Array indices are legacy diagnostic selectors. |
+| `[[cameras]].enabled` | Boolean | `true` | Includes the camera in configured service and configured selection. Historical resolution can inspect disabled profiles. |
+| `[[cameras]].inactivity_warning` | Boolean | `false` | Allows inactivity monitoring for this camera. Mail requires current cloud-reported activity evidence. [Alarm rules](ALERTS.md#camera-activity) |
+| `[[cameras]].inactivity_days` | Integer | `7` | 1–365 days since activity. |
+| `[download].batch_limit` | Integer | `3` | 1–100 originals per relay workflow. This software limit does not establish device capacity. |
+| `[cameras.download].batch_limit` | Integer | Value of `[download].batch_limit` | Optional per-camera override, same range. |
+
+The effective download limit is the explicit `--batch-limit` for the service or historical export, then `[cameras.download].batch_limit`, then `[download].batch_limit`, then 3. In `history` the flag requires `--download`. It is independent of the SMTP batch limit.
+
+## Camera SMTP
+
+Each camera entry requires a `[cameras.smtp]` table, including when disabled. A camera has a single configured sender and recipient. String fields reject control characters and leading or trailing whitespace.
+
+| Key | Type | Default or requirement | Values and effect |
+| --- | --- | --- | --- |
+| `host` | String | Required | Host name or IP without URL scheme, using ASCII letters, digits, dots, colons or hyphens. |
+| `security` | String | `"starttls"` | `"starttls"`, `"tls"` or `"none"`. Use certificate-verified TLS for private data. `none` leaves both image and authentication traffic unencrypted. |
+| `port` | Integer | 587 for STARTTLS, 465 for TLS, 25 for `none` | 1–65535. |
+| `from`, `to` | String | Required | One bare address per field. |
+| `username` | String | Empty | When set, requires exactly one password source. Leave all three authentication fields empty or absent for unauthenticated SMTP. |
+| `password_env` | String | Empty | Credential key matching `[A-Za-z_][A-Za-z0-9_]*`. Resolved through the [credential loader](CREDENTIALS.md). |
+| `password` | String | Empty | Literal exception for the documented public Revierwelt credential only, restricted to its SMTP host and recipient domain. |
+| `mode` | String | `"single"` | `"single"` sends one image. `"grouped"` groups images for one camera. Revierwelt requires single-image mode and distinct recipient addresses across profiles. |
+| `limit` | Integer | `3` | 1–10 eligible originals per SMTP selection. In grouped mode this caps images per message. Paced single-image dispatch sends at most one per call. |
+
+The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. The audit found differing byte limits in the transfer and SMTP reader. [Image size limit](ARCHITECTURE.md#failures-and-review-limits)
+
+## Alarms and telemetry
+
+| Table and key | Type | Default or requirement | Values and effect |
+| --- | --- | --- | --- |
+| `[alerts].enabled` | Boolean | `false` | Enables an independent alert route. The worker also needs `--send-alerts` to send. |
+| `[alerts].login_minutes` | Integer | `15` | 1–10,080 minutes. Login incident threshold. |
+| `[alerts].api_minutes` | Integer | `30` | 1–10,080 minutes. Cloud API incident threshold. |
+| `[alerts].camera_hours` | Integer | `24` | 1–720 hours. Repeated original-download failure threshold. |
+| `[alerts].repeat_hours` | Integer | `24` | 1–720 hours between notices for an unresolved incident. |
+| `[alerts].retry_minutes` | Integer | `60` | 1–10,080 minutes before another attempt. |
+| `[alerts].recovery` | Boolean | `true` | Allows a recovery notice for an already announced incident. |
+| `[alerts.smtp].host`, `from`, `to` | String | Required when alert SMTP is configured | One bare address for each mail field, plus a host name or IP. Revierwelt is excluded. |
+| `[alerts.smtp].security` | String | `"starttls"` | `"starttls"` or `"tls"`. |
+| `[alerts.smtp].port` | Integer | 587 for STARTTLS, 465 for TLS | 1–65535. |
+| `[alerts.smtp].username`, `password_env` | String | Empty | Set both for authentication. `password_env` is a credential key. |
+
+The `[alerts.smtp]` table may be omitted while alerts are disabled. If provided, it is validated even with `enabled = false`. Camera activity uses passive device-list observations, with a nominal 900-second device refresh. There is no standalone `[telemetry]` section. See [alert behavior](ALERTS.md) and `retention.telemetry_days` below.
+
+## Retry, pacing and local logging
+
+| Table and key | Type | Default | Values and effect |
+| --- | --- | --- | --- |
+| `[download_retry].initial_minutes` | Integer | `5` | 1 through `max_minutes`. Initial original-download retry delay. |
+| `[download_retry].max_minutes` | Integer | `360` | `initial_minutes` through 1,440. Caps exponential download backoff. |
+| `[smtp_pacing].interval_seconds` | Integer | `30` | 1–3,600 seconds, minimum between attempts in the same queue. It persists across restarts. |
+| `[logging].max_mib` | Integer | `5` | 1–100 MiB for new or actively written local log files. |
+| `[logging].backups` | Integer | `5` | 0–20 numbered archives. Zero retains no rotated archive. |
+| `[logging].retention_days` | Integer | `30` | 1–3,650 days since last modification of a known file. |
+
+Historical sending and the configured manual camera sender accept a per-invocation `--smtp-interval` that overrides TOML pacing. The legacy queue sender has its own `--smtp-interval` argument with a 30-second default. The continuous worker's `--interval` sets the poll cycle, not SMTP pacing. Real attempts can occur later than the pacing interval after cycle timing or retry gates. Local log settings apply to `--log-file`, independently of systemd journal retention.
+
+## Retention
+
+| Key in `[retention]` | Type | Default | Values and effect |
+| --- | --- | --- | --- |
+| `enabled` | Boolean | `true` | Allows managed image/event/attempt cleanup. The worker also needs `--send` or `--cleanup` for these tasks. `--cleanup` with `enabled = false` is an error. |
+| `automatic_days` | Integer | `90` | 1–3,650 days from capture for automatic intake, download, SMTP and expiry selection. |
+| `sent_image_hours` | Integer | Unset | 1–87,600 hours from applicable SMTP acceptance to eligibility for image cleanup. Incompatible with explicitly setting `days`. |
+| `days` | Integer | `1` | Legacy fallback, 1–3,650 days since acceptance when `sent_image_hours` is absent. The template supplies `sent_image_hours = 24`. |
+| `metadata_days` | Integer | `90` | 1–3,650 days since capture, subject to evidence and cleanup guards. |
+| `delivery_receipt_days` | Integer | `90` | 1–3,650 days since acceptance for detailed receipts, subject to evidence guards. |
+| `incomplete_days` | Integer | `7` | 1–3,650 days for registered incomplete attempts. File activity and protected receipts also matter. |
+| `telemetry_days` | Integer | `90` | 1–3,650 days since observation. The worker prunes telemetry at startup and hourly independently of image cleanup and `retention.enabled`. |
+
+The standalone media cleanup tool previews by default and uses `--apply` for changes. The automatic age cutoff still affects processing even if managed image cleanup is disabled. Uncertain deliveries protect their evidence. Definitely unsent events can expire, including local originals eligible for age-based deletion. Manual exports are separate from managed retention. The [architecture](ARCHITECTURE.md#queue-state-and-tables) describes the state transitions.

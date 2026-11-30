@@ -1,24 +1,11 @@
-# Ucon trail camera SMTP bridge — local development bundle
+# Ucon Trailcam SMTP development bundle
 
-**Development only; not a production release.** This bundle contains the
-project wheel, public config templates, offline backup/config/schema helpers,
-reference dependency versions and project license. No SDK or other dependency
-wheels, credentials, media or live state are distributed. Verify the matching
-bundle manifest using the trusted source checkout before extraction. The
-manifest checks integrity, not provenance or signatures.
+This ZIP packages an experimental Linux application for disposable development use. It contains the project wheel, public config and credential templates, selected offline check helpers, pinned reference versions, the project license and a payload manifest. Dependencies are installed separately. SDK terms and publication approval are open.
 
-For a disposable unprivileged local test, with trusted dependencies available:
+Use the trusted source checkout matching the full `source_commit` in `manifest.json`. Verify the ZIP against a digest obtained independently, and verify the manifest with the matching checkout before extraction or installation. The manifest checks file integrity. It does not establish code provenance.
 
-```sh
-umask 077
-python3 -m venv /path/to/new-test/.venv
-/path/to/new-test/.venv/bin/python -m pip install -r deploy/requirements-reference.txt
-/path/to/new-test/.venv/bin/python -m pip install --no-deps dist/ucon_trailcam_smtp-0.0.0.dev0-py3-none-any.whl
-/path/to/new-test/.venv/bin/python -m pip check
-/path/to/new-test/.venv/bin/ucon-trailcam-smtp --help
-```
+From the matching checkout, the installer accepts `bash install.sh --bundle "$BUNDLE" --commit "$COMMIT" --sha256 "$SHA256" --directory "$INSTALL"`. Use a new private target as an unprivileged owner. Installation and the remaining maintenance entry points reside in that source checkout. Successful installation leaves inert local state and creates private templates under `config/config.toml` and `config/.env`.
 
-Replace the test path with a fresh directory. Do not start the service or
-reuse live credentials or state. Reference Python 3.14.4 Linux x86_64 has
-been tested; Debian 13/Python 3.13 target verification remains open.
-The SDK license remains unresolved. Use install.sh from the matching trusted source checkout for fresh development installation; see deploy/README.md there. Development update, rollback, uninstall and systemd unit generation are implemented in the matching trusted source checkout, not in this ZIP. Automated regression is complete through S4; real update/rollback/uninstall and target-system acceptance remain pending. See the matching repository's deploy/README.md. Do not deploy or activate this bundle as a production release.
+The technical acceptance covers Ubuntu/Python 3.14.4 and Debian 13/Python 3.13.5 within their recorded scopes. User systemd and system service lifecycle tests used local probes. This is development packaging. S5.6 and production approval remain open.
+
+Open `deploy/README.md` and `docs/RELEASE_ROADMAP.md` in the matching trusted source checkout for commands and approval status. [Project repository](https://github.com/nocusham/ucon-trailcam-smtp)

@@ -1,5 +1,7 @@
 # Agentenauftrag — Phase A: unabhängiges Repository-Audit
 
+Historischer interner Auftrag für den Auditstand. Die damaligen Pfade beziehen sich auf den geprüften Commit. Aktueller Stand und offene Entscheidungen stehen in der [Release-Roadmap](../RELEASE_ROADMAP.md).
+
 ## Rolle und Ziel
 
 Du bist ein unabhängiger Senior Software Engineer, Security Reviewer und Release Auditor für ein Python/Linux-Projekt. Prüfe das Repository `nocusham/ucon-trailcam-smtp` umfassend und kritisch auf Release-Reife. Erstelle einen nachvollziehbaren, priorisierten Prüfbericht auf Deutsch. Deine Aufgabe ist die Analyse, nicht die Implementierung von Korrekturen.

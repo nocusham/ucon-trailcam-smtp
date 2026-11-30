@@ -19,8 +19,7 @@ default ~/ucon-trailcam-smtp. No fixed /opt, /etc or /var application
 directories. A system unit is optional; user systemd or manual operation
 are also supported by the implemented development architecture.
 
-Debian 13 Python 3.13 and native dependency installation are not yet
-validated. Do not silently change pinned dependencies to bypass a build
+Debian 13 Python 3.13 and native dependency installation passed S5.5a at debd80d. Do not silently change pinned dependencies to bypass a build
 failure. Use a new queue and media directory, not the active reference
 state. Proxmox backup can supplement the private application backup.
 
@@ -41,3 +40,15 @@ Use the new account, clone the trusted repository (with your existing authorized
 S5.4 reference acceptance at 0a6ccfe (owner-reported final success marker): actual keep-data uninstall, both complete purge paths, fresh reinstall, protected external fixtures and no service start. S5.1–S5.4 disposable lifecycle acceptance on reference host complete, except separate S5.1 package final marker not supplied. S5.5a adds deploy/check-target.sh requiring non-root Debian 13 x86_64 LXC with Python 3.13 and systemd PID 1; runs existing cache-free package and real disposable install checks using /usr/bin/python3, prints target metadata, no dependency pin changes or service activation. Test LXC only; no production container or live data. Owner must provision the disposable target and execute checks; not yet validated. S5.5b real maintenance lifecycle on target and S5.5c isolated systemd verification/lifecycle including user manager and lingering remain separate gates.
 
 S5.5a initial target attempt at 750dbb0 (owner-provided): Debian GNU/Linux 13, Python 3.13.5 x86_64, LXC and systemd PID 1 checks passed, host kernel 7.0.12-1-pve. Metadata collection stopped at systemd --version (command not found for ordinary account); likely executable search path, not missing init. Use systemctl --version for client version metadata without contacting the daemon. Package and install checks not reached; reference retest pending. No runtime, dependency or OS changes.
+
+S5.5a owner-reported final success at debd80d: Debian 13 Python 3.13 LXC package and installation checks passed; no service started. The strict platform checks, cache-free pinned dependency installation (including KCP), 484-test source regression and actual isolated installation checks completed. Exact timing and native wheel-versus-source build route not provided. S5.5b adds --maintenance to deploy/check-target.sh: same platform guards, then existing real disposable --rollback-rotation and --uninstall scenarios with /usr/bin/python3, including their update checks, in separate mktemp workspaces. No new application code, pin changes, service starts or actual camera/cloud/SMTP activity. Target maintenance acceptance pending; systemd verification/lifecycle and lingering, SDK license clarification and isolated live validation remain open.
+
+## S5.5b target maintenance acceptance
+
+As the same non-root test account in the disposable Debian LXC, select the reviewed refactor commit and run:
+
+```sh
+bash deploy/check-target.sh --maintenance
+```
+
+This repeats the already verified real update/rollback/rotation and both uninstall scenarios on Debian 13 Python 3.13. The two scenarios use independent disposable workspaces; no live credentials, queues or images, no systemd changes. Both must succeed before the final S5.5b marker. On failure preserve the printed workspace for analysis. Do not bypass errors or change dependency pins. Actual systemd verification and lifecycle are a separate next step.

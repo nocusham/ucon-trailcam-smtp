@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S5.5a: target platform acceptance, no service activation or live state.
+# S5.5a/b: target platform acceptance, no service activation or live state.
 set -euo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -8,7 +8,8 @@ if [[ "$(id -u)" == 0 ]]; then
     exit 1
 fi
 PY=/usr/bin/python3
-[[ "$#" == 0 && -x "$PY" ]]
+MODE="${1:-}"
+[[ "$#" -le 1 && ( -z "$MODE" || "$MODE" == --maintenance ) && -x "$PY" ]]
 "$PY" -I -B - <<'PYTHON'
 import platform
 import sys
@@ -24,11 +25,19 @@ print('Python',sys.version.split()[0],platform.machine())
 PYTHON
 [[ "$(systemd-detect-virt --container)" == lxc ]]
 [[ "$(cat /proc/1/comm)" == systemd ]]
-echo "=== S5.5a target metadata ==="
+echo "=== Target metadata ==="
 git -C "$ROOT" rev-parse HEAD
 uname -sr
 systemctl --version
 dpkg-query -W python3 python3-venv
+if [[ "$MODE" == --maintenance ]]; then
+    echo "=== S5.5b actual update, rollback and rotation ==="
+    bash "$ROOT/deploy/check-update.sh" "$PY" --rollback-rotation
+    echo "=== S5.5b actual uninstall and full purge ==="
+    bash "$ROOT/deploy/check-update.sh" "$PY" --uninstall
+    echo "S5.5b Debian 13 Python 3.13 LXC maintenance checks passed; no service started."
+    exit 0
+fi
 echo "=== S5.5a cache-free package verification ==="
 bash "$ROOT/deploy/check-package.sh" "$PY"
 echo "=== S5.5a disposable actual installation ==="

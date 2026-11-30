@@ -27,7 +27,7 @@ PYTHON
 echo "=== S5.5a target metadata ==="
 git -C "$ROOT" rev-parse HEAD
 uname -sr
-systemd --version
+systemctl --version
 dpkg-query -W python3 python3-venv
 echo "=== S5.5a cache-free package verification ==="
 bash "$ROOT/deploy/check-package.sh" "$PY"

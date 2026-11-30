@@ -7,16 +7,18 @@ if [[ "$(id -u)" == 0 ]]; then
     exit 1
 fi
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-REF_PY="${1:?Usage: bash deploy/check-install.sh /absolute/path/to/reference/python [--systemd-user]}"
+REF_PY="${1:?Usage: bash deploy/check-install.sh /absolute/path/to/reference/python [--systemd-user|--systemd-system-prepare]}"
 MODE="${2:-}"
-[[ "$#" -le 2 && ( -z "$MODE" || "$MODE" == --systemd-user ) ]]
+[[ "$#" -le 2 && ( -z "$MODE" || "$MODE" == --systemd-user || "$MODE" == --systemd-system-prepare ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-install-check.XXXXXXXX")"
 WORK="$(cd -- "$WORK" && pwd -P)"
 # Preserve only this disposable workspace on failure, for inspection.
 finish() {
     result=$?
-    if [[ "$result" == 0 ]]; then
+    if [[ "$result" == 0 && "$MODE" == --systemd-system-prepare ]]; then
+        echo "S5.5c.2 prepared workspace retained: $WORK"
+    elif [[ "$result" == 0 ]]; then
         rm -rf -- "$WORK"
     else
         echo "Test failed; disposable workspace retained: $WORK" >&2
@@ -256,4 +258,10 @@ for name in ('data','media','logs'):
 assert {p.name for p in (root/'backups').iterdir()} == {'program-check'}
 PYTHON
     echo "S5.5c.1 user systemd lifecycle checks passed; no camera worker started."
+fi
+
+if [[ "$MODE" == --systemd-system-prepare ]]; then
+    "$PY" -I -B "$SOURCE/deploy/prepare_systemd_system.py" "$WORK" "$TARGET"
+    systemd-analyze verify --man=no "$WORK/system-probe.service"
+    echo "S5.5c.2 system probe prepared; no service started."
 fi

@@ -15,7 +15,7 @@ def main():
     assert Path.cwd() == root
     assert Path(sys.prefix) == root/'.venv'
     assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix))
-    assert os.geteuid() != 0
+    assert os.geteuid() == work.stat().st_uid != 0
     assert os.environ.get('UCON_SECRETS_FILE') == str(root/'config/.env')
     assert os.umask(0o077) == 0o077
     assert 'NoNewPrivs:\t1' in Path('/proc/self/status').read_text().splitlines()

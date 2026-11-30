@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S5.5a/b/c.1: target acceptance; optional local systemd probe only.
+# S5.5a/b/c.1/c.2: target acceptance; optional local systemd probe only.
 set -euo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -9,7 +9,7 @@ if [[ "$(id -u)" == 0 ]]; then
 fi
 PY=/usr/bin/python3
 MODE="${1:-}"
-[[ "$#" -le 1 && ( -z "$MODE" || "$MODE" == --maintenance || "$MODE" == --systemd-user ) && -x "$PY" ]]
+[[ "$#" -le 1 && ( -z "$MODE" || "$MODE" == --maintenance || "$MODE" == --systemd-user || "$MODE" == --systemd-system-prepare ) && -x "$PY" ]]
 "$PY" -I -B - <<'PYTHON'
 import platform
 import sys
@@ -30,6 +30,10 @@ git -C "$ROOT" rev-parse HEAD
 uname -sr
 systemctl --version
 dpkg-query -W python3 python3-venv
+if [[ "$MODE" == --systemd-system-prepare ]]; then
+    bash "$ROOT/deploy/check-install.sh" "$PY" --systemd-system-prepare
+    exit 0
+fi
 if [[ "$MODE" == --systemd-user ]]; then
     echo "=== S5.5c.1 user manager preflight ==="
     [[ "${XDG_RUNTIME_DIR:-}" == "/run/user/$(id -u)" ]]

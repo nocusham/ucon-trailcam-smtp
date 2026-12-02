@@ -27,23 +27,23 @@ class FakeKcp:
 
 
 class FakeSocket:
-    def __init__(self):
+    def __init__(self, peers):
         self.reads = 0
+        self.peers = iter(peers)
 
     def settimeout(self, timeout):
         pass
 
     def recvfrom(self, size):
         self.reads += 1
-        if self.reads != 1:
-            raise AssertionError('Should not need another UDP packet')
-        return struct.pack('<IIII', 0x00101807, 0, 0x0042140A, 0) + b'fixture', None
+        return struct.pack('<IIII', 0x00101807, 0, 0x0042140A, 0) + b'fixture', next(self.peers)
 
 
 class Session:
-    def __init__(self):
+    def __init__(self, peer=('192.0.2.1', 1234), preceding=()):
         self.kcp = FakeKcp()
-        self.sock = FakeSocket()
+        self.relay_addr = peer
+        self.sock = FakeSocket((*preceding, peer))
         self._app_buf = bytearray()
         self.rx_messages = self.rx_errors = 0
 
@@ -69,6 +69,19 @@ class ReceiveTests(unittest.TestCase):
         poll.close()
         self.assertEqual(session.sock.reads, 1)
         self.assertEqual(session.rx_messages, 2)
+
+    def test_only_the_negotiated_peer_reaches_decoding(self):
+        for selected in (('192.0.2.1', 1234), ('192.0.2.2', 5678)):
+            session = Session(selected, preceding=(('192.0.2.3', 1234),))
+            decoded = []
+            def decode(packet):
+                decoded.append(packet)
+                return packet
+            poll = poll_relay(session, decode, 1)
+            self.assertEqual(next(poll), (257, bytes(132)))
+            poll.close()
+            self.assertEqual(session.sock.reads, 2)
+            self.assertEqual(len(decoded), 1)
 
     def test_pending_after_previous_consumer_stops(self):
         session = Session()

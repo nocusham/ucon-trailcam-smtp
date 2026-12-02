@@ -164,6 +164,10 @@ def safe_directory(fd):
         raise ValueError('Managed media directory not private to service owner')
 
 
+class OriginalMismatch(ValueError):
+    """An owner-controlled regular file disagrees with its recorded content."""
+
+
 def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
     uid, ident, raw_path, digest, size = row
     key = hashlib.sha256(json.dumps([uid, ident]).encode()).hexdigest()
@@ -199,11 +203,13 @@ def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
             with os.fdopen(fd, 'rb') as source:
                 info = os.fstat(source.fileno())
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                        or info.st_nlink != 1 or info.st_size != size):
+                        or info.st_nlink != 1):
                     raise ValueError('Unexpected original file identity')
+                if info.st_size != size:
+                    raise OriginalMismatch('Original differs from receipt')
                 data = source.read(size+1)
                 if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-                    raise ValueError('Original differs from receipt')
+                    raise OriginalMismatch('Original differs from receipt')
                 current = os.stat(path.name, dir_fd=attempt_fd, follow_symlinks=False)
                 if (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != (
                         info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns):
@@ -232,6 +238,57 @@ def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
                 except OSError:
                     pass
     return size
+
+
+def reconcile_originals(db, root, now, *, apply=False, emit=print):
+    """Requeue missing/changed unsent originals with an explicit operator action."""
+    if not table_exists(db, 'downloads'):
+        return 0
+    root = Path(root).resolve(strict=True)
+    guard = ''.join(no_receipt(db, table) for table in ('deliveries','delivery_routes','media_cleanup'))
+    guard += exclusion(db, 'e')
+    rows = db.execute('SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size '
+                      'FROM events e JOIN downloads d USING(camera_uid,itemid) '
+                      "WHERE e.state='downloaded'" + guard + ' ORDER BY e.camera_uid,e.itemid').fetchall()
+    count = 0
+    with ExitStack() as stack:
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        stack.callback(os.close, root_fd)
+        safe_directory(root_fd)
+        for row in rows:
+            uid, ident, path, digest, size = row
+            try:
+                inspect_original(db, root, root_fd, row, apply=False, now=now)
+            except FileNotFoundError:
+                reason = 'missing'
+            except OriginalMismatch:
+                reason = 'content_changed'
+            except (OSError, ValueError, TypeError) as exc:
+                emit(f'Original repair skipped; {error_fields(exc)}.')
+                continue
+            else:
+                continue
+            if apply:
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    changed = db.execute("UPDATE events AS e SET state='pending' "
+                                         "WHERE e.camera_uid=? AND e.itemid=? AND e.state='downloaded'" + guard,
+                                         (uid, ident))
+                    if changed.rowcount != 1:
+                        raise ValueError('Unsent original changed during reconciliation')
+                    db.execute('''CREATE TABLE IF NOT EXISTS original_repairs (
+            path TEXT PRIMARY KEY, camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
+            sha256 TEXT NOT NULL, size INTEGER NOT NULL, reason TEXT NOT NULL, repaired_utc INTEGER NOT NULL)''')
+                    db.execute('INSERT INTO original_repairs VALUES (?,?,?,?,?,?,?)',
+                               (path, uid, ident, digest, size, reason, now))
+                    removed = db.execute('DELETE FROM downloads WHERE camera_uid=? AND itemid=? AND path=?',
+                                         (uid, ident, path))
+                    if removed.rowcount != 1:
+                        raise ValueError('Original receipt changed during reconciliation')
+            count += 1
+            emit(f'Unsent original repair: reason={reason}; apply={apply}. Existing files retained.')
+    emit(f'Unsent originals requiring repair: {count}; apply={apply}.')
+    return count
 
 
 def reconcile_historical(db, *, apply):
@@ -524,6 +581,8 @@ def main():
     parser.add_argument('--queue-db', type=Path, required=True)
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--apply', action='store_true', help='Actually remove eligible files')
+    parser.add_argument('--reconcile-originals', action='store_true',
+                        help='Preview safe requeue of missing or changed unsent originals; preserves files')
     args = parser.parse_args()
     try:
         with args.config.open('rb') as source:
@@ -531,6 +590,9 @@ def main():
         with batch_lock(args.queue_db), closing(sqlite3.connect(
                 args.queue_db.resolve().as_uri() + ('?mode=rw' if args.apply else '?mode=ro'), uri=True)) as db:
             now = int(time.time())
+            if args.reconcile_originals:
+                reconcile_originals(db, args.output_dir, now, apply=args.apply)
+                return 0
             _, _, skipped = cleanup(db, args.output_dir, policy, now, apply=args.apply)
             prune_metadata(db, args.output_dir, policy, now, apply=args.apply)
             _, attempt_skipped = cleanup_attempts(db, args.output_dir, now, policy.incomplete_days,

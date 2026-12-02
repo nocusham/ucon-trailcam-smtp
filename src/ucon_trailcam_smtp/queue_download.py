@@ -4,9 +4,10 @@ import hashlib
 import json
 import os
 import sqlite3
-import tempfile
+import stat
 from contextlib import closing, contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES
 from ucon_trailcam_smtp.event_match import match_events
@@ -40,15 +41,32 @@ def eligible(row, begin, end):
     return begin <= stamp < end and state == 'pending' and type(kind) is int and kind == 1
 
 
-def digest_file(path, validate):
-    with Path(path).open('rb') as source:
+def digest_file(path, validate, *, synchronize=False):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise ValueError('Unsafe original identity')
         data = source.read(MAX_ORIGINAL_BYTES + 1)
-    if len(data) > MAX_ORIGINAL_BYTES:
-        raise ValueError('Original exceeds size limit')
-    ext, width, height = validate(data)
-    if ext != 'jpg':
-        raise ValueError('Original is not a JPEG')
+        if len(data) > MAX_ORIGINAL_BYTES:
+            raise ValueError('Original exceeds size limit')
+        ext, width, height = validate(data)
+        if ext != 'jpg':
+            raise ValueError('Original is not a JPEG')
+        if synchronize:
+            os.fsync(source.fileno())
     return hashlib.sha256(data).hexdigest(), len(data), width, height
+
+
+def sync_directories(directory, through):
+    for path in (directory, *directory.parents):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if path == through:
+            break
 
 
 def check_existing(path, uid, rows, begin, end, validate):
@@ -63,6 +81,7 @@ def check_existing(path, uid, rows, begin, end, validate):
 
 def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None):
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        db.execute('PRAGMA synchronous=FULL')
         db.execute('BEGIN IMMEDIATE')
         if protected(db,uid,ident):
             raise ValueError('Historical receipt blocks automatic download')
@@ -102,16 +121,22 @@ def download_batch(session, path, uid, rows, begin, end, events, output, limit, 
     selected = [(r, m) for r, m in pending if m[1] == 'matched'][:limit]
     missing = sum(m[1] != 'matched' for r, m in pending)
     completed = 0
+    root = Path(output).resolve()
+    anchor = root.parent
+    while not anchor.exists():
+        anchor = anchor.parent
     for (ident, stamp, _, _), (_, _, sd) in selected:
         event, = [e for e in events if e.start_time == sd and e.event_type == 4 and e.length == 65535]
         key = hashlib.sha256(json.dumps([uid, ident]).encode()).hexdigest()
-        root = Path(output).resolve()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         folder = root / key
-        folder.mkdir(mode=0o700, exist_ok=True)
-        attempt = Path(tempfile.mkdtemp(prefix='attempt-', dir=folder))
-        # A unique attempt directory prevents overwrite after interruption.
+        attempt = folder / ('attempt-' + uuid4().hex)
+        # Register intent before creating the attempt directory.
         register_attempt(path, uid, ident, attempt)
+        folder.mkdir(mode=0o700, exist_ok=True)
+        if folder.is_symlink():
+            raise ValueError('Unsafe original directory')
+        attempt.mkdir(mode=0o700)
         try:
             dest = download(session, event, 3, attempt / f'event4_{sd}_original.jpg',
                             preserve_filename=True)
@@ -119,7 +144,11 @@ def download_batch(session, path, uid, rows, begin, end, events, output, limit, 
             if on_failure is not None:
                 on_failure(ident, 'download_timeout')
             raise
-        details = digest_file(dest, validate)
+        dest = Path(dest).absolute()
+        if dest.parent != attempt or dest.resolve() != dest:
+            raise ValueError('Original is outside its registered attempt')
+        details = digest_file(dest, validate, synchronize=True)
+        sync_directories(attempt, anchor)
         record_download(path, uid, ident, stamp, sd, dest, details, attempt=attempt)
         completed += 1
         session.stage_notes.append(f'Queue original committed: cloud={stamp}, SD={sd}, '

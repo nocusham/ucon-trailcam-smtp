@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from ucon_trailcam_smtp.media_retention import Retention, parse_retention, cleanup
+from ucon_trailcam_smtp.media_retention import Retention, parse_retention, cleanup, reconcile_originals
 
 
 class RetentionTests(unittest.TestCase):
@@ -45,6 +45,26 @@ class RetentionTests(unittest.TestCase):
                 parse_retention(bad)
         with self.assertRaises(ValueError):
             cleanup(self.db, self.root, Retention(False), self.now, apply=True)
+
+    def test_reconcile_only_unsent_originals_and_preserve_remaining_bytes(self):
+        missing = self.add('missing', 'downloaded')
+        damaged = self.add('changed', 'downloaded')
+        accepted = self.add('accepted')
+        missing.unlink()
+        damaged.write_bytes(b'partial fixture')
+        accepted.unlink()
+        with self.db:
+            self.db.execute("DELETE FROM deliveries WHERE itemid IN ('missing','changed')")
+        self.assertEqual(reconcile_originals(self.db, self.root, self.now, emit=lambda _: None), 2)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM downloads').fetchone(), (3,))
+        self.assertEqual(reconcile_originals(self.db, self.root, self.now, apply=True, emit=lambda _: None), 2)
+        self.assertEqual(damaged.read_bytes(), b'partial fixture')
+        self.assertEqual(dict(self.db.execute('SELECT itemid,state FROM events')),
+                         {'missing':'pending', 'changed':'pending', 'accepted':'sent'})
+        self.assertEqual(dict(self.db.execute('SELECT itemid,reason FROM original_repairs')),
+                         {'missing':'missing', 'changed':'content_changed'})
+        self.assertEqual(self.db.execute('SELECT itemid,accepted_utc FROM deliveries').fetchall(),
+                         [('accepted', 100)])
 
     def test_automatic_age_configuration(self):
         from ucon_trailcam_smtp.media_retention import capture_cutoff

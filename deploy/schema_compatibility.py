@@ -83,6 +83,9 @@ DDL = {
     'media_cleanup': """CREATE TABLE IF NOT EXISTS media_cleanup (
                 camera_uid TEXT NOT NULL,itemid TEXT NOT NULL,removed_utc INTEGER NOT NULL,
                 size INTEGER NOT NULL,PRIMARY KEY(camera_uid,itemid))""",
+    'original_repairs': """CREATE TABLE IF NOT EXISTS original_repairs (
+            path TEXT PRIMARY KEY, camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
+            sha256 TEXT NOT NULL, size INTEGER NOT NULL, reason TEXT NOT NULL, repaired_utc INTEGER NOT NULL)""",
     'smtp_pacing': """CREATE TABLE IF NOT EXISTS smtp_pacing (
                 id INTEGER PRIMARY KEY CHECK(id=1), last_attempt_ns INTEGER NOT NULL)""",
     'smtp_retries': """CREATE TABLE IF NOT EXISTS smtp_retries (

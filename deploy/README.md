@@ -83,6 +83,8 @@ Use a matching trusted source checkout and a maintenance interpreter outside `IN
 
 `--apply`, `--rollback` and `--recover` select the wrapper mode and must come first. Program rollback retains the latest database, configuration, media and automatic/historical SMTP receipts. Restoring an older queue can lose acceptance evidence and risk repeat messages.
 
+Rollback preparation can refuse an older program if its schema or configuration contract cannot read the current state. The offline test with a `delivery_resolutions` table refused rollback before the program exchange and verified the current installation and receipts by hash. Keep the current queue for diagnosis and select a compatible, verified program if recovery is needed. [Compatibility test](../docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)
+
 ### Before first start
 
 Verify a completed, unused installation with `python3 -m deploy.program_backup inspect-fresh --directory "$INSTALL"`. Its marker and retained bundle must agree and its data, media, log and backup directories must be empty. A lone queue lock or missing completion marker requires inspection. Install the new reviewed bundle into a fresh sibling directory using `install.sh`, then verify that new target the same way. Review any intended configuration separately and retain the original installation while reviewing the new one. Use the normal verified backup and update workflow for initialized installations.

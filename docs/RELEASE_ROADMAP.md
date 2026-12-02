@@ -1,28 +1,28 @@
 # Release roadmap
 
-**Candidate status as of 2026-12-02.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the historical scope and source of verification.
+**Status as of 2026-12-02.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
 
 ## Baselines and phases
 
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
-| A · Independent repository audit | Offline candidate submitted for review | Review the dispositions and test evidence. Audited SHA `a26bb7f0296b022250a04a2179f9ab6b2fb6ee65`. |
+| A · Independent repository audit | Corrections merged and verified offline | Carry the remaining cloud, relay, dependency and SDK checks into phases D and F. Audited SHA `a26bb7f0296b022250a04a2179f9ab6b2fb6ee65`. [Phase A evidence](development/TEST_EVIDENCE.md#phase-a-offline-remediation) |
 | B · Documentation consolidation | Completed | Owner approved the documentation changes, the status wording and the historical archive on 2026-11-30. |
-| C · Operator documentation | Open | Verify start-to-finish instructions on a disposable installation after B review and applicable fixes. |
+| C · Operator documentation | Next | Verify the documented install, maintenance and recovery workflow, including the startup interlock in the intended systemd mode, on a disposable target. [Operator checks](LXC.md#phase-c-operator-verification) |
 | D · SDK and dependencies | Open | Confirm SDK provenance and rights, dependency security status and distribution scope. |
 | E · L3 closure | In progress in the latest recorded evidence | Review continuity, counters, retries, telemetry, inbox delivery and missing originals. Confirm closure after the documented minimum and an owner decision. |
 | F · S5.6 isolated live candidate | Blocked | Close E, address relevant A findings, freeze the candidate SHA and trusted artifact digest, then validate actual originals, SMTP acceptance, inbox and recovery. |
 | G · Release and production decision | Blocked | Resolve release blockers, finish B–F as applicable and obtain explicit owner approval for publication and production activation. |
 
-S1–S5.5 technical acceptance is recorded at `e29b269514fc10cd7880d9269076250daadc5ea4`. PR #1 merged the repository layout to `main` at `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. The active L3 reference still uses `163f46ba2e355654a477a62073441dd61bbecb5a`. Candidate validation uses independent state. [Historical acceptance](https://github.com/nocusham/ucon-trailcam-smtp/commit/e29b269514fc10cd7880d9269076250daadc5ea4) · [Layout merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/1)
+S1–S5.5 technical acceptance is recorded at `e29b269514fc10cd7880d9269076250daadc5ea4`. PR #1 merged the repository layout to `main` at `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. PR #2 merged the offline-verified Phase A corrections at `c8ac17c374e3f99025fc7742da9851374a01ec8a`. The active L3 reference still uses `163f46ba2e355654a477a62073441dd61bbecb5a`. Candidate validation uses independent state. [Historical acceptance](https://github.com/nocusham/ucon-trailcam-smtp/commit/e29b269514fc10cd7880d9269076250daadc5ea4) · [Layout merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/1) · [Phase A merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/2)
 
 Deferred items include Revierwelt live delivery, other camera models and the [optional image footer](IMAGE_FOOTER.md). The DEATTI DL04 is the reference camera, with H4 as its historical label.
 
 ## Phase A findings
 
-Phase A recommended **GO for offline work** and **NO-GO for S5.6 on the audited SHA**. The corrections below are part of the offline candidate review.
+Phase A recommended **GO for offline work** and **NO-GO for S5.6 on the audited SHA**. The corrected source was verified offline on Debian 13 x86-64 with 516 passing tests on each target interpreter.
 
-| Finding | Candidate disposition |
+| Finding | Current disposition |
 | --- | --- |
 | A-001 · Pillow | Pins use Pillow 13.0.0. Original-photo paths allow JPEG and diagnostics retain their supported formats. |
 | A-002 · Automatic SMTP uncertainty | The offline resolver handles complete automatic and historical Message-ID groups. |
@@ -32,7 +32,7 @@ Phase A recommended **GO for offline work** and **NO-GO for S5.6 on the audited 
 
 For `p4p-camera-sdk` 0.1.16, the Git tag and PyPI publishing attestations identify commit `327939db193116269fd06c6c86a25ae4affa44ad`. The wheel metadata has no license expression or license classifier. Its `NOTICE` identifies MIT-licensed prior work. The upstream license clarification is open. Phase D needs terms for dependency use, applicable notices and any planned redistribution. [Source tag](https://github.com/ArtemKiyashko/p4p_camera_sdk/tree/v0.1.16) · [PyPI publishing provenance](https://pypi.org/project/p4p-camera-sdk/#provenance) · [License request](https://github.com/ArtemKiyashko/p4p_camera_sdk/issues/1)
 
-The provider's cloud event completeness, relay behavior and live mail delivery remain open for S5.6. Phase B completed the documentation consolidation in A-016. The current service and deployment guides describe the candidate interfaces. [Service](SERVICE.md) · [Deployment](../deploy/README.md)
+UBIA event completeness (A-005), live relay behavior (A-011) and live mail delivery remain open for S5.6. The dependency check records the Debian builds and their artifact inputs. A complete native build lock and tests on additional targets remain open under A-013. Phase B completed the documentation consolidation in A-016. [Service](SERVICE.md) · [Deployment](../deploy/README.md) · [Offline evidence](development/TEST_EVIDENCE.md#phase-a-offline-remediation)
 
 ## L3 and S5.6 evidence
 

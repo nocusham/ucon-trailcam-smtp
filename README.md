@@ -14,9 +14,9 @@ The reference camera is **DEATTI DL04**. The historical label **H4** refers to t
 
 ## Requirements and status
 
-Linux, an unprivileged account and Python 3.12 or later are required. The technical acceptance covers Ubuntu with Python 3.14.4 and Debian 13 x86-64 with Python 3.13.5 in an unprivileged Proxmox LXC. LXC is one validated target. The application can also be installed as a normal user on Linux. Native KCP may need build tools where a compatible wheel is unavailable. [Validation evidence](docs/PRODUCTION_READINESS.md)
+Linux, an unprivileged account and Python 3.12 or later are required. The historical S1–S5.5 acceptance covers Ubuntu with Python 3.14.4 and an unprivileged Debian 13 x86-64 Proxmox LXC with Python 3.13.5. The application can also be installed as a normal user on Linux. Native KCP may need build tools where a compatible wheel is unavailable. [Validation evidence](docs/PRODUCTION_READINESS.md)
 
-**Development status.** Technical acceptance S1–S5.5 is complete for the documented scope. The User systemd, system service and lingering lifecycle checks used local probes. The Phase A corrections are under offline review. S5.6 and production approval remain open. [Release roadmap and protected reference run](docs/RELEASE_ROADMAP.md)
+**Development status.** The offline-verified Phase A corrections are on `main`. The Debian 13 regression passed 516 tests on each of Python 3.13.5 and 3.14.4. The historical systemd and lingering lifecycle checks used local probes. Phase C covers the current operator workflow. S5.6 and production approval remain open. [Phase A merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/2) · [Release roadmap and protected reference run](docs/RELEASE_ROADMAP.md)
 
 ## Documentation
 
@@ -26,7 +26,7 @@ Linux, an unprivileged account and Python 3.12 or later are required. The techni
 | Configure cameras, credentials, SMTP, logging and retention | [Configuration](docs/CONFIGURATION.md) · [Credentials](docs/CREDENTIALS.md) |
 | Understand the worker, historical delivery, alerts and systemd behavior | [Service](docs/SERVICE.md) · [Alerts](docs/ALERTS.md) · [Debian LXC](docs/LXC.md) |
 | Review source boundaries, SQLite state and development tests | [Architecture](docs/ARCHITECTURE.md) · [Repository layout](docs/REPOSITORY_LAYOUT.md) · [Tests](tests/README.md) |
-| Review project progress and evidence | [Release roadmap](docs/RELEASE_ROADMAP.md) · [Readiness](docs/PRODUCTION_READINESS.md) · [Historical evidence](docs/development/TEST_EVIDENCE.md) |
+| Review project progress and evidence | [Release roadmap](docs/RELEASE_ROADMAP.md) · [Readiness](docs/PRODUCTION_READINESS.md) · [Verification evidence](docs/development/TEST_EVIDENCE.md) |
 
 Use private configuration and backup locations and certificate-verified SMTP. An SMTP acceptance receipt records the server accepting a message. Confirmed inbox delivery needs separate evidence. Preserve in-flight receipts when investigating failures. [Credentials and data handling](docs/CREDENTIALS.md) · [Delivery and interruption limits](docs/SERVICE.md)
 

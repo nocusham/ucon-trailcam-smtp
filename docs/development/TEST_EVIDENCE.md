@@ -1,6 +1,6 @@
-# Historical verification evidence
+# Verification evidence
 
-This index records historical checkpoints and points to their full, commit-pinned records. Capture dates, counts and limitations belong to the original runs. Historical commands describe the respective test environments. Use the [current readiness matrix](../PRODUCTION_READINESS.md) and [roadmap](../RELEASE_ROADMAP.md) for decisions.
+This index records verification checkpoints and their source commits. Capture dates, counts and limitations belong to the recorded runs. The readiness matrix and roadmap track current decisions. [Readiness matrix](../PRODUCTION_READINESS.md) · [Release roadmap](../RELEASE_ROADMAP.md)
 
 ## Reference runs L1-L3
 
@@ -39,6 +39,18 @@ The exact checkpoints, test counts, failures and owner-approved requirements are
 | S5.5c.3 · `40d27ee` and `e29b269` | User-systemd lingering probe auto-started after LXC reboot with a manager-class session and no interactive login. The owner confirmed graceful stop, unit removal, file integrity and restoration of the prior lingering state. |
 
 The exact LXC log timeline and earlier follow-up tests remain in the pinned [LXC record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/LXC.md) and [readiness record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/PRODUCTION_READINESS.md). The application runtime was not started by the systemd probes.
+
+## Phase A offline remediation
+
+On 2026-12-02, the tested source tree `01a59fbd622596d96487ae2931ab967839466961` was verified to match the tree on `main` after merging PR #2 at `c8ac17c374e3f99025fc7742da9851374a01ec8a`. The build logs refer to the local test commit `c04a9a0233fa9c44bcad4d946135816c735480a2`. The verification used Debian 13 x86-64 with synthetic SQLite state and media. [Phase A pull request](https://github.com/nocusham/ucon-trailcam-smtp/pull/2) · [Merge commit](https://github.com/nocusham/ucon-trailcam-smtp/commit/c8ac17c374e3f99025fc7742da9851374a01ec8a)
+
+| Check | Result and scope |
+| --- | --- |
+| CPython 3.13.5 and 3.14.4 | Each passed 516/516 tests, `pip check`, the development bundle check and disposable installation. Unit templates were rendered. |
+| Maintenance on CPython 3.13.5 | Update, rollback, backup rotation and uninstall passed. A `SIGKILL` during program replacement left the startup interlock active. Recovery verified the previous program and preserved current SQLite receipts and media. |
+| Compatibility refusal on CPython 3.13.5 | The old program rejected the new `delivery_resolutions` table during rollback preparation. Program, SQLite state and originals retained their hashes. |
+
+The recorded bundle digests belong to the local test commit. Build a new bundle from the exact selected GitHub SHA for any later S5.6 review. The live provider checks, service-manager behavior on the current target and physical power-loss behavior are separate from these results. [Current release conditions](../RELEASE_ROADMAP.md)
 
 ## Decisions and original sources
 

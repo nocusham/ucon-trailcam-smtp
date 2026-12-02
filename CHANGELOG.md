@@ -7,6 +7,7 @@
 - A namespaced runtime wheel, a development bundle and an installed `ucon-trailcam-smtp` entry point. Existing checkout wrappers keep their CLI roles.
 - Private installation layout, User systemd and system service rendering, verified state and program backups, prepare/apply update, code rollback, managed rotation and both uninstall modes.
 - Configurable SMTP pacing, original retries, telemetry, optional alerts, retention and an explicit historical export and delivery workflow.
+- Offline resolution of automatic SMTP attempts by Message-ID, an SMTP size-hold state and a startup interlock with a verified recovery command for interrupted program replacement.
 
 ### Changed
 
@@ -17,6 +18,7 @@
 
 - Synthetic retention fixtures now work under a restrictive or group-writable umask without weakening runtime ownership checks.
 - Retry logging reports persisted allowlisted outcomes after the muted SDK relay exits.
+- Grouped SMTP splits messages at the route limit. When an individual original exceeds the limit, the queue preserves it and can proceed with later events.
 
 ### Removed
 
@@ -25,7 +27,7 @@
 ### Security
 
 - Added file ownership and archive checks, secret-safe diagnostics and conservative handling of unknown image SMTP outcomes.
-- Phase A identified unresolved security and recovery concerns, including the Pillow pin. Track their disposition in the [release roadmap](docs/RELEASE_ROADMAP.md).
+- Phase A updated Pillow to 13.0.0, narrowed the image decoders used by each entry point and enforced verified TLS for private SMTP credentials. [Phase A findings](docs/RELEASE_ROADMAP.md#phase-a-findings)
 
 ### Documentation
 
@@ -34,3 +36,4 @@
 ### Tests
 
 - Owner evidence records S1–S5.5 acceptance. The independent Phase A regression ran 484 tests on Python 3.13.5 and 3.14.4. The scopes and provenance of the results are in [verification and production readiness](docs/PRODUCTION_READINESS.md).
+- The Phase A corrections merged in PR #2 passed 516/516 tests on each interpreter, along with package, disposable installation and controlled recovery checks. [Phase A evidence](docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)

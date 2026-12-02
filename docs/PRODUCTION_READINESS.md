@@ -13,6 +13,7 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | Phase A · independent audit | Debian 13.7, CPython 3.13.5 and 3.14.4 | 484/484 on both interpreters at `a26bb7f0296b022250a04a2179f9ab6b2fb6ee65`. Separate 3.13.5 builds and disposable install/update/rollback/purge checks passed. Application live behavior, systemd lifecycle and hard interruptions remained outside the audit execution. |
 | Phase B · documentation verification | Isolated Debian 13, CPython 3.13.5 | On the Phase B review candidate, 484/484 regression tests passed during package verification. A separate disposable installation also passed, including unit rendering. |
 | Phase A · merged corrections | Debian 13 x86-64, CPython 3.13.5 and 3.14.4 | 516/516 tests, `pip check`, development bundle and disposable install on both interpreters. Controlled interruption, recovery, update and rollback passed with synthetic state on 3.13.5. Systemd coverage for this source tree was unit rendering. [Phase A evidence](development/TEST_EVIDENCE.md#phase-a-offline-remediation) |
+| Phase C · local operator checks | Isolated Debian 13.7 x86-64, CPython 3.13.5 | 516/516 tests, fresh install, foreground interlock, update, rollback, rotation and interrupted recovery passed. Verification in the intended LXC systemd manager is pending. [Phase C evidence](development/TEST_EVIDENCE.md#phase-c-operator-verification) |
 
 [Detailed verification milestones and source links](development/TEST_EVIDENCE.md)
 
@@ -23,7 +24,7 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | Implemented and verified offline | Per-camera queue and failure isolation, automatic and historical SMTP resolution by Message-ID, TLS modes, alarm handling, retry and pacing, retention, installation, backup, update, interrupted-program recovery, code rollback, rotation, uninstall and unit rendering. |
 | Implemented with representative live evidence | Selected DEATTI DL04 event discovery, matching, SD originals and single-recipient SMTP on historical reference runs. The validation concerns documented earlier builds and test periods. |
 | Implemented with open behavior or scope | UBIA event completeness, live relay interoperability, grouped live SMTP and maintenance recovery on the target filesystem with the intended service manager. [Phase A findings](RELEASE_ROADMAP.md#phase-a-findings) |
-| Planned or deferred | Phase C target operator verification, S5.6, Revierwelt live validation, validation of other models and the optional image footer. |
+| Planned or deferred | Phase C verification in the intended LXC systemd manager, S5.6, Revierwelt live validation, validation of other models and the optional image footer. |
 | Superseded | Fixed-path privileged deployment and release switching from the [earlier prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e). The current architecture uses one private installation per user-selected target. |
 
 The evidence for normal maintenance does not imply a recovery guarantee after power loss. Acceptance by an SMTP server also does not establish inbox delivery. A production decision requires completion of the documented live, licensing and release gates.

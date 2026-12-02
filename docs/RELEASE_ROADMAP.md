@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | A · Independent repository audit | Corrections merged and verified offline | Carry the remaining cloud, relay, dependency and SDK checks into phases D and F. Audited SHA `a26bb7f0296b022250a04a2179f9ab6b2fb6ee65`. [Phase A evidence](development/TEST_EVIDENCE.md#phase-a-offline-remediation) |
 | B · Documentation consolidation | Completed | Owner approved the documentation changes, the status wording and the historical archive on 2026-11-30. |
-| C · Operator documentation | Next | Verify the documented install, maintenance and recovery workflow, including the startup interlock in the intended systemd mode, on a disposable target. [Operator checks](LXC.md#phase-c-operator-verification) |
+| C · Operator documentation | In progress | Local installation, maintenance, recovery and foreground checks passed. Verify the startup interlock in the intended systemd mode on a disposable Debian LXC. [Local evidence](development/TEST_EVIDENCE.md#phase-c-operator-verification) · [Target checks](LXC.md#phase-c-operator-verification) |
 | D · SDK and dependencies | Open | Confirm SDK provenance and rights, dependency security status and distribution scope. |
 | E · L3 closure | In progress in the latest recorded evidence | Review continuity, counters, retries, telemetry, inbox delivery and missing originals. Confirm closure after the documented minimum and an owner decision. |
 | F · S5.6 isolated live candidate | Blocked | Close E, address relevant A findings, freeze the candidate SHA and trusted artifact digest, then validate actual originals, SMTP acceptance, inbox and recovery. |

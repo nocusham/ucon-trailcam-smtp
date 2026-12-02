@@ -52,6 +52,20 @@ On 2026-12-02, the tested source tree `01a59fbd622596d96487ae2931ab967839466961`
 
 The recorded bundle digests belong to the local test commit. Build a new bundle from the exact selected GitHub SHA for any later S5.6 review. The live provider checks, service-manager behavior on the current target and physical power-loss behavior are separate from these results. [Current release conditions](../RELEASE_ROADMAP.md)
 
+## Phase C operator verification
+
+Local operator checks began on 2026-12-02 on isolated Debian 13.7 x86-64 with CPython 3.13.5 and synthetic configuration, SQLite state and media. The candidate was `3a7bcc5cdd19de148ec387a216113bf559564b9c`. Maintenance started from `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. [Candidate source](https://github.com/nocusham/ucon-trailcam-smtp/commit/3a7bcc5cdd19de148ec387a216113bf559564b9c) · [Previous source](https://github.com/nocusham/ucon-trailcam-smtp/commit/31ed3d5ade5e602242b3fb68bc0957934c1b7393)
+
+| Check | Result and scope |
+| --- | --- |
+| Package and fresh install | `check-package.sh` passed 516/516 tests and `pip check`. `check-install.sh` verified the fresh installation and retained artifact, the CLI and rendering in both systemd modes. |
+| Foreground startup interlock | The installed service entry point refused both the active and pending marker, each alone and together. With both markers absent, it passed the interlock and stopped at the disabled camera configuration. Configuration and installation marker hashes matched and the queue directory remained empty. |
+| Update, rollback and rotation | `check-update.sh --rollback-rotation` applied the candidate and exercised three code rollbacks. The five latest synthetic SMTP receipts, three sealed backup groups and the protected manual and incomplete groups were present at the end of the run. |
+| Interrupted recovery | `check-update.sh --recover` interrupted program exchange with `SIGKILL` after rebuilding the venv. The interlock blocked startup. Recovery verified and restored the previous program, preserved the current SQLite and media hashes, and cleared the interlock. |
+| Target systemd manager | Both rendered units and the derived local system probe contained the active-marker, pending-marker and completed-installation conditions. `systemd-analyze verify` exited during working-directory setup in the isolated workspace. The check in the intended LXC systemd manager is pending. |
+
+SHA-256 of the bundle built by the package check was `58691a07a6693f5787d30ca79595142d3dd8d734d322559921d46059d1751e9f`. The foreground and unit-condition checks used the separately built and verified install bundle `83b5aec3a71593cc8a6815b57bda3082b09353785045240d2563700217536810`. [Remaining target checks](../LXC.md#phase-c-operator-verification)
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

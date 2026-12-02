@@ -62,9 +62,25 @@ Local operator checks began on 2026-12-02 on isolated Debian 13.7 x86-64 with CP
 | Foreground startup interlock | The installed service entry point refused both the active and pending marker, each alone and together. With both markers absent, it passed the interlock and stopped at the disabled camera configuration. Configuration and installation marker hashes matched and the queue directory remained empty. |
 | Update, rollback and rotation | `check-update.sh --rollback-rotation` applied the candidate and exercised three code rollbacks. The five latest synthetic SMTP receipts, three sealed backup groups and the protected manual and incomplete groups were present at the end of the run. |
 | Interrupted recovery | `check-update.sh --recover` interrupted program exchange with `SIGKILL` after rebuilding the venv. The interlock blocked startup. Recovery verified and restored the previous program, preserved the current SQLite and media hashes, and cleared the interlock. |
-| Target systemd manager | Both rendered units and the derived local system probe contained the active-marker, pending-marker and completed-installation conditions. `systemd-analyze verify` exited during working-directory setup in the isolated workspace. The check in the intended LXC systemd manager is pending. |
+| Unit rendering | Both rendered units and the derived local system probe contained the active-marker, pending-marker and completed-installation conditions. `systemd-analyze verify` exited during working-directory setup in the isolated workspace. |
 
-SHA-256 of the bundle built by the package check was `58691a07a6693f5787d30ca79595142d3dd8d734d322559921d46059d1751e9f`. The foreground and unit-condition checks used the separately built and verified install bundle `83b5aec3a71593cc8a6815b57bda3082b09353785045240d2563700217536810`. [Remaining target checks](../LXC.md#phase-c-operator-verification)
+SHA-256 of the bundle built by the package check was `58691a07a6693f5787d30ca79595142d3dd8d734d322559921d46059d1751e9f`. The foreground and unit-condition checks used the separately built and verified install bundle `83b5aec3a71593cc8a6815b57bda3082b09353785045240d2563700217536810`.
+
+### Debian LXC User systemd
+
+The owner reported a passing target run on 2026-12-02 in a disposable Debian 13 x86-64 Proxmox LXC with CPython 3.13.5 and systemd `257.13-1~deb13u1`. The fresh installation and static unit verification passed for candidate `3a7bcc5cdd19de148ec387a216113bf559564b9c`. Both the install and the interrupted update used the target-built candidate bundle with SHA-256 `14fc0f34e1669e17ccd3d22de86c2c774c3aab48865e82bf8a18e0d362e32b8d`. [Target procedure](../LXC.md#phase-c-operator-verification)
+
+The temporary User systemd unit used the three generated startup conditions and a local probe with a readiness file. Each synthetic marker was checked on its own with the completed-installation marker present. The controlled interruption then exercised the actual update path in the same disposable installation.
+
+| Start attempt | `ConditionResult` | `ActiveState` | `MainPID` | Ready |
+| --- | --- | --- | --- | --- |
+| Completed installation | `yes` | `active` | `1517` | `yes` |
+| Pending maintenance marker | `no` | `inactive` | `0` | `no` |
+| Active maintenance marker | `no` | `inactive` | `0` | `no` |
+| After the controlled interruption | `no` | `inactive` | `0` | `no` |
+| After verified `--recover` | `yes` | `active` | `1575` | `yes` |
+
+Recovery reinstated previous program `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. Configuration, SQLite and media hashes matched the pre-interruption values, including the latest synthetic SMTP receipts in SQLite. The operator report confirmed removal of the temporary unit. Phase C passed for the intended User systemd mode. [Release roadmap](../RELEASE_ROADMAP.md)
 
 ## Decisions and original sources
 

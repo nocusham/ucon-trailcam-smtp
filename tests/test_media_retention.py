@@ -105,6 +105,14 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(self.run_cleanup(True), (0,0,1))
         self.assertEqual(path.read_bytes(), b'original test bytes')
 
+    def test_retention_reaches_valid_original_after_multiple_pages_of_missing_files(self):
+        for i in range(130):
+            self.add(f'missing-{i:03d}').unlink()
+        latest = self.add('valid')
+        size = latest.stat().st_size
+        self.assertEqual(self.run_cleanup(True), (1,size,130))
+        self.assertFalse(latest.exists())
+
     def test_interrupted_after_unlink_reconciled_without_guessing(self):
         from unittest.mock import patch
         path = self.add('old')

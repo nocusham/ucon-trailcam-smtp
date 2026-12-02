@@ -15,7 +15,7 @@ from ucon_trailcam_smtp.automatic_receipts import mark_accepted
 from ucon_trailcam_smtp.mail_subject import camera_subject
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
-from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, release_unsent, clear_retry
+from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, release_unsent, clear_retry, table_exists
 from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, effective_limit, message_bytes, remember_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, DEFAULT_INTERVAL, validate_interval
 from ucon_trailcam_smtp.history_receipts import exclusion, protected, camera_uncertain
@@ -31,9 +31,11 @@ def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None):
     scope = ' AND camera_uid=?' if camera_uid is not None else ''
     params = (state, begin, end) + ((camera_uid,) if camera_uid is not None else ())
     guard = exclusion(db, 'events') if state=='downloaded' else ''
-    count, = db.execute('SELECT count(*) FROM events WHERE state=? '
-                        'AND et_utc>=? AND et_utc<?' + scope + guard, params).fetchone()
-    if not count:
+    if not table_exists(db, 'downloads'):
+        eligible = db.execute('SELECT 1 FROM events WHERE state=? '
+                              'AND et_utc>=? AND et_utc<?' + scope + guard + ' LIMIT 1', params).fetchone()
+        if eligible:
+            raise DeliveryError('Missing original receipts')
         return []
     return db.execute('''SELECT e.camera_uid,e.itemid,e.et_utc,e.metadata_json,
                          d.sd_time,d.path,d.sha256,d.size,d.width,d.height

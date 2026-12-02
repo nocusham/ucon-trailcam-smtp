@@ -1,5 +1,5 @@
 """Select due originals in bounded SD windows, independent of calendar days."""
-from ucon_trailcam_smtp.download_retry import due_ids
+from ucon_trailcam_smtp.history_receipts import exclusion
 from ucon_trailcam_smtp.media_retention import capture_cutoff
 
 
@@ -31,14 +31,17 @@ def effective_batch_limit(profile, override=None):
 def plan_download(db, uid, now, limit, *, automatic_days=90):
     validate_batch_limit(limit)
     cutoff = capture_cutoff(now, automatic_days)
-    rows = db.execute("SELECT itemid,et_utc,state,metadata_json FROM events "
-                      "WHERE camera_uid=? AND state='pending' AND et_utc>=? AND et_utc<=?",
-                      (uid, cutoff, now)).fetchall()
-    due = due_ids(db, uid, rows, cutoff, now + 1, now, limit)
-    if not due:
+    rows = db.execute("""SELECT e.itemid,e.et_utc FROM events e
+                      LEFT JOIN download_retries r USING(camera_uid,itemid)
+                      WHERE e.camera_uid=? AND e.state='pending' AND e.et_utc BETWEEN ? AND ?
+                      AND COALESCE(r.next_due,e.et_utc)<=?
+                      AND json_type(e.metadata_json,'$.type')='integer'
+                      AND json_extract(e.metadata_json,'$.type')=1""" + exclusion(db, 'e') +
+                      ' ORDER BY COALESCE(r.next_due,e.et_utc),e.et_utc,e.itemid LIMIT ?',
+                      (uid, cutoff, now, now, limit)).fetchall()
+    if not rows:
         return None
-    stamps = {r[0]: r[1] for r in rows}
-    begin = stamps[due[0]]
+    begin = rows[0][1]
     end = min(now + 1, begin + WINDOW_SECONDS)
-    selected = [ident for ident in due if begin <= stamps[ident] < end]
+    selected = [ident for ident, stamp in rows if begin <= stamp < end]
     return begin, end, selected

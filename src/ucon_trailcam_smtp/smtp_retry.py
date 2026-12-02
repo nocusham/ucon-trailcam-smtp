@@ -31,17 +31,22 @@ def rollback_unsent(db, rows, message_id, now):
         raise ValueError('Mixed SMTP retry batch')
     with db:
         db.execute('BEGIN IMMEDIATE')
-        for row in rows:
-            camera, ident, stamp = row[:3]
-            receipt = db.execute('DELETE FROM deliveries WHERE camera_uid=? AND itemid=? '
-                                 'AND message_id=? AND accepted_utc IS NULL', (camera, ident, message_id))
-            state = db.execute("UPDATE events SET state='downloaded' WHERE camera_uid=? AND itemid=? "
-                               "AND et_utc=? AND state='uncertain'", (camera, ident, stamp))
-            if receipt.rowcount != 1 or state.rowcount != 1:
-                raise ValueError('Cannot safely restore unsent delivery')
-            if table_exists(db, 'delivery_routes'):
-                db.execute('DELETE FROM delivery_routes WHERE camera_uid=? AND itemid=?', (camera, ident))
+        release_unsent(db, uid, message_id, ((row[1], row[2]) for row in rows))
         return _record_failure(db, uid, now)
+
+
+def release_unsent(db, uid, message_id, items):
+    """Release proven unsent reservations inside the caller's transaction."""
+    has_routes = table_exists(db, 'delivery_routes')
+    for ident, stamp in items:
+        receipt = db.execute('DELETE FROM deliveries WHERE camera_uid=? AND itemid=? '
+                             'AND message_id=? AND accepted_utc IS NULL', (uid, ident, message_id))
+        state = db.execute("UPDATE events SET state='downloaded' WHERE camera_uid=? AND itemid=? "
+                           "AND et_utc=? AND state='uncertain'", (uid, ident, stamp))
+        if receipt.rowcount != 1 or state.rowcount != 1:
+            raise ValueError('Cannot safely restore unsent delivery')
+        if has_routes:
+            db.execute('DELETE FROM delivery_routes WHERE camera_uid=? AND itemid=?', (uid, ident))
 
 
 def record_setup_failure(db, uid, now):

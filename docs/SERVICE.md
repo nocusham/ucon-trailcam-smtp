@@ -32,7 +32,7 @@ The unit renderer supports User systemd and a system service. Both use loop mode
 
 Original images remain the source for attachments. Messages use per-camera destination and capture time. Grouped mode does not mix cameras. SMTP acceptance is the remote server's acknowledgment, recorded in a delivery receipt. Inbox delivery requires separate confirmation. On proven SMTP setup failure before submission the automatic path returns to `downloaded` and records a per-camera cooldown that starts at five minutes and caps at one hour. An ambiguous outcome or a failure to commit acceptance leaves the automatic group `uncertain`.
 
-Unresolved automatic attempts block the affected camera's normal sender. The supported resolver reports their presence but only resolves historical messages. Keep those receipts, queue and originals available for review. Absence from an inbox alone does not prove that SMTP declined a message. Do not bypass the guard through a legacy tool or restore an older queue to retry. See A-002 in the [roadmap](RELEASE_ROADMAP.md#phase-a-findings).
+An unresolved automatic or historical attempt blocks subsequent sends for that camera across all queue senders. Use the offline resolver to review the saved Message-ID and route and resolve the complete message. Keep the queue, receipts and originals available for review. A provider acceptance or rejection record for the message can support the decision. Absence from an inbox alone does not prove that SMTP declined a message.
 
 ## Historical delivery and resolution
 
@@ -42,8 +42,8 @@ Unresolved automatic attempts block the affected camera's normal sender. The sup
 | Add `--download --output-dir DIRECTORY` | Export verified originals to a new private directory and manifest. This can use the Relay. Optional `--batch-limit` applies only with download. |
 | Add `--send` to the export request | Request real SMTP submission and persist separate historical delivery receipts. The optional `--smtp-interval` override requires sending. |
 | Add `--resend` or `--allow-unknown-history` with `--send` | Independently permit an already known acceptance or an event with no known local delivery history. Each can result in a duplicate. |
-| `resolve --config PATH --queue-db PATH --camera NAME` | Read historical uncertain groups by Message-ID and report the count of automatic uncertain events. Keeps all work local. |
-| Add `--message-id ID --decision accepted` or `--decision not-submitted` | Historical-only whole-message decision under the queue lock, after evidence review and exact interactive confirmation. `accepted` records confirmation time. `not-submitted` requires positive evidence of non-acceptance. |
+| `resolve --config PATH --queue-db PATH --camera NAME` | Read automatic and historical uncertain groups by Message-ID. Add `--kind automatic` or `--kind historical` to select a sender. Keeps all work local. |
+| Add `--message-id ID --decision accepted` or `--decision not-submitted` | Whole-message decision under the queue lock, after evidence review and exact interactive confirmation. Automatic decisions also record an evidence reference. `accepted` records confirmation time. `not-submitted` requires positive evidence of non-acceptance and makes the automatic originals available for the next eligible attempt. |
 
 An export stops before SMTP when an item cannot be safely matched or verified. Partial local exports may remain. Confirm state and evidence before retrying a send. [State and storage](ARCHITECTURE.md#queue-state-and-tables)
 

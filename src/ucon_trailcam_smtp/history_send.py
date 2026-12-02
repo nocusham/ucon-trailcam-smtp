@@ -24,8 +24,7 @@ def eligible(state,resend=False,allow_unknown=False):
 def preflight(db,profile,secrets,*,now=None):
     if not profile.enabled:
         raise ValueError('Camera disabled')
-    if camera_uncertain(db,profile.uid) or db.execute(
-            "SELECT 1 FROM events WHERE camera_uid=? AND state='uncertain' LIMIT 1",(profile.uid,)).fetchone():
+    if camera_uncertain(db,profile.uid):
         raise ValueError('Camera has unresolved SMTP outcome')
     if not retry_due(db,profile.uid,int(time.time()) if now is None else now):
         raise ValueError('SMTP camera cooldown active')
@@ -87,8 +86,7 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
     group_size=profile.limit if profile.mode=='grouped' else 1
     for start in range(0,len(records),group_size):
         group=records[start:start+group_size]
-        if camera_uncertain(db,profile.uid) or db.execute(
-                "SELECT 1 FROM events WHERE camera_uid=? AND state='uncertain' LIMIT 1",(profile.uid,)).fetchone():
+        if camera_uncertain(db,profile.uid):
             emit('Historical SMTP blocked by uncertain delivery.')
             return 1
         if not retry_due(db,profile.uid,now()):

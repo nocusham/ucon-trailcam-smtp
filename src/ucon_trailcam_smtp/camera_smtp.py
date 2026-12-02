@@ -147,9 +147,7 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
     # Resolve all needed credentials before any transmission. Preview needs none.
     jobs = []
     for p in selected:
-        uncertain, = db.execute("SELECT count(*) FROM events WHERE camera_uid=? AND state='uncertain'",
-                                (p.uid,)).fetchone()
-        if (uncertain or camera_uncertain(db,p.uid)) and not preview_sent:
+        if not preview_sent and camera_uncertain(db, p.uid):
             emit(f'Camera {p.name}: blocked by uncertain delivery; no SMTP')
             jobs.append((p, None, None))
             continue

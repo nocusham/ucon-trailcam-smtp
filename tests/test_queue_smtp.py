@@ -79,6 +79,26 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertIsNone(self.db.execute('SELECT accepted_utc FROM deliveries').fetchone()[0])
         self.assertEqual(len(ready_rows(self.db, 1, 400, 3)), 1)
 
+    def test_receipt_commit_failure_preserves_entire_message_group(self):
+        from ucon_trailcam_smtp.automatic_receipts import list_uncertain, resolve_uncertain
+        def accepted(_):
+            self.db.execute("""CREATE TRIGGER fixture_fail BEFORE UPDATE OF accepted_utc ON deliveries
+                WHEN OLD.itemid='b' BEGIN SELECT RAISE(ABORT, 'fixture commit failure'); END""")
+        self.assertEqual(self.run_batch(accepted, mode='grouped'), 1)
+        group, = list_uncertain(self.db, 'own')
+        self.assertEqual(group.items, (('a', 100), ('b', 200)))
+        self.assertEqual(self.states(), ['uncertain', 'uncertain', 'pending'])
+        self.db.execute('DROP TRIGGER fixture_fail')
+        resolve_uncertain(self.db, group, 'accepted', group.started_utc, 'Fixture acceptance')
+        self.assertEqual(self.states(), ['sent', 'sent', 'pending'])
+
+    def test_uncertainty_outside_selected_window_blocks_send(self):
+        self.assertEqual(self.run_batch(Mock(side_effect=TimeoutError), begin=100, end=101), 1)
+        later = Mock()
+        with self.assertRaises(DeliveryError):
+            self.run_batch(later, begin=200, end=201)
+        later.assert_not_called()
+
     def test_safe_smtp_failure_retry_and_success(self):
         from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
         from unittest.mock import patch

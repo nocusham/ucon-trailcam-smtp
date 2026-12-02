@@ -24,14 +24,14 @@ The worker uses UTC epoch seconds for persistent event and retry timestamps. `sm
 | `sent_manual` | A known historical acceptance has been reconciled to an event with a managed original receipt. |
 | `sent_history` | A known accepted event is represented by a compact success marker. Detailed or original receipts may have been retired. |
 
-`unknown_history` describes a cloud-only item in a historical preview or export. The program stores historical attempts in `historical_deliveries`, independently of the primary automatic receipt. Historical acceptance can later be reconciled by retention. Historical resolution covers a complete Message-ID group. See the [service guide](SERVICE.md#historical-delivery-and-resolution).
+`unknown_history` describes a cloud-only item in a historical preview or export. The program stores historical attempts in `historical_deliveries`, independently of the primary automatic receipt. Historical acceptance can later be reconciled by retention. Operator resolution covers a complete Message-ID group and retains the decision in `delivery_resolutions`. See the [service guide](SERVICE.md#historical-delivery-and-resolution).
 
 | Data | SQLite tables |
 | --- | --- |
 | Identity and progress | `events`, `cloud_runtime`, `cloud_cursors` |
 | Device state and incidents | `camera_telemetry`, `camera_telemetry_history`, `health_incidents` |
 | Retry and original evidence | `download_retries`, `download_attempts`, `downloads`, `media_cleanup` |
-| Route and delivery evidence | `deliveries`, `delivery_routes`, `historical_deliveries`, `smtp_retries`, `smtp_pacing` |
+| Route and delivery evidence | `deliveries`, `delivery_routes`, `historical_deliveries`, `delivery_resolutions`, `smtp_retries`, `smtp_pacing` |
 
 Some tables are initialized on first use. [Schema compatibility](../deploy/schema_compatibility.py) enumerates the required and optional catalog for verified maintenance. The database lock is advisory. It coordinates cooperating commands on the same queue, including the service and installed backup. Use detached test queues for the [legacy diagnostics](../tools/README.md), which include a cloud writer outside that lock.
 
@@ -39,7 +39,7 @@ Some tables are initialized on first use. [Schema compatibility](../deploy/schem
 
 - Cloud and SMTP setup retry scheduling are persisted. A failed cloud cycle skips Relay work, while already verified local originals may still be considered for SMTP. A missing or failed enabled camera can currently block shared cloud/relay work for other cameras.
 - The fixed intake overlap has no verified upstream completeness or pagination contract. A synthetic delayed-visibility case in Phase A was missed. Whether the provider exposes similar delays or truncation remains open.
-- A lost SMTP acknowledgment or a process/receipt failure can leave an automatic attempt uncertain. The supported historical resolver does not resolve automatic attempts. A later SQLite rollback cannot reverse external SMTP acceptance.
+- A lost SMTP acknowledgment or a process/receipt failure can leave an attempt uncertain. Resolve the whole Message-ID against available evidence before retrying. SMTP acceptance remains external to SQLite.
 - The download path accepts up to 16 MiB. The SMTP image reader accepts up to 8 MiB. Phase A verified that a valid JPEG can pass the first check and fail the second, holding up later images for that camera.
 - Original creation and the SQLite receipt are separate durability steps. Abrupt host failure can leave them inconsistent. The network reachability and actual impact of the missing relay sender check are also open. See [release gates](RELEASE_ROADMAP.md#phase-a-findings).
 - [Credential loading](CREDENTIALS.md), [alerting](ALERTS.md) and [local logging](SERVICE.md#logs-and-local-state) document current privacy and monitoring boundaries. The ordinary application path uses SDK-mediated compatibility code specific to the validated camera family.

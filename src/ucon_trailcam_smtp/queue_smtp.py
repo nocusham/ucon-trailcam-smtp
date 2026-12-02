@@ -10,6 +10,7 @@ from contextlib import closing
 from email.utils import getaddresses
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from ucon_trailcam_smtp.automatic_receipts import mark_accepted
 from ucon_trailcam_smtp.mail_subject import camera_subject
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, smtp_failure_fields
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
@@ -104,8 +105,13 @@ def message_batches(prepared, mode, *, camera_name=None):
 
 
 def begin_delivery(db, rows, message_id, route=None):
+    uid = rows[0][0]
+    if any(row[0] != uid for row in rows):
+        raise DeliveryError('Mixed-camera SMTP batch refused')
     with db:
         db.execute('BEGIN IMMEDIATE')
+        if camera_uncertain(db, uid):
+            raise DeliveryError('Camera has unresolved SMTP outcome')
         db.execute('''CREATE TABLE IF NOT EXISTS deliveries (
             camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
             message_id TEXT NOT NULL, started_utc INTEGER NOT NULL,
@@ -117,7 +123,7 @@ def begin_delivery(db, rows, message_id, route=None):
         started = int(time.time())
         for row in rows:
             uid, ident, stamp = row[:3]
-            if camera_uncertain(db,uid) or protected(db,uid,ident):
+            if protected(db,uid,ident):
                 raise DeliveryError('Historical receipt blocks automatic delivery')
             cur = db.execute("UPDATE events SET state='uncertain' WHERE camera_uid=? "
                              "AND itemid=? AND et_utc=? AND state='downloaded'", (uid, ident, stamp))
@@ -133,23 +139,16 @@ def begin_delivery(db, rows, message_id, route=None):
 def finish_delivery(db, rows):
     with db:
         db.execute('BEGIN IMMEDIATE')
-        accepted = int(time.time())
-        for row in rows:
-            uid, ident = row[:2]
-            cur = db.execute("UPDATE events SET state='sent' WHERE camera_uid=? "
-                             "AND itemid=? AND state='uncertain'", (uid, ident))
-            receipt = db.execute('UPDATE deliveries SET accepted_utc=? WHERE camera_uid=? '
-                                 'AND itemid=? AND accepted_utc IS NULL', (accepted, uid, ident))
-            if cur.rowcount != 1 or receipt.rowcount != 1:
-                raise DeliveryError('Cannot commit SMTP acceptance')
+        mark_accepted(db, rows[0][0], ((row[1], row[2]) for row in rows), int(time.time()))
 
 
 def process(db, rows, *, load_image, build_message, sender, recipient, send=None, emit=print,
             mode='single', route=None, pacer=None):
     if len({row[0] for row in rows}) > 1:
         raise DeliveryError('Mixed-camera SMTP batch refused; select a camera profile')
-    if send is not None and any(camera_uncertain(db,row[0]) or protected(db,row[0],row[1]) for row in rows):
-        raise DeliveryError('Historical receipt blocks automatic delivery')
+    if send is not None and rows and (camera_uncertain(db, rows[0][0]) or
+            any(protected(db, row[0], row[1]) for row in rows)):
+        raise DeliveryError('Unresolved or historical evidence blocks automatic delivery')
     if send is not None and rows and not retry_due(db, rows[0][0], int(time.time())):
         emit('SMTP retry not due; no SMTP connection.')
         return 1
@@ -226,11 +225,10 @@ def main():
         begin = int(dt.datetime.combine(args.day, dt.time.min, tzinfo=tz).timestamp())
         end = int(dt.datetime.combine(args.day + dt.timedelta(days=1), dt.time.min, tzinfo=tz).timestamp())
         with batch_lock(args.queue_db), closing(sqlite3.connect(args.queue_db, timeout=10)) as db:
-            cameras, = db.execute('SELECT count(DISTINCT camera_uid) FROM events').fetchone()
-            if cameras > 1:
+            cameras = db.execute('SELECT DISTINCT camera_uid FROM events LIMIT 2').fetchall()
+            if len(cameras) > 1:
                 raise DeliveryError('Multiple cameras require camera_smtp.py with explicit profiles')
-            uncertain, = db.execute("SELECT count(*) FROM events WHERE state='uncertain' "
-                                     'AND et_utc>=? AND et_utc<?', (begin, end)).fetchone()
+            uncertain = bool(cameras and camera_uncertain(db, cameras[0][0]))
             rows = ready_rows(db, begin, end, args.limit, 'sent' if args.preview_sent else 'downloaded')
             print(f'Queue SMTP: ready={len(rows)}, uncertain={uncertain}, limit={args.limit}')
             if uncertain and not args.preview_sent:
@@ -242,14 +240,17 @@ def main():
             sender = 'sender@example.invalid'
             recipient = 'recipient@example.invalid'
             send = None
+            route = None
             if args.send:
                 sender, recipient, host, port, security, username, password = read_smtp_settings()
                 validate_destination(args.mode, host, recipient)
                 send = lambda msg: send_message(msg, host, port, security, username, password)
+                route = dict(host=host, port=port, security=security, sender=sender,
+                             recipient=recipient, mode=args.mode)
             else:
                 print('Validation only: no SMTP connection or delivery state change.')
             return process(db, rows, load_image=load_original, build_message=build_message,
-                           sender=sender, recipient=recipient, send=send, mode=args.mode,
+                           sender=sender, recipient=recipient, send=send, mode=args.mode, route=route,
                            pacer=Pacer(db, args.smtp_interval) if args.send else None)
     except (Exception, KeyboardInterrupt) as exc:
         print(f'Queue SMTP stopped; {error_fields(exc)}. Check queue state.')

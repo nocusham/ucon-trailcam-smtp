@@ -2,8 +2,8 @@
 
 No runtime imports or migrations. Inspect only a verified standalone backup,
 never the active queue. Literal DDL from the audited runtime at cff4b87,
-with optional D2 pacing, R2c attempts and R3 history tables; no migration of existing
-tables. Changes require explicit compatibility review.
+with reviewed optional tables, including operator decisions. Existing tables are
+unchanged. Changes require explicit compatibility review.
 """
 from contextlib import closing
 from pathlib import Path
@@ -38,6 +38,11 @@ DDL = {
     'delivery_routes': """CREATE TABLE IF NOT EXISTS delivery_routes (
                 camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
                 route_json TEXT NOT NULL, PRIMARY KEY(camera_uid,itemid))""",
+    'delivery_resolutions': """CREATE TABLE IF NOT EXISTS delivery_resolutions (
+            kind TEXT NOT NULL, camera_uid TEXT NOT NULL, message_id TEXT NOT NULL,
+            started_utc INTEGER NOT NULL, resolved_utc INTEGER NOT NULL,
+            decision TEXT NOT NULL, route_json TEXT, items_json TEXT NOT NULL, evidence TEXT,
+            PRIMARY KEY(kind,camera_uid,message_id))""",
     'download_attempts': """CREATE TABLE IF NOT EXISTS download_attempts (
             path TEXT PRIMARY KEY, camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
             created_utc INTEGER NOT NULL)""",
@@ -98,8 +103,8 @@ def expected_rows(tables):
 def check_schema(db):
     """Read-only check of exact SQLite catalog, including autoindexes.
 
-    All six startup tables are required. Nine lazily created tables are
-    optional, but must have exactly the reviewed schema when present.
+    All six startup tables are required. Lazily created tables are optional,
+    but must have exactly the reviewed schema when present.
     This deliberately rejects even benign unreviewed schema differences.
     """
     if (db.execute('PRAGMA user_version').fetchone() != (0,)

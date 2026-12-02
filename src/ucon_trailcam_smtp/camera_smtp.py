@@ -16,6 +16,7 @@ from ucon_trailcam_smtp.safe_diagnostics import error_fields
 from ucon_trailcam_smtp.service_download import DEFAULT_BATCH_LIMIT, parse_batch_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval, validate_interval
 from ucon_trailcam_smtp.smtp_retry import retry_due
+from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES
 import time
 from ucon_trailcam_smtp.history_receipts import camera_uncertain
 
@@ -38,6 +39,7 @@ class Camera:
     inactivity_warning: bool = False
     inactivity_days: int = 7
     download_batch_limit: int = DEFAULT_BATCH_LIMIT
+    max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES
 
     def route(self):
         return {key: getattr(self, key) for key in
@@ -96,7 +98,8 @@ def load_profiles(path):
         uids.add(uid)
         smtp = entry.get('smtp')
         if not isinstance(smtp, dict) or set(smtp) - {'host', 'port', 'security', 'from', 'to',
-                                                     'username', 'password_env', 'password', 'mode', 'limit'}:
+                                                     'username', 'password_env', 'password', 'mode', 'limit',
+                                                     'max_message_bytes'}:
             raise DeliveryError('Unknown or missing SMTP options')
         host = string(smtp, 'host')
         if not re.fullmatch(r'[A-Za-z0-9.:-]+', host):
@@ -109,6 +112,9 @@ def load_profiles(path):
         limit = smtp.get('limit', 3)
         if type(port) is not int or not 1 <= port <= 65535 or type(limit) is not int or not 1 <= limit <= 10:
             raise DeliveryError('Invalid SMTP port or batch limit')
+        max_message_bytes = smtp.get('max_message_bytes', DEFAULT_MAX_MESSAGE_BYTES)
+        if type(max_message_bytes) is not int or max_message_bytes <= 0:
+            raise DeliveryError('SMTP max_message_bytes must be a positive integer')
         sender, recipient = mailbox(string(smtp, 'from')), mailbox(string(smtp, 'to'))
         username, password_env = string(smtp, 'username', optional=True), string(smtp, 'password_env', optional=True)
         password = string(smtp, 'password', optional=True)
@@ -125,7 +131,7 @@ def load_profiles(path):
             rw.add(recipient.lower())
         profiles.append(Camera(name, uid, enabled, host, port, security, sender, recipient,
                                username, password_env, mode, limit, password, inactivity_warning, inactivity_days,
-                               download_limit))
+                               download_limit, max_message_bytes))
     return profiles
 
 
@@ -147,6 +153,10 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
     # Resolve all needed credentials before any transmission. Preview needs none.
     jobs = []
     for p in selected:
+        held, = db.execute("SELECT count(*) FROM events WHERE camera_uid=? AND state='smtp_oversize'",
+                           (p.uid,)).fetchone()
+        if held:
+            emit(f'Camera {p.name}: SMTP size holds={held}; originals retained.')
         if not preview_sent and camera_uncertain(db, p.uid):
             emit(f'Camera {p.name}: blocked by uncertain delivery; no SMTP')
             jobs.append((p, None, None))
@@ -182,7 +192,8 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
         try:
             code = process(db, items, load_image=load_image, build_message=build_message,
                            sender=p.sender, recipient=p.recipient, mode=p.mode,
-                           send=send if send_enabled else None, route=p.route(), emit=emit, pacer=pacer)
+                           send=send if send_enabled else None, route=p.route(), emit=emit, pacer=pacer,
+                           max_message_bytes=p.max_message_bytes)
         except Exception as exc:
             emit(f'Camera {p.name}: failed; stage=delivery_prepare_or_commit {error_fields(exc)}')
             failed = True

@@ -40,7 +40,7 @@ def local_events(db, uid, begin, end):
     rows = db.execute("SELECT itemid,et_utc,state FROM events WHERE camera_uid=? "
                       "AND et_utc>=? AND et_utc<? AND json_extract(metadata_json,'$.type')=1",
                       (uid,begin,end)).fetchall()
-    known = {'pending','downloaded','sent','uncertain','expired','sent_history','sent_manual'}
+    known = {'pending','downloaded','sent','uncertain','expired','sent_history','sent_manual','smtp_oversize'}
     if any(state not in known for _,_,state in rows):
         raise ValueError('Unexpected local event state')
     local = {ident:(stamp,'sent_history' if state=='sent_manual' else state) for ident,stamp,state in rows}
@@ -159,7 +159,7 @@ async def run(args):
                                   partial(relay_batch, device))
         counts = result
     print(f'History preview: camera={args.camera}; dates={args.first} through {args.last}; tz={args.tz}')
-    for key in ('total','pending','downloaded','sent','sent_history','uncertain','expired',
+    for key in ('total','pending','downloaded','sent','sent_history','uncertain','expired','smtp_oversize',
                 'unknown_history','cloud_only','local_only','cloud_and_local'):
         print(f'  {key}={counts[key]}')
     print('Local states are not file integrity checks. Cloud/SD historical completeness is unverified.')

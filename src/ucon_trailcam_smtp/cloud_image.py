@@ -12,6 +12,7 @@ import httpx
 from PIL import Image
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_ORIGINAL_BYTES = 16 * 1024 * 1024
 MAX_PIXELS = 40_000_000
 MAX_REDIRECTS = 3
 FORMATS = {'JPEG': 'jpg', 'PNG': 'png', 'WEBP': 'webp', 'GIF': 'gif',

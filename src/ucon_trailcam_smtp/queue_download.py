@@ -8,6 +8,7 @@ import tempfile
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES
 from ucon_trailcam_smtp.event_match import match_events
 from ucon_trailcam_smtp.download_attempts import register_attempt
 from ucon_trailcam_smtp.history_receipts import protected
@@ -38,8 +39,8 @@ def eligible(row, begin, end):
 
 def digest_file(path, validate):
     with Path(path).open('rb') as source:
-        data = source.read(16 * 1024 * 1024 + 1)
-    if len(data) > 16 * 1024 * 1024:
+        data = source.read(MAX_ORIGINAL_BYTES + 1)
+    if len(data) > MAX_ORIGINAL_BYTES:
         raise ValueError('Original exceeds size limit')
     ext, width, height = validate(data)
     if ext != 'jpg':

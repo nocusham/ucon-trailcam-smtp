@@ -135,7 +135,9 @@ def check_state(db_path, media, original_media):
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not {'events', 'cloud_runtime', 'cloud_cursors'} <= tables:
             raise BackupError('Missing required intake tables')
-        if db.execute("SELECT 1 FROM events WHERE state IS NULL OR state NOT IN ('pending','downloaded','sent','uncertain','expired','sent_history','sent_manual') LIMIT 1").fetchone():
+        if db.execute("SELECT 1 FROM events WHERE state IS NULL OR state NOT IN "
+                      "('pending','downloaded','sent','uncertain','expired','sent_history','sent_manual',"
+                      "'smtp_oversize') LIMIT 1").fetchone():
             raise BackupError('Unknown event state')
         if 'historical_deliveries' in tables and db.execute(
                 'SELECT 1 FROM historical_deliveries WHERE accepted_utc IS NULL LIMIT 1').fetchone():
@@ -153,16 +155,18 @@ def check_state(db_path, media, original_media):
             if db.execute("""SELECT 1 FROM events e LEFT JOIN deliveries d USING(camera_uid,itemid)
                 WHERE (e.state='sent' AND (d.accepted_utc IS NULL OR d.accepted_utc<=0))
                    OR (e.state='uncertain' AND (d.itemid IS NULL OR d.accepted_utc IS NOT NULL))
-                   OR (e.state IN ('pending','downloaded','expired','sent_history','sent_manual') AND d.itemid IS NOT NULL)
+                   OR (e.state IN ('pending','downloaded','expired','sent_history','sent_manual','smtp_oversize')
+                       AND d.itemid IS NOT NULL)
                 LIMIT 1""").fetchone():
                 raise BackupError('Event and delivery receipt disagree')
             if db.execute("""SELECT 1 FROM deliveries d LEFT JOIN events e USING(camera_uid,itemid)
                 WHERE e.itemid IS NULL LIMIT 1""").fetchone():
                 raise BackupError('Orphan delivery receipt')
-        if any(counts.get(s, 0) for s in ('sent', 'downloaded', 'uncertain','sent_manual')):
+        if any(counts.get(s, 0) for s in ('sent', 'downloaded', 'uncertain','sent_manual','smtp_oversize')):
             if 'downloads' not in tables or db.execute("""SELECT 1 FROM events e
                 LEFT JOIN downloads d USING(camera_uid,itemid)
-                WHERE e.state IN ('sent','downloaded','uncertain','sent_manual') AND d.itemid IS NULL LIMIT 1""").fetchone():
+                WHERE e.state IN ('sent','downloaded','uncertain','sent_manual','smtp_oversize')
+                AND d.itemid IS NULL LIMIT 1""").fetchone():
                 raise BackupError('Missing original receipt')
         if 'media_cleanup' in tables and db.execute(
                 'SELECT 1 FROM media_cleanup WHERE removed_utc<=0 LIMIT 1').fetchone():
@@ -182,7 +186,8 @@ def check_state(db_path, media, original_media):
                 if not path.is_absolute() or '..' in path.parts or not path.is_relative_to(original_media):
                     raise BackupError('Original receipt outside source media directory')
                 relative = path.relative_to(original_media)
-                if not relative.parts or relative in seen or state not in ('sent','downloaded','uncertain','expired','sent_manual'):
+                if not relative.parts or relative in seen or state not in (
+                        'sent','downloaded','uncertain','expired','sent_manual','smtp_oversize'):
                     raise BackupError('Invalid original receipt')
                 seen.add(relative)
                 if removed:

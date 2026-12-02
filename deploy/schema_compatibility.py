@@ -84,6 +84,9 @@ DDL = {
     'smtp_retries': """CREATE TABLE IF NOT EXISTS smtp_retries (
             camera_uid TEXT PRIMARY KEY, failures INTEGER NOT NULL,
             last_failure INTEGER NOT NULL, next_due INTEGER NOT NULL)""",
+    'smtp_size_limits': """CREATE TABLE IF NOT EXISTS smtp_size_limits (
+            camera_uid TEXT PRIMARY KEY, route_key TEXT NOT NULL,
+            size_limit INTEGER NOT NULL, observed_utc INTEGER NOT NULL)""",
 }
 
 

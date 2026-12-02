@@ -1,8 +1,10 @@
 """Classify SMTP failures conservatively at the send_message boundary."""
 import smtplib
 import ssl
+from email.message import Message
 
 from ucon_trailcam_smtp.safe_diagnostics import SMTP_STAGES, KINDS, allowed, error_fields, error_kind, number_field
+from ucon_trailcam_smtp.smtp_size import message_bytes
 
 
 class SafeSMTPFailure(OSError):
@@ -12,6 +14,14 @@ class SafeSMTPFailure(OSError):
         super().__init__(message)
         self.diagnostic_stage, self.diagnostic_kind = stage, kind
         self.smtp_status, self.os_errno = smtp_status, os_errno
+
+
+class SMTPSizeLimit(SafeSMTPFailure):
+    """The server advertised a smaller limit before the SMTP envelope."""
+
+    def __init__(self, limit):
+        super().__init__('SMTP server advertised a smaller message limit')
+        self.limit = limit
 
 
 def smtp_failure_fields(exc):
@@ -46,11 +56,21 @@ def transmit(msg, host, port, security, username=None, password=None):
             if username:
                 stage = 'auth'
                 client.login(username, password)
+            if isinstance(msg, Message):
+                stage = 'ehlo'
+                client.ehlo_or_helo_if_needed()
+                size = client.esmtp_features.get('size', '').strip()
+                if isinstance(size, str) and size.isascii() and size.isdecimal() and len(size) <= 18:
+                    limit = int(size)
+                    if limit and message_bytes(msg) > limit:
+                        raise SMTPSizeLimit(limit)
             started = True
             refused = client.send_message(msg)
             if refused:
                 raise RuntimeError('SMTP recipient refused')
             accepted = True
+    except SMTPSizeLimit:
+        raise
     except Exception as exc:
         if accepted:
             # DATA acceptance is decisive; a later QUIT failure cannot undo it.

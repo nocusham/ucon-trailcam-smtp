@@ -7,14 +7,16 @@ import os
 import sqlite3
 import time
 from contextlib import closing
+from copy import deepcopy
 from email.utils import getaddresses
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from ucon_trailcam_smtp.automatic_receipts import mark_accepted
 from ucon_trailcam_smtp.mail_subject import camera_subject
-from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, smtp_failure_fields
+from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
-from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, clear_retry
+from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, release_unsent, clear_retry
+from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, effective_limit, message_bytes, remember_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, DEFAULT_INTERVAL, validate_interval
 from ucon_trailcam_smtp.history_receipts import exclusion, protected, camera_uncertain
 
@@ -76,15 +78,8 @@ def validate_destination(mode, host, recipient):
         raise DeliveryError('Revierwelt requires SMTP_MODE=single')
 
 
-def message_batches(prepared, mode, *, camera_name=None):
-    if mode not in ('single', 'grouped'):
-        raise DeliveryError('Invalid SMTP mode')
-    if mode == 'single':
-        return [([row], msg) for row, msg in prepared]
-    if not prepared:
-        return []
-    rows = [row for row, _ in prepared]
-    msg = prepared[0][1]
+def grouped_message(prepared, camera_name):
+    msg = deepcopy(prepared[0][1])
     sections = []
     for i, (_, individual) in enumerate(prepared, 1):
         attachment, = individual.iter_attachments()
@@ -93,15 +88,65 @@ def message_batches(prepared, mode, *, camera_name=None):
             raise DeliveryError('Missing plain-text event metadata')
         sections.append(f'Bild {i}: {attachment.get_filename()}\n{body.get_content()}')
         if i > 1:
-            msg.add_attachment(attachment.get_payload(decode=True), maintype='image',
-                               subtype='jpeg', filename=attachment.get_filename())
+            msg.attach(attachment)
     msg.get_body(preferencelist=('plain',)).set_content('\n'.join(sections))
+    rows = [row for row, _ in prepared]
     subject = (camera_subject(camera_name, [row[2] for row in rows], grouped=True)
                if camera_name is not None else f'Ucon Wildkamera - {len(rows)} Originalbilder')
     msg.replace_header('Subject', subject)
     if len(list(msg.iter_attachments())) != len(rows):
         raise DeliveryError('Unexpected grouped attachment count')
-    return [(rows, msg)]
+    return msg
+
+
+def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSAGE_BYTES):
+    """Split chronologically by serialized MIME size and report individual holds."""
+    if mode not in ('single', 'grouped'):
+        raise DeliveryError('Invalid SMTP mode')
+    batches, oversize = [], []
+    group, message = [], None
+    for item in prepared:
+        row, individual = item
+        if mode == 'single':
+            size = message_bytes(individual)
+            if size > limit:
+                oversize.append((row, size))
+            else:
+                batches.append(([row], individual))
+            continue
+        candidate = grouped_message(group + [item], camera_name)
+        size = message_bytes(candidate)
+        if size <= limit:
+            group.append(item)
+            message = candidate
+            continue
+        if group:
+            batches.append(([r for r, _ in group], message))
+            group, message = [], None
+            candidate = grouped_message([item], camera_name)
+            size = message_bytes(candidate)
+        if size > limit:
+            oversize.append((row, size))
+        else:
+            group, message = [item], candidate
+    if group:
+        batches.append(([r for r, _ in group], message))
+    return batches, oversize
+
+
+def hold_oversize(db, oversize, limit, *, apply, emit):
+    if not oversize:
+        return
+    if apply:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            for (uid, ident, stamp, *_), _ in oversize:
+                updated = db.execute("UPDATE events SET state='smtp_oversize' WHERE camera_uid=? "
+                                     "AND itemid=? AND et_utc=? AND state='downloaded'", (uid, ident, stamp))
+                if updated.rowcount != 1:
+                    raise DeliveryError('Event changed before SMTP size hold')
+    for row, size in oversize:
+        emit(f'SMTP size hold: capture_utc={row[2]}; message_bytes={size}; limit_bytes={limit}. Original retained.')
 
 
 def begin_delivery(db, rows, message_id, route=None):
@@ -143,7 +188,7 @@ def finish_delivery(db, rows):
 
 
 def process(db, rows, *, load_image, build_message, sender, recipient, send=None, emit=print,
-            mode='single', route=None, pacer=None):
+            mode='single', route=None, pacer=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES):
     if len({row[0] for row in rows}) > 1:
         raise DeliveryError('Mixed-camera SMTP batch refused; select a camera profile')
     if send is not None and rows and (camera_uncertain(db, rows[0][0]) or
@@ -159,11 +204,14 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
     for row, _ in prepared:
         stamp = dt.datetime.fromtimestamp(row[2], dt.timezone.utc).isoformat()
         emit(f'Original verified: {stamp} | {row[8]}x{row[9]} | {row[7]} bytes')
-    batches = message_batches(prepared, mode, camera_name=camera_name)
+    limit = effective_limit(db, rows[0][0], route, max_message_bytes) if rows else max_message_bytes
+    batches, oversize = message_batches(prepared, mode, camera_name=camera_name, limit=limit)
+    hold_oversize(db, oversize, limit, apply=send is not None, emit=emit)
     completed = messages = 0
     emit(f'SMTP plan: mode={mode}, messages={len(batches)}, images={len(prepared)}')
-    for i, (group, msg) in enumerate(batches, 1):
-        emit(f'Message {i}/{len(batches)}: attachments={len(list(msg.iter_attachments()))}')
+    while batches:
+        group, msg = batches.pop(0)
+        emit(f'SMTP message: attachments={len(group)}')
         if camera_name is not None:
             emit(f"Subject: {msg['Subject']}")
         if send is None:
@@ -172,9 +220,23 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
             emit('SMTP interval not elapsed; remaining originals deferred.')
             break
         # All events belonging to this message transition together.
-        begin_delivery(db, group, str(msg['Message-ID']), route)
+        message_id, uid = str(msg['Message-ID']), group[0][0]
+        begin_delivery(db, group, message_id, route)
         try:
             send(msg)
+        except SMTPSizeLimit as exc:
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                release_unsent(db, uid, message_id, ((r[1], r[2]) for r in group))
+            if not 0 < exc.limit < limit:
+                emit('SMTP advertised a size limit inconsistent with local message sizing.')
+                return 1
+            limit = exc.limit
+            remember_limit(db, uid, route, limit)
+            pending_ids = {row[1] for batch, _ in batches for row in batch} | {row[1] for row in group}
+            batches, oversize = message_batches((item for item in prepared if item[0][1] in pending_ids),
+                                                mode, camera_name=camera_name, limit=limit)
+            hold_oversize(db, oversize, limit, apply=True, emit=emit)
         except SafeSMTPFailure as exc:
             delay = rollback_unsent(db, group, str(msg['Message-ID']), int(time.time()))
             emit(f'SMTP setup failed before submission; {smtp_failure_fields(exc)}; state=downloaded; retry in {delay}s.')
@@ -182,15 +244,16 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
         except (Exception, KeyboardInterrupt) as exc:
             emit(f'SMTP outcome uncertain; stage=submission {smtp_failure_fields(exc)}; stopped. Check inbox before manual resolution.')
             return 1
-        try:
-            finish_delivery(db, group)
-        except (Exception, KeyboardInterrupt) as exc:
-            emit(f'SMTP acceptance not committed; stage=receipt_commit {error_fields(exc)}; stopped. Check inbox before manual resolution.')
-            return 1
-        clear_retry(db, group[0][0])
-        completed += len(group)
-        messages += 1
-        emit(f'SMTP accepted; state=sent: images={len(group)}')
+        else:
+            try:
+                finish_delivery(db, group)
+            except (Exception, KeyboardInterrupt) as exc:
+                emit(f'SMTP acceptance not committed; stage=receipt_commit {error_fields(exc)}; stopped. Check inbox before manual resolution.')
+                return 1
+            clear_retry(db, uid)
+            completed += len(group)
+            messages += 1
+            emit(f'SMTP accepted; state=sent: images={len(group)}')
     emit(f'Queue SMTP: verified={len(prepared)}, sent={completed}, messages_sent={messages}; no camera connection.')
     return 0
 
@@ -212,6 +275,8 @@ def main():
     parser.add_argument('--send', action='store_true', help='Actually send verified originals')
     parser.add_argument('--smtp-interval', type=int, default=DEFAULT_INTERVAL,
                         help='Manual minimum interval between attempts, seconds (1–3600)')
+    parser.add_argument('--max-message-bytes', type=int, default=DEFAULT_MAX_MESSAGE_BYTES,
+                        help='Maximum serialized SMTP message size (default 23 MiB)')
     args = parser.parse_args()
     if args.mode not in ('single', 'grouped'):
         parser.error('SMTP_MODE must be single or grouped')
@@ -219,6 +284,8 @@ def main():
         parser.error('--preview-sent cannot be combined with --send')
     if not 1 <= args.limit <= 10:
         parser.error('--limit must be 1–10')
+    if args.max_message_bytes <= 0:
+        parser.error('--max-message-bytes must be positive')
     try:
         validate_interval(args.smtp_interval)
         tz = ZoneInfo(args.tz)
@@ -251,7 +318,8 @@ def main():
                 print('Validation only: no SMTP connection or delivery state change.')
             return process(db, rows, load_image=load_original, build_message=build_message,
                            sender=sender, recipient=recipient, send=send, mode=args.mode, route=route,
-                           pacer=Pacer(db, args.smtp_interval) if args.send else None)
+                           pacer=Pacer(db, args.smtp_interval) if args.send else None,
+                           max_message_bytes=args.max_message_bytes)
     except (Exception, KeyboardInterrupt) as exc:
         print(f'Queue SMTP stopped; {error_fields(exc)}. Check queue state.')
         return 1

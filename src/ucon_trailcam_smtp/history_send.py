@@ -7,9 +7,9 @@ from ucon_trailcam_smtp.history_download import read_original
 from ucon_trailcam_smtp.history_receipts import camera_uncertain, reserve, finish, rollback_unsent
 from ucon_trailcam_smtp.queue_smtp import prepare, message_batches, validate_destination
 from ucon_trailcam_smtp.mail_message import build_message
-from ucon_trailcam_smtp.cloud_image import MAX_IMAGE_BYTES
-from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, smtp_failure_fields
+from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
 from ucon_trailcam_smtp.smtp_retry import retry_due, record_setup_failure, clear_retry
+from ucon_trailcam_smtp.smtp_size import effective_limit, remember_limit
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 
 
@@ -18,7 +18,7 @@ def eligible(state,resend=False,allow_unknown=False):
         return resend
     if state=='unknown_history':
         return allow_unknown
-    return state in ('pending','downloaded','expired')
+    return state in ('pending','downloaded','expired','smtp_oversize')
 
 
 def preflight(db,profile,secrets,*,now=None):
@@ -60,8 +60,6 @@ def records_from_export(root,uid,*,resend=False,allow_unknown=False):
 
 def safe_load(path):
     data,(_,_,w,h)=read_original(path)
-    if len(data)>MAX_IMAGE_BYTES:
-        raise ValueError('Original exceeds SMTP image size limit')
     return data,'jpg',w,h,path.name
 
 
@@ -83,37 +81,63 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
         emit('WARNING: unencrypted SMTP explicitly configured for this camera')
     if allow_unknown:
         emit('WARNING: unknown delivery history explicitly allowed; duplicates are possible.')
+    route = profile.route()
+    limit = effective_limit(db, profile.uid, route, profile.max_message_bytes)
+    skipped = 0
+    def plan(messages):
+        nonlocal skipped
+        batches, oversize = message_batches(messages, profile.mode, camera_name=profile.name, limit=limit)
+        skipped += len(oversize)
+        for item, size in oversize:
+            emit(f'Historical SMTP size hold: capture_utc={item[2]}; message_bytes={size}; '
+                 f'limit_bytes={limit}. Export original retained.')
+        return batches
+
     group_size=profile.limit if profile.mode=='grouped' else 1
     for start in range(0,len(records),group_size):
-        group=records[start:start+group_size]
+        chunk = records[start:start+group_size]
         if camera_uncertain(db,profile.uid):
             emit('Historical SMTP blocked by uncertain delivery.')
             return 1
         if not retry_due(db,profile.uid,now()):
             emit('Historical SMTP camera cooldown active.')
             return 1
-        (_,msg),=message_batches([prepared(rec) for rec in group],profile.mode,camera_name=profile.name)
-        # The service is stopped and the shared queue lock is held. Poll
-        # the persisted gate without consuming a slot until actually ready.
-        while not pacer.reserve():
-            sleep(1)
-        message_id=str(msg['Message-ID'])
-        reserve(db,profile.uid,group,message_id,now(),profile.route(),resend=resend,allow_unknown=allow_unknown)
-        try:
-            send(msg)
-        except SafeSMTPFailure as exc:
-            rollback_unsent(db,profile.uid,message_id,len(group))
-            delay=record_setup_failure(db,profile.uid,now())
-            emit(f'Historical SMTP setup failed before submission; {smtp_failure_fields(exc)}; cooldown={delay}s.')
-            return 1
-        except (Exception,KeyboardInterrupt) as exc:
-            emit(f'Historical SMTP outcome uncertain; {smtp_failure_fields(exc)}. Check inbox before resolution.')
-            return 1
-        try:
-            finish(db,profile.uid,message_id,now(),len(group))
-        except (Exception,KeyboardInterrupt) as exc:
-            emit(f'Historical SMTP acceptance not committed; {error_fields(exc)}. Check inbox before resolution.')
-            return 1
-        clear_retry(db,profile.uid)
-        emit(f'Historical SMTP accepted: images={len(group)}.')
-    return 0
+        by_id = {rec['itemid']: rec for rec in chunk}
+        messages = [prepared(rec) for rec in chunk]
+        batches = plan(messages)
+        while batches:
+            group, msg = batches.pop(0)
+            # The service is stopped and the shared queue lock is held.
+            while not pacer.reserve():
+                sleep(1)
+            message_id = str(msg['Message-ID'])
+            reserve(db,profile.uid,[by_id[item[1]] for item in group],message_id,now(),route,
+                    resend=resend,allow_unknown=allow_unknown)
+            try:
+                send(msg)
+            except SMTPSizeLimit as exc:
+                rollback_unsent(db,profile.uid,message_id,len(group))
+                if not 0 < exc.limit < limit:
+                    emit('SMTP advertised a size limit inconsistent with local message sizing.')
+                    return 1
+                limit = exc.limit
+                remember_limit(db, profile.uid, route, limit)
+                pending = {item[1] for batch, _ in batches for item in batch} | {item[1] for item in group}
+                batches = plan(item for item in messages if item[0][1] in pending)
+                continue
+            except SafeSMTPFailure as exc:
+                rollback_unsent(db,profile.uid,message_id,len(group))
+                delay=record_setup_failure(db,profile.uid,now())
+                emit(f'Historical SMTP setup failed before submission; {smtp_failure_fields(exc)}; cooldown={delay}s.')
+                return 1
+            except (Exception,KeyboardInterrupt) as exc:
+                emit(f'Historical SMTP outcome uncertain; {smtp_failure_fields(exc)}. Check inbox before resolution.')
+                return 1
+            try:
+                finish(db,profile.uid,message_id,now(),len(group))
+            except (Exception,KeyboardInterrupt) as exc:
+                emit(f'Historical SMTP acceptance not committed; {error_fields(exc)}. Check inbox before resolution.')
+                return 1
+            clear_retry(db,profile.uid)
+            emit(f'Historical SMTP accepted: images={len(group)}.')
+    return int(bool(skipped))

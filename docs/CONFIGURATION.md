@@ -33,8 +33,9 @@ Each camera entry requires a `[cameras.smtp]` table, including when disabled. A 
 | `password` | String | Empty | Literal exception for the documented public Revierwelt credential only, restricted to its SMTP host and recipient domain. |
 | `mode` | String | `"single"` | `"single"` sends one image. `"grouped"` groups images for one camera. Revierwelt requires single-image mode and distinct recipient addresses across profiles. |
 | `limit` | Integer | `3` | 1–10 eligible originals per SMTP selection. In grouped mode this caps images per message. Paced single-image dispatch sends at most one per call. |
+| `max_message_bytes` | Integer | `24117248` (23 MiB) | Positive limit for the full SMTP message with MIME encoding. A lower size advertised by the server also applies. Originals have a separate 16 MiB file limit. |
 
-The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. The audit found differing byte limits in the transfer and SMTP reader. [Image size limit](ARCHITECTURE.md#failures-and-review-limits)
+The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. Choose a lower `max_message_bytes` when a receiving mailbox has a smaller known limit. [Size holds and sending](SERVICE.md#delivery-and-retry)
 
 ## Alarms and telemetry
 

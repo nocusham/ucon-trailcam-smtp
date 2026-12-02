@@ -74,6 +74,9 @@ password_env = "SMTP_PASSWORD"
 # smtp.revierwelt.de and an @revierwelt.de recipient. Omit password_env then.
 # password = "mail"
 
+# Full SMTP message size including MIME, in bytes (optional, defaults to 23 MiB).
+# max_message_bytes = 24117248
+
 # single (default): one image per email; required for Revierwelt.
 # grouped: multiple images from the same camera per email.
 mode = "single"

@@ -239,7 +239,7 @@ def reconcile_historical(db, *, apply):
     if not table_exists(db, 'historical_deliveries'):
         return 0
     rows = db.execute("""SELECT e.camera_uid,e.itemid,e.et_utc,e.state
-        FROM events e WHERE e.state IN ('pending','downloaded','expired')
+        FROM events e WHERE e.state IN ('pending','downloaded','expired','smtp_oversize')
         AND EXISTS (SELECT 1 FROM historical_deliveries h WHERE
             h.camera_uid=e.camera_uid AND h.itemid=e.itemid AND h.accepted_utc>0
             AND h.et_utc=e.et_utc)""" + exclusion(db,'e',uncertain_only=True)
@@ -257,7 +257,8 @@ def reconcile_historical(db, *, apply):
                                    (uid,ident)).fetchone() if table_exists(db,'downloads') else None)
             removal = (db.execute('SELECT removed_utc FROM media_cleanup WHERE camera_uid=? AND itemid=?',
                                   (uid,ident)).fetchone() if table_exists(db,'media_cleanup') else None)
-            if (state=='downloaded' and not original) or (state=='pending' and original) or (removal and not original):
+            if ((state in ('downloaded','smtp_oversize') and not original)
+                    or (state=='pending' and original) or (removal and not original)):
                 continue
             if state=='expired' and original and not removal:
                 continue
@@ -276,7 +277,7 @@ def historical_candidates(db, cutoff, *, apply):
     join = ' LEFT JOIN media_cleanup c ON c.camera_uid=e.camera_uid AND c.itemid=e.itemid' if has_cleanup else ''
     age = ('((c.itemid IS NULL AND h.accepted<=?) OR c.removed_utc=0)'
            if has_cleanup else 'h.accepted<=?')
-    state = "e.state='sent_manual'" if apply else "e.state IN ('sent_manual','downloaded')"
+    state = "e.state='sent_manual'" if apply else "e.state IN ('sent_manual','downloaded','smtp_oversize')"
     return db.execute("""SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size
         FROM events e JOIN downloads d USING(camera_uid,itemid)
         JOIN (SELECT camera_uid,itemid,MIN(et_utc) AS stamp,MAX(accepted_utc) AS accepted

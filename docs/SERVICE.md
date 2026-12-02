@@ -32,6 +32,8 @@ The unit renderer supports User systemd and a system service. Both use loop mode
 
 Original images remain the source for attachments. Messages use per-camera destination and capture time. Grouped mode does not mix cameras. SMTP acceptance is the remote server's acknowledgment, recorded in a delivery receipt. Inbox delivery requires separate confirmation. On proven SMTP setup failure before submission the automatic path returns to `downloaded` and records a per-camera cooldown that starts at five minutes and caps at one hour. An ambiguous outcome or a failure to commit acceptance leaves the automatic group `uncertain`.
 
+The original JPEG limit is 16 MiB. The configured message limit includes headers, MIME and Base64 and defaults to 23 MiB. A smaller SMTP `SIZE` advertisement is remembered for that route for up to 24 hours. Groups split before submission. An individual message above the limit changes the event to `smtp_oversize` and later images remain eligible. The original and its receipt remain available through `history` and full backup. A new historical send checks the current route limit. Retention can apply its usual acceptance rules after a verified historical send.
+
 An unresolved automatic or historical attempt blocks subsequent sends for that camera across all queue senders. Use the offline resolver to review the saved Message-ID and route and resolve the complete message. Keep the queue, receipts and originals available for review. A provider acceptance or rejection record for the message can support the decision. Absence from an inbox alone does not prove that SMTP declined a message.
 
 ## Historical delivery and resolution

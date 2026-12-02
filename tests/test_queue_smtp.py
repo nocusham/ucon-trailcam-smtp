@@ -99,6 +99,39 @@ class QueueSMTPTests(unittest.TestCase):
             self.run_batch(later, begin=200, end=201)
         later.assert_not_called()
 
+    def test_individual_size_hold_preserves_original_and_sends_next(self):
+        original = Path(self.tmp.name) / 'large.jpg'
+        data = self.path.read_bytes() + bytes(4000)
+        original.write_bytes(data)
+        with self.db:
+            self.db.execute("UPDATE downloads SET path=?, size=?, sha256=? WHERE itemid='a'",
+                            (str(original), len(data), hashlib.sha256(data).hexdigest()))
+        send = Mock()
+        rows = ready_rows(self.db, 1, 400, 3)
+        self.assertEqual(process(self.db, rows, load_image=self.load, build_message=self.build,
+                                 sender='s@example.invalid', recipient='r@example.invalid', send=send,
+                                 mode='grouped', max_message_bytes=1600, emit=lambda _: None), 0)
+        self.assertEqual(self.states(), ['smtp_oversize', 'sent', 'pending'])
+        self.assertEqual(original.read_bytes(), data)
+        send.assert_called_once()
+        self.assertEqual(self.db.execute('SELECT itemid FROM deliveries').fetchall(), [('b',)])
+
+    def test_advertised_limit_splits_group_without_uncertainty(self):
+        from ucon_trailcam_smtp.smtp_size import message_bytes
+        from ucon_trailcam_smtp.smtp_transport import SMTPSizeLimit
+        accepted = []
+        def send(message):
+            if message_bytes(message) > 1600:
+                raise SMTPSizeLimit(1600)
+            accepted.append(message)
+        rows = ready_rows(self.db, 1, 400, 3)
+        self.assertEqual(process(self.db, rows, load_image=self.load, build_message=self.build,
+                                 sender='s@example.invalid', recipient='r@example.invalid', send=send,
+                                 mode='grouped', route={'host':'example.invalid'}, emit=lambda _: None), 0)
+        self.assertEqual(self.states(), ['sent', 'sent', 'pending'])
+        self.assertEqual([len(list(msg.iter_attachments())) for msg in accepted], [1, 1])
+        self.assertEqual(self.db.execute('SELECT size_limit FROM smtp_size_limits').fetchone(), (1600,))
+
     def test_safe_smtp_failure_retry_and_success(self):
         from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
         from unittest.mock import patch

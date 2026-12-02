@@ -189,6 +189,18 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
                              ('not-submitted',))
         self.assertTrue(path.exists() and self.export.exists())
 
+    def test_smtp_size_hold_protects_original_and_allows_verified_backup(self):
+        _, path = self.add('large', self.stamp, 'downloaded')
+        with self.db:
+            self.db.execute("UPDATE events SET state='smtp_oversize' WHERE itemid='large'")
+        self.clean(self.now + 400 * DAY)
+        self.prune(self.now + 400 * DAY)
+        self.assertEqual(self.states(), {'large':'smtp_oversize'})
+        self.assertEqual(path.read_bytes(), b'original')
+        backup = self.root/'backup'
+        self.assertEqual(create_backup(self.config,self.state,backup), {'smtp_oversize':1})
+        check_backup_schema(backup)
+
     def test_resolved_resend_keeps_original_automatic_acceptance(self):
         rec,path = self.add('sent',self.stamp,'sent')
         with self.db:

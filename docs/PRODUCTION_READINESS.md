@@ -15,6 +15,7 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | Phase A · merged corrections | Debian 13 x86-64, CPython 3.13.5 and 3.14.4 | 516/516 tests, `pip check`, development bundle and disposable install on both interpreters. Controlled interruption, recovery, update and rollback passed with synthetic state on 3.13.5. Systemd coverage for this source tree was unit rendering. [Phase A evidence](development/TEST_EVIDENCE.md#phase-a-offline-remediation) |
 | Phase C · local operator checks | Isolated Debian 13.7 x86-64, CPython 3.13.5 | 516/516 tests, fresh install, foreground interlock, update, rollback, rotation and interrupted recovery passed. [Local evidence](development/TEST_EVIDENCE.md#phase-c-operator-verification) |
 | Phase C · owner-reported target check | Disposable Debian 13 x86-64 Proxmox LXC, CPython 3.13.5, User systemd 257.13 | Fresh install and unit verification passed. A local probe was blocked with either maintenance marker and after a controlled interruption during program replacement. After recovery the probe started again, SQLite and media digests matched, and the temporary unit was removed. [Target evidence](development/TEST_EVIDENCE.md#debian-lxc-user-systemd) |
+| Revierwelt · standalone SMTP import | Isolated Linux test LXC, Python 3.13 | Both synthetic JPEGs reached the test device in the portal. Port 5025 used plain SMTP. The diagnostic send on port 5465 used implicit TLS 1.3 with certificate and hostname verification disabled. [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) |
 
 [Detailed verification milestones and source links](development/TEST_EVIDENCE.md)
 
@@ -24,8 +25,8 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | --- | --- |
 | Implemented and verified offline | Per-camera queue and failure isolation, automatic and historical SMTP resolution by Message-ID, TLS modes, alarm handling, retry and pacing, retention, installation, backup, update, interrupted-program recovery, code rollback, rotation, uninstall and unit rendering. |
 | Implemented with representative live evidence | Selected DEATTI DL04 event discovery, matching, SD originals and single-recipient SMTP on historical reference runs. The validation concerns documented earlier builds and test periods. |
-| Implemented with open behavior or scope | UBIA event completeness, live relay interoperability, grouped live SMTP and maintenance recovery after physical power loss. [Phase A findings](RELEASE_ROADMAP.md#phase-a-findings) |
-| Planned or deferred | S5.6, Revierwelt live validation, validation of other models and the optional image footer. |
+| Implemented with open behavior or scope | UBIA event completeness, live relay interoperability, grouped live SMTP, certificate-verified TLS on Revierwelt port 5465 and maintenance recovery after physical power loss. [Phase A findings](RELEASE_ROADMAP.md#phase-a-findings) |
+| Planned or deferred | S5.6, camera-to-Revierwelt acceptance, validation of other models and the optional image footer. |
 | Superseded | Fixed-path privileged deployment and release switching from the [earlier prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e). The current architecture uses one private installation per user-selected target. |
 
 The evidence for normal maintenance does not imply a recovery guarantee after power loss. Acceptance by an SMTP server also does not establish inbox delivery. A production decision requires completion of the documented live, licensing and release gates.

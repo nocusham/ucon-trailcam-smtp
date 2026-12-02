@@ -37,7 +37,7 @@ Each camera entry requires a `[cameras.smtp]` table, including when disabled. A 
 
 The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. Choose a lower `max_message_bytes` when a receiving mailbox has a smaller known limit. [Size holds and sending](SERVICE.md#delivery-and-retry)
 
-An enabled unencrypted camera route produces a warning at worker startup. Revierwelt documents port 5025 for camera SMTP. Fex gives port 5465 for encryption in the forum. The TLS mode and server behavior require separate verification before configuring that port. [Revierwelt instructions](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [Fex's forum post](https://forum.wildundhund.de/posts/5562371/)
+An enabled unencrypted camera route produces a warning at worker startup. A standalone JPEG probe confirmed SMTP acceptance and Revierwelt portal import on the documented port 5025. The probe on port 5465 completed with implicit TLS 1.3 and certificate and hostname verification disabled for the diagnostic send. Certificate-verified TLS on port 5465 remains open. Both ports advertised a 10 MiB limit for the full SMTP message during the test. [Revierwelt instructions](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
 
 ## Alarms and telemetry
 

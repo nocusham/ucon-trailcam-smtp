@@ -104,6 +104,27 @@ The temporary User systemd unit used the three generated startup conditions and 
 
 Recovery reinstated previous program `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. Configuration, SQLite and media hashes matched the pre-interruption values, including the latest synthetic SMTP receipts in SQLite. The operator report confirmed removal of the temporary unit. Phase C passed for the intended User systemd mode. [Release roadmap](../RELEASE_ROADMAP.md)
 
+## Revierwelt SMTP import (2026-12-02)
+
+The supplied test report records a standalone SMTP probe to `smtp.revierwelt.de` from an isolated Linux test LXC with Python 3.13 in a virtual environment. The probe used source commit `56bd4882e27302575db6fdfa8b4eed1073f8190b` and a dedicated Revierwelt test device. Both synthetic 5120 × 2880 JPEGs passed local JPEG validation and SHA-256 checks. The agent environment reported a temporary DNS resolution failure before the test moved to the LXC. [Probe source](https://github.com/nocusham/ucon-trailcam-smtp/blob/56bd4882e27302575db6fdfa8b4eed1073f8190b/tools/smtp_probe.py) · [Revierwelt setup guide](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/)
+
+| Port | Transport during the send | JPEG size | SMTP acceptance | Portal import |
+| --- | --- | ---: | --- | --- |
+| 5025 | Plain SMTP (`none`) | 1,025,236 bytes | Confirmed | Confirmed |
+| 5465 | Implicit TLS 1.3 with certificate and hostname verification disabled for that send | 1,021,695 bytes | Confirmed | Confirmed |
+
+Both ports returned `EHLO 250` and advertised `SIZE 10485760` (10 MiB). The 5025 value came from a separate greeting check. The 5465 value came from the connection that sent the JPEG. SMTP `SIZE` refers to the full message. Portal import evidence covers the two tested JPEGs. The report matched the portal entries to the two logged sends and left an earlier entry for the 5025 image unattributed. [SMTP SIZE specification](https://www.rfc-editor.org/rfc/rfc1870)
+
+### Server verification on port 5465
+
+| Preliminary check | Observed result |
+| --- | --- |
+| Implicit TLS with system CAs | Certificate verification failed with code 18 (`self-signed certificate`). |
+| STARTTLS | The client timed out waiting for the SMTP greeting. |
+| Implicit TLS with the presented certificate added to local trust | Hostname verification failed with code 62 because the certificate identity differed from `smtp.revierwelt.de`. |
+
+The report observed the same certificate before and during the diagnostic send. That invocation established encrypted transport and JPEG import while certificate and hostname verification were disabled. Delivery on port 5465 with server identity verified remains open. The bridge's TLS transport uses Python's default verification context. [Bridge transport](../../src/ucon_trailcam_smtp/smtp_transport.py) · [Python TLS context](https://docs.python.org/3.13/library/ssl.html#ssl.create_default_context) · [Forum report on port 5465](https://forum.wildundhund.de/posts/5562371/)
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

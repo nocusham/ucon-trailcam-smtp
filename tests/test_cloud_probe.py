@@ -1,11 +1,55 @@
 import unittest
+import multiprocessing
+import tempfile
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 import httpx
 from cloud_probe import query_events, summarize, ApiError, describe_fields, print_event_schema
 from contextlib import redirect_stdout
 from io import StringIO
 
+from ucon_trailcam_smtp.cloud_watch import watch
+from ucon_trailcam_smtp.event_queue import open_queue
+from ucon_trailcam_smtp.queue_download import batch_lock
+
+
+def hold_queue(path, locked, release):
+    with batch_lock(path):
+        locked.set()
+        release.wait(10)
+
 
 class CloudProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_locked_queue_refuses_both_legacy_writers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'fixture.sqlite3'
+            with closing(open_queue(path)):
+                pass
+            data = path.read_bytes()
+            ctx = multiprocessing.get_context('fork')
+            locked, release = ctx.Event(), ctx.Event()
+            holder = ctx.Process(target=hold_queue, args=(path, locked, release))
+            holder.start()
+            try:
+                self.assertTrue(locked.wait(5))
+                auth = AsyncMock(return_value=({}, 'a'))
+                query = AsyncMock(return_value={'items':[{'uid':'a','itemid':'fixture','et_utc':1,'type':1}]})
+                with patch('tools.cloud_probe.authenticate', auth), patch('tools.cloud_probe.list_cloud_events', query):
+                    with self.assertRaises(BlockingIOError):
+                        await query_events(None, 'fixture', 'fixture', 0, 0, 2, queue_db=path)
+                with self.assertRaises(BlockingIOError):
+                    await watch(None, 'fixture', 'fixture', 0, path, authenticate=auth,
+                                list_events=query, api_error=ApiError, cycles=1, emit=lambda _: None)
+                self.assertEqual(path.read_bytes(), data)
+            finally:
+                release.set()
+                holder.join(5)
+                if holder.is_alive():
+                    holder.kill()
+                    holder.join(5)
+            self.assertEqual(holder.exitcode, 0)
+
     async def test_only_selected_device_requested(self):
         calls = []
         def respond(request):

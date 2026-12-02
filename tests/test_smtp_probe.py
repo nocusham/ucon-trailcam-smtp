@@ -1,10 +1,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from email.message import EmailMessage
 from unittest.mock import patch
 from PIL import Image
-from ucon_trailcam_smtp.cloud_image import ImageError
-from ucon_trailcam_smtp.mail_message import load_image, build_message, send_message
+from ucon_trailcam_smtp.cloud_image import ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES
+from ucon_trailcam_smtp.mail_message import load_image, load_original, build_message, send_message
 
 
 class SmtpProbeTests(unittest.TestCase):
@@ -18,6 +19,8 @@ class SmtpProbeTests(unittest.TestCase):
             self.assertEqual(attachment.get_content_type(), 'image/png')
             self.assertEqual(attachment.get_filename(), 'photo.bin')
             self.assertEqual(attachment.get_payload(decode=True), path.read_bytes())
+            with self.assertRaises(ImageError):
+                load_original(path)
             path.write_bytes(b'<html>not an image</html>')
             with self.assertRaises(ImageError):
                 load_image(path)
@@ -29,6 +32,40 @@ class SmtpProbeTests(unittest.TestCase):
             send_message(object(), 'example.invalid', 587, 'starttls', 'user', 'secret')
             self.assertEqual([call[0] for call in client.method_calls],
                              ['ehlo', 'starttls', 'ehlo', 'login', 'send_message'])
+
+    def test_original_loader_accepts_sixteen_mib_instead_of_probe_cap(self):
+        from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, message_bytes
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'photo.jpg'
+            Image.new('RGB', (12, 8)).save(path, 'JPEG')
+            with path.open('r+b') as out:
+                out.truncate(MAX_IMAGE_BYTES)
+            self.assertEqual(len(load_image(path)[0]), MAX_IMAGE_BYTES)
+            with path.open('r+b') as out:
+                out.truncate(MAX_ORIGINAL_BYTES)
+            image = load_original(path)
+            self.assertEqual(len(image[0]), MAX_ORIGINAL_BYTES)
+            message = build_message('s@example.invalid', 'r@example.invalid', image)
+            self.assertLess(message_bytes(message), DEFAULT_MAX_MESSAGE_BYTES)
+            with self.assertRaises(ImageError):
+                load_image(path)
+            with path.open('r+b') as out:
+                out.truncate(MAX_ORIGINAL_BYTES + 1)
+            with self.assertRaises(ImageError):
+                load_original(path)
+
+    def test_advertised_size_refused_before_smtp_envelope(self):
+        from ucon_trailcam_smtp.smtp_transport import SMTPSizeLimit
+        message = EmailMessage()
+        message.set_content('Photo fixture')
+        message.add_attachment(bytes(80), maintype='image', subtype='jpeg')
+        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+            client = factory.return_value.__enter__.return_value
+            client.esmtp_features = {'size': '100'}
+            with self.assertRaises(SMTPSizeLimit) as caught:
+                send_message(message, 'example.invalid', 587, 'starttls')
+            self.assertEqual(caught.exception.limit, 100)
+            client.send_message.assert_not_called()
 
     def test_no_send_after_tls_failure(self):
         with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
@@ -52,9 +89,28 @@ class SmtpProbeTests(unittest.TestCase):
         with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
             client = factory.return_value.__enter__.return_value
             client.send_message.return_value = {}
-            send_message(object(), 'example.invalid', 5025, 'none', 'user', 'secret')
+            send_message(object(), 'example.invalid', 25, 'none')
             client.starttls.assert_not_called()
-            client.login.assert_called_once_with('user', 'secret')
+            client.login.assert_not_called()
+            client.send_message.assert_called_once()
+
+    def test_plain_auth_is_limited_to_public_revierwelt_route(self):
+        message = EmailMessage()
+        message['To'] = 'fixture@revierwelt.de'
+        message.set_content('Photo fixture')
+        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+            for host, user, password in (
+                    ('example.invalid', 'cam@revierwelt.de', 'mail'),
+                    ('smtp.revierwelt.de', 'private-user', 'private-fixture'),
+                    ('smtp.revierwelt.de', 'cam@revierwelt.de', 'private-fixture')):
+                with self.assertRaises(ValueError):
+                    send_message(message, host, 5025, 'none', user, password)
+            factory.assert_not_called()
+            client = factory.return_value.__enter__.return_value
+            client.send_message.return_value = {}
+            send_message(message, 'smtp.revierwelt.de', 5025, 'none', 'cam@revierwelt.de', 'mail')
+            client.starttls.assert_not_called()
+            client.login.assert_called_once_with('cam@revierwelt.de', 'mail')
             client.send_message.assert_called_once()
 
     def test_plain_text_event_fields_and_filename(self):

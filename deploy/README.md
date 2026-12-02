@@ -31,6 +31,8 @@ bash deploy/check-package.sh "$REF_PY"
 bash deploy/check-install.sh "$REF_PY"
 ```
 
+For commit-bound dependency evidence, pass an absolute JSON output path as the second argument to `check-package.sh`. The check records the resolved source URLs and SHA-256 values, native wheel build evidence, target interpreter and platform, development bundle digest, and OSV results. Review a nonzero advisory result before release. The evidence describes the tested package inputs. It does not distribute dependency wheels.
+
 Use the verified install syntax below.
 
 ```sh
@@ -66,7 +68,7 @@ Use a fresh dedicated backup destination under a private parent. Stop runtime an
 | Inert full-restore rehearsal | `python3 -m deploy.state_backup rehearse --backup "$BACKUP" --destination "$REHEARSAL"`. Copies only the full verified DB and media into a separate destination, with an inactive database name. |
 | Program backup | `python3 -m deploy.program_backup save --directory "$INSTALL" --destination "$PROGRAM_BACKUP"`. Copies the retained program bundle and its metadata. `python3 -m deploy.program_backup verify --backup "$PROGRAM_BACKUP"` validates the result. |
 
-State backups exclude the venv, logs, program artifact and external historical exports. Both formats contain secrets. Protect them as private data. A same-disk copy cannot cover disk loss. Full restore remains a rehearsal, with original absolute media references and no activation or overwrite procedure. Partial backups cannot restore originals. Keep the source, backup and media trees dedicated to the installation. Audit A-012 found inconsistent mount-boundary checks between media/backup and purge/rotation. Avoid additional mounts inside a tree being maintained until that behavior is reviewed.
+State backups exclude the venv, logs, program artifact and external historical exports. Both formats contain secrets. Protect them as private data. A same-disk copy cannot cover disk loss. Full restore remains a rehearsal, with original absolute media references and no activation or overwrite procedure. Partial backups cannot restore originals. A dedicated media root or external backup location may be its own mount. Media cleanup and backup reject nested mounts, including bind mounts on the same filesystem. Purge still requires an installation tree without embedded mounts.
 
 ## Update and software rollback
 
@@ -77,14 +79,21 @@ Use a matching trusted source checkout and a maintenance interpreter outside `IN
 | Prepare | `bash update.sh --directory "$INSTALL" --bundle "$BUNDLE" --commit "$COMMIT" --sha256 "$SHA256" --destination "$GROUP"` | Creates a fresh `backups/update-NAME` group with a program and state backup and a staged candidate. Verifies config and schema. Add `--without-media` for the explicitly partial state format. |
 | Apply | `bash update.sh --apply --directory "$INSTALL" --prepared "$GROUP"` | Rechecks input, locks the queue and takes a fresh state backup. Rebuilds the program at its permanent path and verifies activation prerequisites. |
 | Rollback | `bash update.sh --rollback --directory "$INSTALL" --source "$GROUP" --destination "$NEW_GROUP"` | Rebuilds the previous verified program from the currently applied update group. Uses a new `update-NAME` group and rechecks the older code against current state. Optional `--without-media` controls the new backup. |
+| Recover | `bash update.sh --recover --directory "$INSTALL" --prepared "$GROUP"` | Verifies the interrupted exchange, reinstates its saved previous program and checks the current SQLite and originals before allowing subsequent starts. For interrupted rollback, use the rollback's newly prepared group. |
 
-`--apply` and `--rollback` select the wrapper mode and must come first. A never-started install with no initialized queue cannot use ordinary update preparation (A-015). Program rollback retains the latest live database, configuration, media and automatic/historical SMTP receipts. It cannot undo SMTP acceptance. Restoring an older queue can lose acceptance evidence and risk repeat messages.
+`--apply`, `--rollback` and `--recover` select the wrapper mode and must come first. Program rollback retains the latest database, configuration, media and automatic/historical SMTP receipts. Restoring an older queue can lose acceptance evidence and risk repeat messages.
+
+### Before first start
+
+Verify a completed, unused installation with `python3 -m deploy.program_backup inspect-fresh --directory "$INSTALL"`. Its marker and retained bundle must agree and its data, media, log and backup directories must be empty. A lone queue lock or missing completion marker requires inspection. Install the new reviewed bundle into a fresh sibling directory using `install.sh`, then verify that new target the same way. Review any intended configuration separately and retain the original installation while reviewing the new one. Use the normal verified backup and update workflow for initialized installations.
 
 After successful apply or rollback, rotation keeps the current verified completed group and two further most recent verified groups. Manual, unverified, incomplete or altered groups are outside the automatic limit and are preserved. Rotation failure can leave extra groups and does not revert a successful update. Independently retained program bundles still depend on compatible runtime dependencies when rebuilt.
 
 ## Interrupted maintenance and recovery
 
-For handled exceptions, apply attempts to restore original program paths. A hard interruption or power loss can leave a mixed or incomplete program exchange. Inspect `applying.json`, `applied.json` and `failed.json` along with installed metadata, the validated artifacts and queue integrity before restarting. Existing units have no startup interlock for these maintenance markers (A-008). Keep them inactive until the owner chooses a verified recovery path. Program rollback requires a successfully applied source group. Preserve current receipts, state, artifacts and any incomplete directory for assessment. There is no verified automatic recovery for an interrupted swap. [Open release conditions](../docs/RELEASE_ROADMAP.md#phase-a-findings)
+Apply and rollback publish a startup interlock under the installation root before moving any program path. Rendered User systemd and system units check it independently of the venv. The foreground worker checks it before opening the queue, then rechecks under the queue lock. Replace previously rendered units with ones that include the maintenance conditions before the first guarded update. Use a foreground entry point that includes the guard for this workflow.
+
+For handled exceptions, apply attempts to restore original program paths. If the interlock remains, identify the `update-NAME` group from `.maintenance-in-progress` and run the recovery command with all workers stopped and an interpreter outside the installation. Recovery verifies the saved previous bundle, current SQLite and media, and the reinstated venv. It clears the interlock after checks succeed and retains the current configuration, database and SMTP receipts. It can be repeated after a recoverable interruption. A power loss can still damage or lose files in the venv or the underlying filesystem. Keep an installation with a failed recovery inactive and retain its update group for inspection. [Open release conditions](../docs/RELEASE_ROADMAP.md#phase-a-findings)
 
 ## Uninstall
 

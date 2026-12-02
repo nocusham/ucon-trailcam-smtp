@@ -79,6 +79,59 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertIsNone(self.db.execute('SELECT accepted_utc FROM deliveries').fetchone()[0])
         self.assertEqual(len(ready_rows(self.db, 1, 400, 3)), 1)
 
+    def test_receipt_commit_failure_preserves_entire_message_group(self):
+        from ucon_trailcam_smtp.automatic_receipts import list_uncertain, resolve_uncertain
+        def accepted(_):
+            self.db.execute("""CREATE TRIGGER fixture_fail BEFORE UPDATE OF accepted_utc ON deliveries
+                WHEN OLD.itemid='b' BEGIN SELECT RAISE(ABORT, 'fixture commit failure'); END""")
+        self.assertEqual(self.run_batch(accepted, mode='grouped'), 1)
+        group, = list_uncertain(self.db, 'own')
+        self.assertEqual(group.items, (('a', 100), ('b', 200)))
+        self.assertEqual(self.states(), ['uncertain', 'uncertain', 'pending'])
+        self.db.execute('DROP TRIGGER fixture_fail')
+        resolve_uncertain(self.db, group, 'accepted', group.started_utc, 'Fixture acceptance')
+        self.assertEqual(self.states(), ['sent', 'sent', 'pending'])
+
+    def test_uncertainty_outside_selected_window_blocks_send(self):
+        self.assertEqual(self.run_batch(Mock(side_effect=TimeoutError), begin=100, end=101), 1)
+        later = Mock()
+        with self.assertRaises(DeliveryError):
+            self.run_batch(later, begin=200, end=201)
+        later.assert_not_called()
+
+    def test_individual_size_hold_preserves_original_and_sends_next(self):
+        original = Path(self.tmp.name) / 'large.jpg'
+        data = self.path.read_bytes() + bytes(4000)
+        original.write_bytes(data)
+        with self.db:
+            self.db.execute("UPDATE downloads SET path=?, size=?, sha256=? WHERE itemid='a'",
+                            (str(original), len(data), hashlib.sha256(data).hexdigest()))
+        send = Mock()
+        rows = ready_rows(self.db, 1, 400, 3)
+        self.assertEqual(process(self.db, rows, load_image=self.load, build_message=self.build,
+                                 sender='s@example.invalid', recipient='r@example.invalid', send=send,
+                                 mode='grouped', max_message_bytes=1600, emit=lambda _: None), 0)
+        self.assertEqual(self.states(), ['smtp_oversize', 'sent', 'pending'])
+        self.assertEqual(original.read_bytes(), data)
+        send.assert_called_once()
+        self.assertEqual(self.db.execute('SELECT itemid FROM deliveries').fetchall(), [('b',)])
+
+    def test_advertised_limit_splits_group_without_uncertainty(self):
+        from ucon_trailcam_smtp.smtp_size import message_bytes
+        from ucon_trailcam_smtp.smtp_transport import SMTPSizeLimit
+        accepted = []
+        def send(message):
+            if message_bytes(message) > 1600:
+                raise SMTPSizeLimit(1600)
+            accepted.append(message)
+        rows = ready_rows(self.db, 1, 400, 3)
+        self.assertEqual(process(self.db, rows, load_image=self.load, build_message=self.build,
+                                 sender='s@example.invalid', recipient='r@example.invalid', send=send,
+                                 mode='grouped', route={'host':'example.invalid'}, emit=lambda _: None), 0)
+        self.assertEqual(self.states(), ['sent', 'sent', 'pending'])
+        self.assertEqual([len(list(msg.iter_attachments())) for msg in accepted], [1, 1])
+        self.assertEqual(self.db.execute('SELECT size_limit FROM smtp_size_limits').fetchone(), (1600,))
+
     def test_safe_smtp_failure_retry_and_success(self):
         from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
         from unittest.mock import patch

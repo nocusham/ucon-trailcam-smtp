@@ -5,9 +5,9 @@ from ucon_trailcam_smtp.service_cycle import run_cycle
 
 
 class CycleTests(unittest.IsolatedAsyncioTestCase):
-    async def exercise(self, status='ok', enabled=True, fail=None):
+    async def exercise(self, status='ok', enabled=True, fail=None, eligible=None):
         calls = []
-        profiles = [SimpleNamespace(name=n) for n in ('a', 'b')]
+        profiles = [SimpleNamespace(name=n, uid=n) for n in ('a', 'b')]
         def record(name):
             calls.append(name)
             if fail == name:
@@ -22,6 +22,7 @@ class CycleTests(unittest.IsolatedAsyncioTestCase):
                                download=lambda p, d: record('download-'+p.name),
                                deliver=lambda ps: record('mail-'+','.join(p.name for p in ps)),
                                alerts=lambda s: record('alarm-'+s), download_enabled=enabled,
+                               relay_uids=(lambda: eligible) if eligible is not None else None,
                                emit=lambda _: None)
         return code, calls
 
@@ -30,6 +31,10 @@ class CycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_login_block_keeps_mail_and_alarm(self):
         self.assertEqual(await self.exercise('blocked'), (1,['cloud','alarm-blocked','mail-a,b']))
+
+    async def test_partial_cloud_allows_only_healthy_relay(self):
+        self.assertEqual(await self.exercise('partial', eligible={'b'}),
+                         (1,['cloud','download-b','alarm-partial','mail-a,b']))
 
     async def test_no_download_without_explicit_flag(self):
         self.assertEqual(await self.exercise(enabled=False), (0,['cloud','alarm-ok','mail-a,b']))

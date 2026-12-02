@@ -8,7 +8,7 @@ import tempfile
 import unittest
 import zipfile
 
-from deploy.program_backup import save_program, verify_program
+from deploy.program_backup import inspect_fresh, save_program, verify_program
 from deploy.release_bundle import PAYLOAD, WHEEL, MANIFEST, fingerprint, write_entry
 from deploy.state_backup import BackupError
 
@@ -49,6 +49,20 @@ class ProgramBackupTests(unittest.TestCase):
 
     def save(self,**kw):
         return save_program(self.root,self.destination,**kw)
+
+    def test_fresh_inspection_distinguishes_complete_state_and_remnants(self):
+        with self.assertRaisesRegex(BackupError, 'contains state'):
+            inspect_fresh(self.root)
+        self.state.unlink()
+        self.assertEqual(inspect_fresh(self.root), self.info)
+        lock = self.state.with_suffix('.sqlite3.lock')
+        lock.touch(mode=0o600)
+        with self.assertRaisesRegex(BackupError, 'contains state'):
+            inspect_fresh(self.root)
+        lock.unlink()
+        self.marker.unlink()
+        with self.assertRaises(FileNotFoundError):
+            inspect_fresh(self.root)
 
     def test_program_only_snapshot_and_independent_verification(self):
         original = self.bundle.read_bytes()

@@ -20,6 +20,7 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deploy.install import install, copy_verified, run_command, write_private
+from deploy.maintenance import require_idle
 from deploy.program_backup import save_program, read_info, check_artifact
 from deploy.release_bundle import WHEEL
 from deploy.state_backup import BackupError, locked_installation_backup, new_destination
@@ -49,6 +50,7 @@ def prepare(root, bundle, commit, digest, destination, *, include_media=True,
     if type(include_media) is not bool:
         raise BackupError('Explicit boolean media selection required')
     root = installation(root, os.geteuid())
+    require_idle(root)
     _, previous = read_info(root/'install-info.json')
     private(root/'artifacts',os.geteuid(),directory=True,modes=(0o700,))
     check_artifact(root/'artifacts/current.zip',previous)
@@ -74,6 +76,7 @@ def prepare(root, bundle, commit, digest, destination, *, include_media=True,
             # State backup holds the same queue lock throughout staging and checks.
             with locked_installation_backup(root,destination/'state-backup',
                                             include_media=include_media) as counts:
+                require_idle(root)
                 old = save_program(root,destination/'program-backup')
                 if old != previous:
                     raise BackupError('Installation changed during preparation')

@@ -57,6 +57,10 @@ echo "=== Actual fresh installation ==="
 TARGET="$WORK/install with spaces"
 PYTHON="$REF_PY" bash "$SOURCE/install.sh" --bundle "$BUNDLE" --commit "$COMMIT" --sha256 "$DIGEST" --directory "$TARGET"
 PY="$TARGET/.venv/bin/python"
+(
+    cd "$SOURCE"
+    "$REF_PY" -m deploy.program_backup inspect-fresh --directory "$TARGET"
+)
 
 echo "=== Installed layout, metadata and runtime ==="
 (

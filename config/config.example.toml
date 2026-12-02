@@ -53,7 +53,8 @@ host = "smtp.example.invalid"
 # TCP port (1–65535); defaults by security: none 25, starttls 587, tls 465.
 port = 587
 
-# Encryption: starttls (default), tls (implicit TLS), none (unencrypted).
+# Encryption: starttls (default), tls (implicit TLS), none (explicitly unencrypted).
+# Private SMTP credentials require certificate-verified TLS or STARTTLS.
 # No automatic fallback to unencrypted SMTP.
 security = "starttls"
 
@@ -72,7 +73,11 @@ password_env = "SMTP_PASSWORD"
 
 # Optional literal-password exception: only the public password "mail" for
 # smtp.revierwelt.de and an @revierwelt.de recipient. Omit password_env then.
+# Explicit unencrypted authentication also requires the published account cam@revierwelt.de.
 # password = "mail"
+
+# Full SMTP message size including MIME, in bytes (optional, defaults to 23 MiB).
+# max_message_bytes = 24117248
 
 # single (default): one image per email; required for Revierwelt.
 # grouped: multiple images from the same camera per email.

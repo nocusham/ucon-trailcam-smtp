@@ -1,12 +1,12 @@
 # Release roadmap
 
-**Status as of 2026-11-30.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
+**Candidate status as of 2026-12-02.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the historical scope and source of verification.
 
 ## Baselines and phases
 
 | Phase | Status | Exit criteria |
 | --- | --- | --- |
-| A · Independent repository audit | Report delivered, dispositions open | Review the independent report, record dispositions and verify remediation on the candidate. Audited SHA `a26bb7f0296b022250a04a2179f9ab6b2fb6ee65`. |
+| A · Independent repository audit | Offline candidate submitted for review | Review the dispositions and test evidence. Audited SHA `a26bb7f0296b022250a04a2179f9ab6b2fb6ee65`. |
 | B · Documentation consolidation | Completed | Owner approved the documentation changes, the status wording and the historical archive on 2026-11-30. |
 | C · Operator documentation | Open | Verify start-to-finish instructions on a disposable installation after B review and applicable fixes. |
 | D · SDK and dependencies | Open | Confirm SDK provenance and rights, dependency security status and distribution scope. |
@@ -14,23 +14,25 @@
 | F · S5.6 isolated live candidate | Blocked | Close E, address relevant A findings, freeze the candidate SHA and trusted artifact digest, then validate actual originals, SMTP acceptance, inbox and recovery. |
 | G · Release and production decision | Blocked | Resolve release blockers, finish B–F as applicable and obtain explicit owner approval for publication and production activation. |
 
-S1–S5.5 technical acceptance is recorded at [e29b269514fc10cd7880d9269076250daadc5ea4](https://github.com/nocusham/ucon-trailcam-smtp/commit/e29b269514fc10cd7880d9269076250daadc5ea4). The audited follow-up contains documentation only. The [Draft PR #1](https://github.com/nocusham/ucon-trailcam-smtp/pull/1) tracks `refactor/repository-layout`. The active L3 reference uses `main` at `163f46ba2e355654a477a62073441dd61bbecb5a`. Keep its checkout, services, account session and working data out of candidate validation.
+S1–S5.5 technical acceptance is recorded at `e29b269514fc10cd7880d9269076250daadc5ea4`. PR #1 merged the repository layout to `main` at `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. The active L3 reference still uses `163f46ba2e355654a477a62073441dd61bbecb5a`. Candidate validation uses independent state. [Historical acceptance](https://github.com/nocusham/ucon-trailcam-smtp/commit/e29b269514fc10cd7880d9269076250daadc5ea4) · [Layout merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/1)
 
 Deferred items include Revierwelt live delivery, other camera models and the [optional image footer](IMAGE_FOOTER.md). The DEATTI DL04 is the reference camera, with H4 as its historical label.
 
 ## Phase A findings
 
-Phase A recommended **GO for offline work** and **NO-GO for S5.6 on the audited SHA**. These findings remain open pending a reviewed candidate.
+Phase A recommended **GO for offline work** and **NO-GO for S5.6 on the audited SHA**. The corrections below are part of the offline candidate review.
 
-| Finding | Decision needed |
+| Finding | Candidate disposition |
 | --- | --- |
-| A-001 · Pillow 12.3.0 | The pinned decoder version is covered by published advisories in the audited source. Select and verify an updated pin before processing live inputs. Advisory applicability varies by format and runtime path. |
-| A-002 · Automatic SMTP uncertainty | Implement and verify a supported way to resolve whole-message automatic reservations before live sending. Affected cameras can stay blocked. The existing resolver covers historical messages. |
-| A-003 · Image size mismatch | Reconcile the 16 MiB transfer and 8 MiB SMTP read limits and verify that a large event cannot indefinitely hold up its camera's later mail. |
-| A-008 · Interrupted maintenance | Define and verify a startup guard and recovery procedure for interrupted program replacement. Controlled rollback and process-abort recovery have different evidence. |
-| A-009 · SDK terms | Complete Phase D before public release or third-party SDK redistribution. The project license and SDK terms have separate scopes. |
+| A-001 · Pillow | Pins use Pillow 13.0.0. Original-photo paths allow JPEG and diagnostics retain their supported formats. |
+| A-002 · Automatic SMTP uncertainty | The offline resolver handles complete automatic and historical Message-ID groups. |
+| A-003 · Image size mismatch | Original JPEGs have a 16 MiB file limit and full SMTP messages have a configurable route limit. Individual size holds retain their originals and allow later events to progress. |
+| A-008 · Interrupted maintenance | The installation has a startup interlock and a verified previous-program recovery path. The target storage and service manager still require their own acceptance checks. |
+| A-009 · SDK terms | Phase D still requires a license decision for the entire SDK before public release or SDK redistribution. |
 
-P1 work covers multi-camera partial failure, cloud completeness, alert reattempts, file/receipt durability and relay trust boundaries. Prepare the relevant offline checks and live acceptance criteria before S5.6. P2 work covers transport and filesystem boundaries, build verification, diagnostic queue isolation, fresh-install updates and documentation. Phase B addressed the documentation portion of A-016 with the approved consolidation. A-017 remains a backlog/performance check. [Service limits](SERVICE.md) · [Deployment limits](../deploy/README.md#interrupted-maintenance-and-recovery)
+For `p4p-camera-sdk` 0.1.16, the Git tag and PyPI publishing attestations identify commit `327939db193116269fd06c6c86a25ae4affa44ad`. The wheel metadata has no license expression or license classifier. Its `NOTICE` identifies MIT-licensed prior work. The upstream license clarification is open. Phase D needs terms for dependency use, applicable notices and any planned redistribution. [Source tag](https://github.com/ArtemKiyashko/p4p_camera_sdk/tree/v0.1.16) · [PyPI publishing provenance](https://pypi.org/project/p4p-camera-sdk/#provenance) · [License request](https://github.com/ArtemKiyashko/p4p_camera_sdk/issues/1)
+
+The provider's cloud event completeness, relay behavior and live mail delivery remain open for S5.6. Phase B completed the documentation consolidation in A-016. The current service and deployment guides describe the candidate interfaces. [Service](SERVICE.md) · [Deployment](../deploy/README.md)
 
 ## L3 and S5.6 evidence
 

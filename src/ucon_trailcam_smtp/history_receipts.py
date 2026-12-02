@@ -6,9 +6,11 @@ until confirmed accepted or proven not submitted.
 import json
 from typing import NamedTuple
 
+from ucon_trailcam_smtp.smtp_retry import table_exists
+
 
 def exists(db):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historical_deliveries'").fetchone() is not None
+    return table_exists(db, 'historical_deliveries')
 
 
 def exclusion(db, alias, *, uncertain_only=False):
@@ -25,8 +27,13 @@ def protected(db, uid, ident):
 
 
 def camera_uncertain(db, uid):
-    return exists(db) and db.execute('SELECT 1 FROM historical_deliveries WHERE camera_uid=? '
-                                     'AND accepted_utc IS NULL LIMIT 1', (uid,)).fetchone() is not None
+    """Both senders share a camera-wide interlock, including old queue formats."""
+    if db.execute("SELECT 1 FROM events WHERE camera_uid=? AND state='uncertain' LIMIT 1",
+                  (uid,)).fetchone():
+        return True
+    return any(table_exists(db, table) and db.execute(
+        f'SELECT 1 FROM {table} WHERE camera_uid=? AND accepted_utc IS NULL LIMIT 1',
+        (uid,)).fetchone() for table in ('deliveries', 'historical_deliveries'))
 
 
 def event_uncertain(db, uid, ident):
@@ -62,8 +69,7 @@ def reserve(db, uid, records, message_id, now, route, *, resend=False, allow_unk
             metadata_json TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL,
             size INTEGER NOT NULL, route_json TEXT NOT NULL,
             PRIMARY KEY(camera_uid,itemid,message_id))''')
-        if camera_uncertain(db,uid) or db.execute(
-                "SELECT 1 FROM events WHERE camera_uid=? AND state='uncertain' LIMIT 1",(uid,)).fetchone():
+        if camera_uncertain(db,uid):
             raise ValueError('Camera has unresolved SMTP outcome')
         for rec in records:
             ident,stamp = rec['itemid'],rec['et_utc']
@@ -86,7 +92,8 @@ def reserve(db, uid, records, message_id, now, route, *, resend=False, allow_unk
                 raise ValueError('Known prior delivery requires --resend')
             if not known and event is None and not allow_unknown:
                 raise ValueError('Unknown prior delivery requires --allow-unknown-history')
-            if event and event[1] not in ('pending','downloaded','expired','sent','sent_history','sent_manual'):
+            if event and event[1] not in ('pending','downloaded','expired','sent','sent_history','sent_manual',
+                                          'smtp_oversize'):
                 raise ValueError('Unexpected original event state')
             db.execute('INSERT INTO historical_deliveries VALUES (?,?,?,?,?,NULL,?,?,?,?,?)',
                        (uid,ident,message_id,stamp,now,json.dumps(rec['metadata'],ensure_ascii=False,allow_nan=False),
@@ -117,11 +124,11 @@ def rollback_unsent(db, uid, message_id, count):
 
 
 class UncertainMessage(NamedTuple):
-    """Private operator snapshot of one complete unresolved historical message."""
+    """Private operator snapshot of one complete unresolved SMTP message."""
     camera_uid: str
     message_id: str
     started_utc: int
-    route_json: str
+    route_json: str | None
     items: tuple
 
 
@@ -154,6 +161,18 @@ def list_uncertain(db, uid):
                   key=lambda m:(m.started_utc,m.message_id))
 
 
+def record_resolution(db, kind, message, decision, now, evidence):
+    """Retain the decision and original reservation inside the resolution transaction."""
+    db.execute('''CREATE TABLE IF NOT EXISTS delivery_resolutions (
+            kind TEXT NOT NULL, camera_uid TEXT NOT NULL, message_id TEXT NOT NULL,
+            started_utc INTEGER NOT NULL, resolved_utc INTEGER NOT NULL,
+            decision TEXT NOT NULL, route_json TEXT, items_json TEXT NOT NULL, evidence TEXT,
+            PRIMARY KEY(kind,camera_uid,message_id))''')
+    db.execute('INSERT INTO delivery_resolutions VALUES (?,?,?,?,?,?,?,?,?)',
+               (kind, message.camera_uid, message.message_id, message.started_utc, now,
+                decision, message.route_json, json.dumps(message.items), evidence))
+
+
 def resolve_uncertain(db, expected, decision, now):
     """Resolve a complete message after explicit operator verification.
 
@@ -177,6 +196,7 @@ def resolve_uncertain(db, expected, decision, now):
         current = _uncertain_message(db,expected.camera_uid,expected.message_id)
         if current!=expected:
             raise ValueError('Historical message changed since inspection')
+        record_resolution(db, 'historical', current, decision, now, None)
         if decision=='accepted':
             cur = db.execute('UPDATE historical_deliveries SET accepted_utc=? '
                              'WHERE camera_uid=? AND message_id=? AND accepted_utc IS NULL',

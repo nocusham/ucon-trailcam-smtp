@@ -8,7 +8,9 @@ if [[ "$(id -u)" == 0 ]]; then
 fi
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-REF_PY="${1:?Usage: bash deploy/check-package.sh /path/to/reference/python}"
+REF_PY="${1:?Usage: bash deploy/check-package.sh /path/to/reference/python [absolute-report.json]}"
+REPORT="${2:-}"
+[[ "$#" -le 2 && ( -z "$REPORT" || "$REPORT" == /* ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-package-check.XXXXXXXX")"
 WORK="$(cd -- "$WORK" && pwd -P)"
@@ -37,8 +39,13 @@ echo "=== Separate Python environment ==="
 "$REF_PY" -I -m venv "$WORK/venv"
 PY="$WORK/venv/bin/python"
 "$PY" -c 'import sys, platform; assert sys.prefix != sys.base_prefix; print(sys.version.split()[0], platform.machine())'
-"$PY" -I -m pip --isolated install --no-cache-dir -r "$SOURCE/deploy/requirements-build.txt"
-"$PY" -I -m pip --isolated install --no-cache-dir -r "$SOURCE/deploy/requirements-reference.txt"
+"$PY" -I -m pip --isolated install --no-cache-dir --report "$WORK/build.json" -r "$SOURCE/deploy/requirements-build.txt"
+if [[ -n "$REPORT" ]]; then
+    "$PY" -I -m pip --isolated install --no-cache-dir --verbose --report "$WORK/runtime.json" \
+        -r "$SOURCE/deploy/requirements-reference.txt" 2>&1 | tee "$WORK/runtime.log"
+else
+    "$PY" -I -m pip --isolated install --no-cache-dir -r "$SOURCE/deploy/requirements-reference.txt"
+fi
 "$PY" -I -m pip --isolated check
 
 echo "=== Exact reference versions ==="
@@ -115,4 +122,8 @@ echo "=== Full source regression using freshly installed dependencies ==="
     cd "$SOURCE"
     "$PY" -m unittest discover -s tests -t . -v
 )
+if [[ -n "$REPORT" ]]; then
+    "$PY" -I "$SOURCE/deploy/dependency_evidence.py" --output "$REPORT" --commit "$COMMIT" \
+        --bundle "$BUNDLE" --native-log "$WORK/runtime.log" "$WORK/build.json" "$WORK/runtime.json"
+fi
 echo "Package and development bundle checks passed."

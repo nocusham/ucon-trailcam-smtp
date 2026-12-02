@@ -1,4 +1,4 @@
-"""Offline inspection and explicit resolution of historical SMTP outcomes."""
+"""Offline inspection and whole-message resolution of SMTP outcomes."""
 import argparse
 from contextlib import closing
 import json
@@ -8,7 +8,7 @@ import sys
 import time
 
 from ucon_trailcam_smtp.camera_smtp import load_profiles
-from ucon_trailcam_smtp.history_receipts import list_uncertain, resolve_uncertain
+from ucon_trailcam_smtp import automatic_receipts, history_receipts
 from ucon_trailcam_smtp.queue_download import batch_lock
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 
@@ -20,12 +20,14 @@ def message_id_valid(value):
             and all(33<=ord(c)<=126 for c in value))
 
 
-def show(group, emit):
-    route = json.loads(group.route_json)
+def show(kind, group, emit):
+    route = json.loads(group.route_json) if group.route_json is not None else {}
     # Only the saved route, never current credentials or raw receipt JSON.
     host = json.dumps(route.get('host') if isinstance(route.get('host'),str) else None)
     recipient = json.dumps(route.get('recipient') if isinstance(route.get('recipient'),str) else None)
-    emit(f'Message-ID: {json.dumps(group.message_id)}')
+    emit(f'{kind.capitalize()} Message-ID: {json.dumps(group.message_id)}')
+    if group.route_json is None:
+        emit('  Legacy reservation with no saved SMTP route.')
     emit(f'  SMTP host: {host}; recipient: {recipient}')
     emit(f'  Started UTC (Unix seconds): {group.started_utc}; images={len(group.items)}')
     emit('  Capture UTC (Unix seconds): '+', '.join(str(stamp) for _,stamp in group.items))
@@ -45,22 +47,28 @@ def run(args, *, emit=print, now=None):
         # Refuse an uninitialized queue; never create a database or schema.
         automatic, = db.execute("SELECT count(*) FROM events WHERE camera_uid=? "
                                 "AND state='uncertain'",(uid,)).fetchone()
-        groups = list_uncertain(db,uid)
-        emit(f'Camera: {args.camera}; historical unresolved messages={len(groups)}; '
+        groups = [(kind, group) for kind, receipts in (
+            ('automatic', automatic_receipts), ('historical', history_receipts))
+                  for group in receipts.list_uncertain(db, uid)]
+        historical = sum(kind == 'historical' for kind, _ in groups)
+        automatic_identified = sum(len(group.items) for kind, group in groups if kind == 'automatic')
+        emit(f'Camera: {args.camera}; historical unresolved messages={historical}; '
              f'automatic unresolved events={automatic}.')
-        if automatic:
-            emit('Automatic uncertain outcomes are separate and are not resolved here.')
+        if automatic != automatic_identified:
+            emit('Some automatic events lack consistent message evidence; inspect the queue before changing it.')
         if not args.decision:
-            for group in groups:
-                show(group,emit)
+            for kind, group in groups:
+                if args.kind is None or args.kind == kind:
+                    show(kind, group, emit)
             emit('Inspection only. Keep this output private; it includes message IDs and saved destinations.')
             return 0
-        selected = [g for g in groups if g.message_id==args.message_id]
+        selected = [(kind, group) for kind, group in groups if group.message_id == args.message_id
+                    and args.kind in (None, kind)]
         if len(selected)!=1:
-            emit('Selected unresolved historical message not found.')
+            emit('Select one unresolved Message-ID. Use --kind if the ID occurs in both senders.')
             return 1
-        group = selected[0]
-        show(group,emit)
+        kind, group = selected[0]
+        show(kind, group, emit)
         if args.decision=='accepted':
             emit('Confirm only with evidence that the SMTP server accepted this entire message.')
         else:
@@ -80,22 +88,34 @@ def run(args, *, emit=print, now=None):
         if answer!=token:
             emit('Cancelled. No change made.')
             return 1
-        count = resolve_uncertain(db,group,args.decision,int(time.time()) if now is None else now)
-        remaining = len(list_uncertain(db,uid))
-        emit(f'Historical resolution committed: decision={args.decision}; images={count}; '
-             f'other unresolved messages={remaining}. No SMTP or file deletion performed.')
-        if automatic or remaining:
+        when = int(time.time()) if now is None else now
+        if kind == 'automatic':
+            try:
+                evidence = input('Evidence reference (no secrets): ').strip()
+            except EOFError:
+                emit('Cancelled. No change made.')
+                return 1
+            if not evidence or len(evidence) > 512 or not evidence.isprintable():
+                emit('Enter a printable evidence reference of 1–512 characters.')
+                return 1
+            count = automatic_receipts.resolve_uncertain(db, group, args.decision, when, evidence)
+        else:
+            count = history_receipts.resolve_uncertain(db, group, args.decision, when)
+        emit(f'{kind.capitalize()} resolution committed: decision={args.decision}; images={count}. '
+             'No SMTP or file deletion performed.')
+        if history_receipts.camera_uncertain(db, uid):
             emit('Camera still has unresolved delivery evidence.')
         return 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False,
-        epilog='Stop the service and other queue writers first. Historical messages only; no cloud or SMTP.')
+        epilog='Stop the service and other queue writers first. Offline operation.')
     parser.add_argument('--config',required=True,type=Path)
     parser.add_argument('--queue-db',required=True,type=Path)
     parser.add_argument('--camera',required=True,help='Configured camera alias (including disabled cameras)')
     parser.add_argument('--message-id',help='Exact Message-ID from inspection; quote it in the shell')
+    parser.add_argument('--kind', choices=('automatic', 'historical'), help='Restrict to one sender')
     parser.add_argument('--decision',choices=('accepted','not-submitted'),
                         help='Explicit operator decision; requires interactive confirmation')
     args = parser.parse_args(argv)

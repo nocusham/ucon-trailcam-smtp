@@ -7,9 +7,11 @@ import re
 import sqlite3
 import stat
 import time
+from itertools import chain
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
+from ucon_trailcam_smtp.media_mounts import require_same_mount
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 from ucon_trailcam_smtp.history_receipts import exclusion, event_uncertain
 
@@ -65,6 +67,22 @@ def table_exists(db, name):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
+def ordered_pages(db, query, params=()):
+    """Fetch bounded pages while callers update or remove processed rows."""
+    after = ()
+    while True:
+        seek = ' WHERE (order_at,camera_uid,itemid) > (?,?,?)' if after else ''
+        rows = db.execute(f'SELECT * FROM ({query})' + seek +
+                          ' ORDER BY order_at,camera_uid,itemid LIMIT 128', (*params, *after)).fetchall()
+        if not rows:
+            return
+        yield from rows
+        if len(rows) < 128:
+            return
+        last = rows[-1]
+        after = (last[-1], last[0], last[1])
+
+
 def candidates(db, cutoff):
     if not all(table_exists(db, t) for t in ('events', 'downloads', 'deliveries')):
         return []
@@ -74,11 +92,10 @@ def candidates(db, cutoff):
     # has subsequently increased the retention interval.
     age = ('((c.itemid IS NULL AND s.accepted_utc<=?) OR c.removed_utc=0)'
            if has_cleanup else 's.accepted_utc<=?')
-    return db.execute('''SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size
+    query = '''SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size,s.accepted_utc AS order_at
         FROM events e JOIN downloads d USING(camera_uid,itemid)
-        JOIN deliveries s USING(camera_uid,itemid)'''
-        + join + " WHERE e.state='sent' AND s.accepted_utc>0 AND " + age + exclusion(db,'e',uncertain_only=True)
-        + ' ORDER BY s.accepted_utc,e.camera_uid,e.itemid', (cutoff,)).fetchall()
+        JOIN deliveries s USING(camera_uid,itemid)''' + join + " WHERE e.state='sent' AND s.accepted_utc>0 AND " + age
+    return (row[:-1] for row in ordered_pages(db, query + exclusion(db,'e',uncertain_only=True), (cutoff,)))
 
 
 def no_receipt(db, table, alias='e'):
@@ -96,11 +113,11 @@ def expired_candidates(db, cutoff):
     selection = ("((e.state='downloaded' AND e.et_utc<? AND c.itemid IS NULL) "
                  "OR (e.state='expired' AND c.removed_utc=0))" if has_cleanup
                  else "e.state='downloaded' AND e.et_utc<?")
-    return db.execute('SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size '
-                      'FROM events e JOIN downloads d USING(camera_uid,itemid)' + join
-                      + ' WHERE ' + selection + no_receipt(db, 'deliveries')
-                       + no_receipt(db, 'delivery_routes') + exclusion(db,'e')
-                      + ' ORDER BY e.et_utc,e.camera_uid,e.itemid', (cutoff,)).fetchall()
+    query = ('SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size,e.et_utc AS order_at '
+             'FROM events e JOIN downloads d USING(camera_uid,itemid)' + join
+             + ' WHERE ' + selection + no_receipt(db,'deliveries')
+             + no_receipt(db,'delivery_routes') + exclusion(db,'e'))
+    return (row[:-1] for row in ordered_pages(db, query, (cutoff,)))
 
 
 def expire_pending(db, cutoff, *, apply):
@@ -164,6 +181,10 @@ def safe_directory(fd):
         raise ValueError('Managed media directory not private to service owner')
 
 
+class OriginalMismatch(ValueError):
+    """An owner-controlled regular file disagrees with its recorded content."""
+
+
 def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
     uid, ident, raw_path, digest, size = row
     key = hashlib.sha256(json.dumps([uid, ident]).encode()).hexdigest()
@@ -182,9 +203,11 @@ def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
         key_fd = os.open(key, directory_flags, dir_fd=root_fd)
         stack.callback(os.close, key_fd)
         safe_directory(key_fd)
+        require_same_mount(root_fd, key_fd)
         attempt_fd = os.open(rel.parts[1], directory_flags, dir_fd=key_fd)
         stack.callback(os.close, attempt_fd)
         safe_directory(attempt_fd)
+        require_same_mount(root_fd, attempt_fd)
         try:
             fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=attempt_fd)
         except FileNotFoundError:
@@ -199,11 +222,14 @@ def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
             with os.fdopen(fd, 'rb') as source:
                 info = os.fstat(source.fileno())
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                        or info.st_nlink != 1 or info.st_size != size):
+                        or info.st_nlink != 1):
                     raise ValueError('Unexpected original file identity')
+                require_same_mount(root_fd, source.fileno())
+                if info.st_size != size:
+                    raise OriginalMismatch('Original differs from receipt')
                 data = source.read(size+1)
                 if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-                    raise ValueError('Original differs from receipt')
+                    raise OriginalMismatch('Original differs from receipt')
                 current = os.stat(path.name, dir_fd=attempt_fd, follow_symlinks=False)
                 if (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != (
                         info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns):
@@ -234,12 +260,64 @@ def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
     return size
 
 
+def reconcile_originals(db, root, now, *, apply=False, emit=print):
+    """Requeue missing/changed unsent originals with an explicit operator action."""
+    if not table_exists(db, 'downloads'):
+        return 0
+    root = Path(root).resolve(strict=True)
+    guard = ''.join(no_receipt(db, table) for table in ('deliveries','delivery_routes','media_cleanup'))
+    guard += exclusion(db, 'e')
+    rows = ordered_pages(db, 'SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size,e.et_utc AS order_at '
+                         'FROM events e JOIN downloads d USING(camera_uid,itemid) '
+                         "WHERE e.state='downloaded'" + guard)
+    count = 0
+    with ExitStack() as stack:
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        stack.callback(os.close, root_fd)
+        safe_directory(root_fd)
+        for selected in rows:
+            row = selected[:-1]
+            uid, ident, path, digest, size = row
+            try:
+                inspect_original(db, root, root_fd, row, apply=False, now=now)
+            except FileNotFoundError:
+                reason = 'missing'
+            except OriginalMismatch:
+                reason = 'content_changed'
+            except (OSError, ValueError, TypeError) as exc:
+                emit(f'Original repair skipped; {error_fields(exc)}.')
+                continue
+            else:
+                continue
+            if apply:
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    changed = db.execute("UPDATE events AS e SET state='pending' "
+                                         "WHERE e.camera_uid=? AND e.itemid=? AND e.state='downloaded'" + guard,
+                                         (uid, ident))
+                    if changed.rowcount != 1:
+                        raise ValueError('Unsent original changed during reconciliation')
+                    db.execute('''CREATE TABLE IF NOT EXISTS original_repairs (
+            path TEXT PRIMARY KEY, camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
+            sha256 TEXT NOT NULL, size INTEGER NOT NULL, reason TEXT NOT NULL, repaired_utc INTEGER NOT NULL)''')
+                    db.execute('INSERT INTO original_repairs VALUES (?,?,?,?,?,?,?)',
+                               (path, uid, ident, digest, size, reason, now))
+                    removed = db.execute('DELETE FROM downloads WHERE camera_uid=? AND itemid=? AND path=?',
+                                         (uid, ident, path))
+                    if removed.rowcount != 1:
+                        raise ValueError('Original receipt changed during reconciliation')
+            count += 1
+            emit(f'Unsent original repair: reason={reason}; apply={apply}. Existing files retained.')
+    emit(f'Unsent originals requiring repair: {count}; apply={apply}.')
+    return count
+
+
 def reconcile_historical(db, *, apply):
     """Reconcile known manual success without rewriting automatic receipts."""
     if not table_exists(db, 'historical_deliveries'):
         return 0
     rows = db.execute("""SELECT e.camera_uid,e.itemid,e.et_utc,e.state
-        FROM events e WHERE e.state IN ('pending','downloaded','expired')
+        FROM events e WHERE e.state IN ('pending','downloaded','expired','smtp_oversize')
         AND EXISTS (SELECT 1 FROM historical_deliveries h WHERE
             h.camera_uid=e.camera_uid AND h.itemid=e.itemid AND h.accepted_utc>0
             AND h.et_utc=e.et_utc)""" + exclusion(db,'e',uncertain_only=True)
@@ -257,7 +335,8 @@ def reconcile_historical(db, *, apply):
                                    (uid,ident)).fetchone() if table_exists(db,'downloads') else None)
             removal = (db.execute('SELECT removed_utc FROM media_cleanup WHERE camera_uid=? AND itemid=?',
                                   (uid,ident)).fetchone() if table_exists(db,'media_cleanup') else None)
-            if (state=='downloaded' and not original) or (state=='pending' and original) or (removal and not original):
+            if ((state in ('downloaded','smtp_oversize') and not original)
+                    or (state=='pending' and original) or (removal and not original)):
                 continue
             if state=='expired' and original and not removal:
                 continue
@@ -276,8 +355,8 @@ def historical_candidates(db, cutoff, *, apply):
     join = ' LEFT JOIN media_cleanup c ON c.camera_uid=e.camera_uid AND c.itemid=e.itemid' if has_cleanup else ''
     age = ('((c.itemid IS NULL AND h.accepted<=?) OR c.removed_utc=0)'
            if has_cleanup else 'h.accepted<=?')
-    state = "e.state='sent_manual'" if apply else "e.state IN ('sent_manual','downloaded')"
-    return db.execute("""SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size
+    state = "e.state='sent_manual'" if apply else "e.state IN ('sent_manual','downloaded','smtp_oversize')"
+    query = ("""SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size,h.accepted AS order_at
         FROM events e JOIN downloads d USING(camera_uid,itemid)
         JOIN (SELECT camera_uid,itemid,MIN(et_utc) AS stamp,MAX(accepted_utc) AS accepted
               FROM historical_deliveries GROUP BY camera_uid,itemid
@@ -285,8 +364,8 @@ def historical_candidates(db, cutoff, *, apply):
               AND MIN(accepted_utc)>0) h
         ON h.camera_uid=e.camera_uid AND h.itemid=e.itemid AND h.stamp=e.et_utc"""
         + join + ' WHERE ' + state + ' AND ' + age
-        + no_receipt(db,'deliveries') + no_receipt(db,'delivery_routes')
-        + ' ORDER BY h.accepted,e.camera_uid,e.itemid',(cutoff,)).fetchall()
+        + no_receipt(db,'deliveries') + no_receipt(db,'delivery_routes'))
+    return (row[:-1] for row in ordered_pages(db, query, (cutoff,)))
 
 
 def cleanup(db, root, policy, now, *, apply=False, emit=print):
@@ -300,11 +379,11 @@ def cleanup(db, root, policy, now, *, apply=False, emit=print):
     cutoff = capture_cutoff(now, policy.automatic_days)
     pending_count = expire_pending(db, cutoff, apply=apply)
     emit(f'Retention: expired_pending={pending_count}; apply={apply}.')
-    rows = [(row, False) for row in candidates(db, now - policy.image_seconds)]
-    rows += [(row, False) for row in historical_candidates(db, now - policy.image_seconds, apply=apply)]
-    # Finish interrupted expired deletions and process expired unsent originals.
-    rows += [(row, True) for row in expired_candidates(db, cutoff)]
-    if not rows:
+    rows = chain(((row, False) for row in candidates(db, now - policy.image_seconds)),
+                 ((row, False) for row in historical_candidates(db, now - policy.image_seconds, apply=apply)),
+                 ((row, True) for row in expired_candidates(db, cutoff)))
+    first = next(rows, None)
+    if first is None:
         emit('Retention: eligible=0; removed=0; no file changes.')
         return 0, 0, 0
     root = Path(root).resolve(strict=True)
@@ -318,7 +397,7 @@ def cleanup(db, root, policy, now, *, apply=False, emit=print):
         root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         stack.callback(os.close, root_fd)
         safe_directory(root_fd)
-        for row, expire in rows:
+        for row, expire in chain((first,), rows):
             if count >= 100:
                 break
             try:
@@ -393,10 +472,9 @@ def prune_metadata(db, root, policy, now, *, apply=False, emit=print):
         with db:
             if apply:
                 db.execute('BEGIN IMMEDIATE')
-            groups = db.execute("""SELECT camera_uid,itemid,MIN(et_utc),MAX(et_utc),MAX(accepted_utc)
+            groups = ordered_pages(db, """SELECT camera_uid,itemid,MIN(et_utc),MAX(et_utc),MAX(accepted_utc) AS order_at
                 FROM historical_deliveries GROUP BY camera_uid,itemid
-                HAVING COUNT(*)=COUNT(accepted_utc) AND MIN(accepted_utc)>0
-                ORDER BY MAX(accepted_utc),camera_uid,itemid""").fetchall()
+                HAVING COUNT(*)=COUNT(accepted_utc) AND MIN(accepted_utc)>0""")
             for uid,ident,stamp,last_stamp,last_accept in groups:
                 if historical_retired+historical_compacted>=1000:
                     break
@@ -449,10 +527,9 @@ def prune_metadata(db, root, policy, now, *, apply=False, emit=print):
     with db:
         if apply:
             db.execute('BEGIN IMMEDIATE')
-        rows = db.execute("""SELECT camera_uid,itemid,et_utc,state,metadata_json FROM events
-            WHERE state IN ('sent','expired','sent_history')
-            ORDER BY et_utc,camera_uid,itemid""").fetchall()
-        for uid, ident, stamp, state, raw in rows:
+        rows = ordered_pages(db, """SELECT camera_uid,itemid,state,metadata_json,et_utc AS order_at FROM events
+            WHERE state IN ('sent','expired','sent_history')""")
+        for uid, ident, state, raw, stamp in rows:
             if compacted + retired + deleted >= 1000:
                 break
             if event_uncertain(db,uid,ident):
@@ -523,6 +600,8 @@ def main():
     parser.add_argument('--queue-db', type=Path, required=True)
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--apply', action='store_true', help='Actually remove eligible files')
+    parser.add_argument('--reconcile-originals', action='store_true',
+                        help='Preview safe requeue of missing or changed unsent originals; preserves files')
     args = parser.parse_args()
     try:
         with args.config.open('rb') as source:
@@ -530,6 +609,9 @@ def main():
         with batch_lock(args.queue_db), closing(sqlite3.connect(
                 args.queue_db.resolve().as_uri() + ('?mode=rw' if args.apply else '?mode=ro'), uri=True)) as db:
             now = int(time.time())
+            if args.reconcile_originals:
+                reconcile_originals(db, args.output_dir, now, apply=args.apply)
+                return 0
             _, _, skipped = cleanup(db, args.output_dir, policy, now, apply=args.apply)
             prune_metadata(db, args.output_dir, policy, now, apply=args.apply)
             _, attempt_skipped = cleanup_attempts(db, args.output_dir, now, policy.incomplete_days,

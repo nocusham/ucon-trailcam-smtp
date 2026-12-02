@@ -4,7 +4,7 @@ from ucon_trailcam_smtp.safe_diagnostics import error_fields
 
 
 async def run_cycle(profiles, *, cloud, devices, download, deliver, alerts,
-                    download_enabled, emit=print):
+                    download_enabled, relay_uids=None, emit=print):
     """Cloud failures never prevent delivery of already verified originals.
 
     A relay may only be opened after this cycle's successful cloud check,
@@ -20,8 +20,11 @@ async def run_cycle(profiles, *, cloud, devices, download, deliver, alerts,
         emit(f'Cloud cycle stopped; stage=cloud_cycle {error_fields(exc)}.')
         status = 'error'
     failed |= status != 'ok'
-    if download_enabled and status == 'ok':
+    if download_enabled and status in ('ok', 'partial'):
+        eligible = relay_uids() if relay_uids is not None else None
         for p in profiles:
+            if eligible is not None and p.uid not in eligible:
+                continue
             try:
                 failed |= bool(download(p, devices()))
             except sqlite3.Error:

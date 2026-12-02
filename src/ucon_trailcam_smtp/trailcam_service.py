@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 import tomllib
-from contextlib import closing
+from contextlib import closing, ExitStack
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
@@ -19,6 +19,7 @@ from ucon_trailcam_smtp.service_download import plan_download, effective_batch_l
 from ucon_trailcam_smtp.media_retention import parse_retention, cleanup, capture_cutoff, prune_metadata
 from ucon_trailcam_smtp.download_attempts import cleanup_attempts
 from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval
+from ucon_trailcam_smtp.maintenance_guard import MaintenanceBlocked, require_startable
 
 
 def download_one(db, args, profile, devices, policy, settings, *, automatic_days=90):
@@ -27,7 +28,7 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
     from ucon_trailcam_smtp.queue_download import load_rows, download_batch
     from ucon_trailcam_smtp.h4_events import list_events_staged
     from ucon_trailcam_smtp.h4_download import download_photo
-    from ucon_trailcam_smtp.cloud_image import validate_image
+    from ucon_trailcam_smtp.cloud_image import validate_original
     now = int(time.time())
     uid = profile.uid
     threshold = settings.threshold('camera')
@@ -58,7 +59,7 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
             missing = download_batch(session, args.queue_db, uid, rows, begin, end,
                                      events, args.output_dir, limit,
                                      partial(download_photo, require_native_filename=True),
-                                     validate_image, retry_ids=ids, on_failure=failed)
+                                     validate_original, retry_ids=ids, on_failure=failed)
         return int(bool(missing))
     except TimeoutError:
         if listing:
@@ -76,18 +77,20 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
 
 
 async def run(args):
+    require_startable(args.config, args.queue_db)
     import httpx
-    from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch
+    from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch, warn_plaintext
     from ucon_trailcam_smtp.cloud_api import ApiError, discover_devices, list_devices, list_cloud_events
     from ucon_trailcam_smtp.event_queue import open_queue, ingest_events
     from ucon_trailcam_smtp.queue_download import batch_lock
-    from ucon_trailcam_smtp.mail_message import load_image, build_message, send_message
+    from ucon_trailcam_smtp.mail_message import load_original, build_message, send_message
     from ucon_trailcam_smtp.ucon_auth import read_credentials
     if version('p4p-camera-sdk') != '0.1.16':
         raise ValueError('Pinned SDK required')
     profiles = [p for p in load_profiles(args.config) if p.enabled]
     if not profiles:
         raise ValueError('No enabled cameras')
+    warn_plaintext(profiles)
     settings = load_alerts(args.config)
     with args.config.open('rb') as source:
         raw = tomllib.load(source)
@@ -97,9 +100,9 @@ async def run(args):
     if args.cleanup and not retention.enabled:
         raise ValueError('--cleanup conflicts with legacy retention.enabled=false')
     cleanup_enabled = retention.enabled and (args.send or args.cleanup)
-    with closing(open_queue(args.queue_db)):
-        pass
-    with batch_lock(args.queue_db), closing(open_queue(args.queue_db)) as db:
+    with batch_lock(args.queue_db, create=True), ExitStack() as stack:
+        require_startable(args.config, args.queue_db)
+        db = stack.enter_context(closing(open_queue(args.queue_db)))
         init_intake(db, [p.uid for p in profiles], int(time.time()))
         init_telemetry(db)
         init_retry(db)
@@ -107,8 +110,11 @@ async def run(args):
             resume_login(db)
         cameras = {p.uid: p.name for p in profiles}
         def on_devices(devices, now, covered):
+            selected = {device['device_uid']: device for device in devices}
             for p in profiles:
-                device, = [d for d in devices if isinstance(d, dict) and d.get('device_uid') == p.uid]
+                device = selected.get(p.uid)
+                if device is None:
+                    continue
                 photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
                                     "AND json_extract(metadata_json,'$.type')=1", (p.uid, now)).fetchone()
                 status = record_snapshot(db, p.uid, device, now, enabled=p.inactivity_warning,
@@ -124,7 +130,7 @@ async def run(args):
             now = int(time.time())
             return route_batch(db, selected, capture_cutoff(now, retention.automatic_days), now + 1,
                                send_enabled=args.send,
-                               load_image=load_image, build_message=build_message, send_message=send_message,
+                               load_image=load_original, build_message=build_message, send_message=send_message,
                                pacer=pacer if args.send else None)
         def alarms(status):
             nonlocal priority_pending
@@ -133,7 +139,7 @@ async def run(args):
             # Photo fallback remains observation-only until completeness is verified.
             capable = {uid for uid, in db.execute("SELECT camera_uid FROM camera_telemetry WHERE source='cloud_activity'")}
             enabled = {p.uid for p in profiles if p.inactivity_warning} & capable
-            scopes = fresh_scopes(db, enabled, now) if status == 'ok' else set()
+            scopes = fresh_scopes(db, enabled & intake.ready_uids, now) if status in ('ok','partial') else set()
             if not args.send_alerts:
                 count = len(due_notices(db, settings, now, cameras, inactivity_scopes=scopes))
                 print(f'Alarm preview: due={count}; no alarm SMTP.')
@@ -181,6 +187,7 @@ async def run(args):
                     next_cleanup = time.monotonic() + 3600
                 failed += await run_cycle(profiles, cloud=lambda: intake.cycle(int(time.time())),
                                           devices=lambda: intake.session[1],
+                                          relay_uids=lambda: intake.ready_uids,
                                           download=lambda p,d: download_one(db,args,p,d,policy,settings,
                                                                           automatic_days=retention.automatic_days),
                                           deliver=deliver, alerts=alarms, download_enabled=args.download)
@@ -200,7 +207,7 @@ def main(argv=None):
         from ucon_trailcam_smtp.history_resolve import main as resolve_main
         return resolve_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog='Use history --help for historical events; resolve --help for offline historical SMTP resolution.')
+                                     epilog='Use history --help for historical events; resolve --help for offline SMTP resolution.')
     parser.add_argument('--config', required=True, type=Path)
     parser.add_argument('--queue-db', required=True, type=Path)
     parser.add_argument('--output-dir', type=Path, default=Path('media/service'))
@@ -237,6 +244,10 @@ def main(argv=None):
                 return asyncio.run(run(args))
             except KeyboardInterrupt:
                 return 130
+            except MaintenanceBlocked:
+                print('Service start blocked by interrupted maintenance. Verify the previous program with --recover.',
+                      file=sys.stderr)
+                return 1
             except Exception as exc:
                 print(f'Service stopped; {error_fields(exc)}.')
                 return 1

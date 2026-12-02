@@ -161,14 +161,14 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.resolve('accepted')
         before = self.root/'before-cleanup'
         self.assertEqual(create_backup(self.config,self.state,before),{'downloaded':1})
-        self.assertEqual(check_backup_schema(before),{'schema_contract':1,'tables':8})
+        self.assertEqual(check_backup_schema(before),{'schema_contract':1,'tables':9})
         self.clean(self.now+DAY)
         self.assertFalse(path.exists())
         backup = self.root/'backup'
         self.assertEqual(create_backup(self.config,self.state,backup),{'sent_manual':1})
         manifest = verify_backup(backup)
         self.assertNotIn('state/media/external.jpg',manifest['files'])
-        self.assertEqual(check_backup_schema(backup),{'schema_contract':1,'tables':9})
+        self.assertEqual(check_backup_schema(backup),{'schema_contract':1,'tables':10})
         with closing(sqlite3.connect(backup/'state/events.sqlite3')) as snapshot:
             self.assertEqual(snapshot.execute('SELECT accepted_utc FROM historical_deliveries').fetchone(),
                              (self.now,))
@@ -181,11 +181,25 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.resolve('not-submitted')
         backup = self.root/'backup'
         self.assertEqual(create_backup(self.config,self.state,backup),{'downloaded':1})
-        self.assertEqual(check_backup_schema(backup),{'schema_contract':1,'tables':8})
+        self.assertEqual(check_backup_schema(backup),{'schema_contract':1,'tables':9})
         self.assertEqual((backup/'state/media'/path.relative_to(self.media)).read_bytes(),b'original')
         with closing(sqlite3.connect(backup/'state/events.sqlite3')) as snapshot:
             self.assertEqual(snapshot.execute('SELECT count(*) FROM historical_deliveries').fetchone(),(0,))
+            self.assertEqual(snapshot.execute('SELECT decision FROM delivery_resolutions').fetchone(),
+                             ('not-submitted',))
         self.assertTrue(path.exists() and self.export.exists())
+
+    def test_smtp_size_hold_protects_original_and_allows_verified_backup(self):
+        _, path = self.add('large', self.stamp, 'downloaded')
+        with self.db:
+            self.db.execute("UPDATE events SET state='smtp_oversize' WHERE itemid='large'")
+        self.clean(self.now + 400 * DAY)
+        self.prune(self.now + 400 * DAY)
+        self.assertEqual(self.states(), {'large':'smtp_oversize'})
+        self.assertEqual(path.read_bytes(), b'original')
+        backup = self.root/'backup'
+        self.assertEqual(create_backup(self.config,self.state,backup), {'smtp_oversize':1})
+        check_backup_schema(backup)
 
     def test_resolved_resend_keeps_original_automatic_acceptance(self):
         rec,path = self.add('sent',self.stamp,'sent')

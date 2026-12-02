@@ -6,7 +6,10 @@ from unittest.mock import patch
 
 import httpx
 from PIL import Image
-from ucon_trailcam_smtp.cloud_image import ImageError, checked_url, public_address, select_latest, fetch_image, validate_image
+from ucon_trailcam_smtp.cloud_image import (
+    FORMATS, ImageError, checked_url, fetch_image, public_address, select_latest,
+    validate_image, validate_original,
+)
 
 
 def fixture(fmt='JPEG'):
@@ -42,14 +45,23 @@ class CloudImageTests(unittest.IsolatedAsyncioTestCase):
             select_latest(items + [items[2]], 'own')
 
     def test_actual_image_decode(self):
-        self.assertEqual(validate_image(fixture()), ('jpg', 12, 8))
-        self.assertEqual(validate_image(fixture('PNG')), ('png', 12, 8))
+        for fmt, extension in FORMATS.items():
+            with self.subTest(format=fmt):
+                self.assertEqual(validate_image(fixture(fmt)), (extension, 12, 8))
         for bad in (b'<html>error</html>', bytes.fromhex('ffd8ffe00002ffd9'), fixture()[:100]):
             with self.assertRaises(ImageError):
                 validate_image(bad)
         with patch('ucon_trailcam_smtp.cloud_image.MAX_PIXELS', 10):
             with self.assertRaises(ImageError):
                 validate_image(fixture())
+
+    def test_jpeg_only_sends_no_other_format_to_pillow(self):
+        with patch.object(Image, 'open', wraps=Image.open) as open_image:
+            self.assertEqual(validate_original(fixture()), ('jpg', 12, 8))
+            self.assertEqual([call.kwargs['formats'] for call in open_image.call_args_list],
+                             [('JPEG',), ('JPEG',)])
+        with self.assertRaises(ImageError):
+            validate_original(fixture('PNG'))
 
     async def test_http_download_valid_content_and_no_overwrite(self):
         item = {'et_utc': 2, 'img_url': 'http://new.example.invalid/a?sig=a%2B'}

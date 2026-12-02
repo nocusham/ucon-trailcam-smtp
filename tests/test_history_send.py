@@ -33,11 +33,14 @@ class HistorySendTests(unittest.TestCase):
         self.send=Mock()
         self.sleeps=0
 
-    def add(self,ident,stamp,state='pending'):
+    def add(self,ident,stamp,state='pending',*,padding=0):
         folder=self.root/ident
         folder.mkdir()
         path=folder/'original.jpg'
         Image.new('RGB',(12,8)).save(path,'JPEG')
+        if padding:
+            with path.open('ab') as out:
+                out.write(bytes(padding))
         data=path.read_bytes()
         meta=dict(itemid=ident,et_utc=stamp,type=1)
         if state!='unknown_history':
@@ -117,6 +120,16 @@ class HistorySendTests(unittest.TestCase):
         self.send.assert_called_once()
         self.assertEqual(len(list(self.send.call_args.args[0].iter_attachments())),2)
         self.assertEqual(self.db.execute('SELECT count(DISTINCT message_id) FROM historical_deliveries').fetchone(),(1,))
+
+    def test_historical_size_hold_continues_and_retains_export(self):
+        from dataclasses import replace
+        self.profile=replace(self.profile,mode='grouped',max_message_bytes=1800)
+        held=self.add('a',100,'smtp_oversize',padding=5000)
+        self.add('b',200)
+        self.assertEqual(self.run_send(),1)
+        self.send.assert_called_once()
+        self.assertEqual(self.db.execute('SELECT itemid FROM historical_deliveries').fetchall(), [('b',)])
+        self.assertGreater(held.stat().st_size, 5000)
 
     def test_preflight_password_and_original_uncertain(self):
         with self.assertRaises(ValueError):

@@ -7,12 +7,13 @@ if [[ "$(id -u)" == 0 ]]; then
     exit 1
 fi
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/python [--rollback-rotation|--uninstall]}"
+REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/python [mode [old-sha new-sha]]}"
 MODE="${2:-}"
-[[ "$#" -le 2 && ( -z "$MODE" || "$MODE" == --rollback-rotation || "$MODE" == --uninstall ) ]]
+[[ ( "$#" -le 2 || "$#" == 4 ) && ( -z "$MODE" || "$MODE" == --rollback-rotation || "$MODE" == --uninstall || "$MODE" == --recover ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
-OLD=842a90dc63a52c968fce8cf0d44377e50a521d22
-NEW=6f4a6b7d129905bf842abc11c88653b959a50fa6
+OLD="${3:-842a90dc63a52c968fce8cf0d44377e50a521d22}"
+NEW="${4:-6f4a6b7d129905bf842abc11c88653b959a50fa6}"
+[[ "$OLD" =~ ^[0-9a-f]{40}$ && "$NEW" =~ ^[0-9a-f]{40}$ && "$OLD" != "$NEW" ]]
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-update-check.XXXXXXXX")"
 WORK="$(cd -- "$WORK" && pwd -P)"
 finish() {
@@ -75,6 +76,46 @@ echo "=== Simulate one later SMTP acceptance (SQLite only) ==="
     "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" later "$TARGET"
 )
 sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" "$TARGET/data/events.sqlite3.lock" "$TARGET/media/first.jpg" "$TARGET/media/second.jpg" > "$WORK/before-apply.sha256"
+if [[ "$MODE" == --recover ]]; then
+    echo "=== Interrupt an actual program exchange after rebuilding its venv ==="
+    status=0
+    "$REF_PY" -I -B - "$MAINT" "$TARGET" "$GROUP" <<'PY' || status=$?
+import os
+from pathlib import Path
+import signal
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from deploy.install import build_runtime
+from deploy.update_apply import apply
+
+def interrupt(root, work, *, runner):
+    build_runtime(root, work, runner=runner)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+apply(Path(sys.argv[2]), Path(sys.argv[3]), builder=interrupt)
+PY
+    [[ "$status" == 137 && -f "$TARGET/.maintenance-in-progress" && ! -e "$TARGET/install-info.json" ]]
+    "$PY" -I -B - "$TARGET" <<'PY'
+from pathlib import Path
+import sys
+from ucon_trailcam_smtp.maintenance_guard import MaintenanceBlocked, require_startable
+root = Path(sys.argv[1])
+try:
+    require_startable(root/'config/config.toml', root/'data/events.sqlite3')
+except MaintenanceBlocked:
+    print('Interrupted installation blocked before opening the worker queue.')
+else:
+    raise SystemExit('Missing startup interlock')
+PY
+    PYTHON="$REF_PY" bash "$MAINT/update.sh" --recover --directory "$TARGET" --prepared "$GROUP"
+    [[ ! -e "$TARGET/.maintenance-in-progress" && -f "$GROUP/failed.json" ]]
+    sha256sum -c "$WORK/before-apply.sha256"
+    cmp "$WORK/old.zip" "$TARGET/artifacts/current.zip"
+    "$PY" -I -m pip --isolated check
+    echo "Interrupted exchange and verified recovery passed. Latest SMTP and media evidence retained."
+    exit 0
+fi
 echo "=== Apply actual candidate at original path ==="
 PYTHON="$REF_PY" bash "$MAINT/update.sh" --apply --directory "$TARGET" --prepared "$GROUP"
 sha256sum -c "$WORK/before-apply.sha256"

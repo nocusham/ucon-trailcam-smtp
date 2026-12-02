@@ -25,7 +25,7 @@ Each camera entry requires a `[cameras.smtp]` table, including when disabled. A 
 | Key | Type | Default or requirement | Values and effect |
 | --- | --- | --- | --- |
 | `host` | String | Required | Host name or IP without URL scheme, using ASCII letters, digits, dots, colons or hyphens. |
-| `security` | String | `"starttls"` | `"starttls"`, `"tls"` or `"none"`. Use certificate-verified TLS for private data. `none` leaves both image and authentication traffic unencrypted. |
+| `security` | String | `"starttls"` | `"starttls"`, `"tls"` or explicit `"none"`. Private SMTP credentials require certificate-verified TLS. `none` is available for unauthenticated relays and the published Revierwelt account and matching recipient route. |
 | `port` | Integer | 587 for STARTTLS, 465 for TLS, 25 for `none` | 1–65535. |
 | `from`, `to` | String | Required | One bare address per field. |
 | `username` | String | Empty | When set, requires exactly one password source. Leave all three authentication fields empty or absent for unauthenticated SMTP. |
@@ -33,8 +33,11 @@ Each camera entry requires a `[cameras.smtp]` table, including when disabled. A 
 | `password` | String | Empty | Literal exception for the documented public Revierwelt credential only, restricted to its SMTP host and recipient domain. |
 | `mode` | String | `"single"` | `"single"` sends one image. `"grouped"` groups images for one camera. Revierwelt requires single-image mode and distinct recipient addresses across profiles. |
 | `limit` | Integer | `3` | 1–10 eligible originals per SMTP selection. In grouped mode this caps images per message. Paced single-image dispatch sends at most one per call. |
+| `max_message_bytes` | Integer | `24117248` (23 MiB) | Positive limit for the full SMTP message with MIME encoding. A lower size advertised by the server also applies. Originals have a separate 16 MiB file limit. |
 
-The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. The audit found differing byte limits in the transfer and SMTP reader. [Image size limit](ARCHITECTURE.md#failures-and-review-limits)
+The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. Choose a lower `max_message_bytes` when a receiving mailbox has a smaller known limit. [Size holds and sending](SERVICE.md#delivery-and-retry)
+
+An enabled unencrypted camera route produces a warning at worker startup. Revierwelt documents port 5025 for camera SMTP. Fex gives port 5465 for encryption in the forum. The TLS mode and server behavior require separate verification before configuring that port. [Revierwelt instructions](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [Fex's forum post](https://forum.wildundhund.de/posts/5562371/)
 
 ## Alarms and telemetry
 

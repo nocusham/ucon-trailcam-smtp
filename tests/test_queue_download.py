@@ -7,6 +7,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PIL import Image
 from io import BytesIO
@@ -123,3 +124,16 @@ class BatchTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db:
             attempt, = db.execute('SELECT path FROM download_attempts').fetchone()
             self.assertTrue(Path(attempt).is_dir())
+
+    def test_interrupted_directory_sync_keeps_registered_attempt_without_receipt(self):
+        with patch('ucon_trailcam_smtp.queue_download.sync_directories',
+                   side_effect=OSError('fixture interrupted before durable directory entry')):
+            with self.assertRaises(OSError):
+                self.run_batch(limit=1)
+        self.assertEqual(self.states(), ['pending'] * 3)
+        with closing(sqlite3.connect(self.db)) as db:
+            attempt, = db.execute('SELECT path FROM download_attempts').fetchone()
+            self.assertTrue((Path(attempt) / 'original.jpg').is_file())
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='downloads'").fetchone())
+        self.assertEqual(self.run_batch(limit=1), 0)
+        self.assertEqual(self.states(), ['downloaded', 'pending', 'pending'])

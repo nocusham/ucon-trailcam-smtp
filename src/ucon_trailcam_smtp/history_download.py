@@ -9,13 +9,10 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from ucon_trailcam_smtp.cloud_image import validate_image
+from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES, validate_original
 from ucon_trailcam_smtp.event_match import match_events
 from ucon_trailcam_smtp.service_download import validate_batch_limit, WINDOW_SECONDS
 from ucon_trailcam_smtp.history_receipts import observations, event_uncertain
-
-MAX_BYTES = 16 * 1024 * 1024
-
 
 def one(db, table, columns, uid, ident):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
@@ -33,12 +30,10 @@ def read_original(path):
         info = os.fstat(source.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
             raise ValueError('Unsafe original file')
-        data = source.read(MAX_BYTES+1)
-    if len(data)>MAX_BYTES:
+        data = source.read(MAX_ORIGINAL_BYTES + 1)
+    if len(data) > MAX_ORIGINAL_BYTES:
         raise ValueError('Original exceeds size limit')
-    ext,w,h = validate_image(data)
-    if ext!='jpg':
-        raise ValueError('Original is not JPEG')
+    _,w,h = validate_original(data)
     return data, (hashlib.sha256(data).hexdigest(),len(data),w,h)
 
 
@@ -46,7 +41,7 @@ def local_original(db, uid, ident, stamp, state):
     receipt = one(db,'downloads','sd_time,path,sha256,size,width,height',uid,ident)
     removed = one(db,'media_cleanup','removed_utc,size',uid,ident)
     if receipt is None:
-        if removed is not None or state in ('downloaded','sent'):
+        if removed is not None or state in ('downloaded','sent','smtp_oversize'):
             raise ValueError('Missing original receipt')
         return None
     sd,raw,*details = receipt

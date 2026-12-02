@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 
 from deploy.install import copy_verified, write_private
+from deploy.maintenance import require_idle
 from deploy.release_bundle import WHEEL, verify_bundle
 from deploy.state_backup import BackupError, directory, installation_destination
 from deploy.systemd_unit import installation, private
@@ -98,6 +99,18 @@ def save_program(root, destination, *, bundle=None):
         os.umask(previous_umask)
 
 
+def inspect_fresh(root):
+    """Verify the complete installation before a side-by-side first-start update."""
+    root = installation(root, os.geteuid())
+    require_idle(root)
+    _, info = read_info(root/'install-info.json')
+    private(root/'artifacts', os.geteuid(), directory=True, modes=(0o700,))
+    check_artifact(root/'artifacts/current.zip', info)
+    if any(any((root / name).iterdir()) for name in ('data', 'media', 'logs', 'backups')):
+        raise BackupError('Installation contains state or remnants. Use ordinary maintenance or inspect it.')
+    return info
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     sub = parser.add_subparsers(dest='command',required=True)
@@ -107,10 +120,16 @@ def main(argv=None):
     save.add_argument('--bundle',type=Path,help='Exact original ZIP for older installations')
     verify = sub.add_parser('verify')
     verify.add_argument('--backup',required=True,type=Path)
+    fresh = sub.add_parser('inspect-fresh', help='Verify an installed program with empty runtime directories')
+    fresh.add_argument('--directory', required=True, type=Path)
     args = parser.parse_args(argv)
     if os.geteuid() == 0:
         parser.error('Run as the non-root installation owner')
     try:
+        if args.command == 'inspect-fresh':
+            info = inspect_fresh(args.directory)
+            print(f'Complete fresh installation verified: {info["source_commit"]}. Use a new target for the update.')
+            return 0
         info = (save_program(args.directory,args.destination,bundle=args.bundle)
                 if args.command == 'save' else verify_program(args.backup))
     except (OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile) as exc:

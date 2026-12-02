@@ -12,6 +12,11 @@ import re
 import stat
 import sys
 
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from deploy.maintenance import MARKER, PENDING
+
 
 def safe_path(value):
     path = Path(value).expanduser().absolute()
@@ -100,6 +105,9 @@ def render(directory, mode, *, user=None, download=False, send=False, send_alert
         '# Development template; review before installing. No automatic activation.\n'
         '[Unit]\nDescription=Ucon trail camera SMTP bridge\n'
         + ordering +
+        f'ConditionPathExists=!{root/MARKER}\n'
+        f'ConditionPathExists=!{root/PENDING}\n'
+        f'ConditionPathExists={root/"install-info.json"}\n'
         'StartLimitIntervalSec=600\nStartLimitBurst=3\n'
         '\n[Service]\nType=simple\n' + account_line +
         f'WorkingDirectory={root}\n'

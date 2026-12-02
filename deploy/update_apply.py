@@ -1,8 +1,7 @@
 """Apply a prepared development update, with all writers stopped.
 
-Never start the service. No state restore or migration. A killed
-process or power loss requires manual inspection; do not start an interrupted
-installation. All maintenance must be serialized by the operator.
+Never start the service or restore an older runtime database. Interrupted
+program exchanges leave the startup interlock until verified recovery.
 """
 import argparse
 import datetime as dt
@@ -22,6 +21,7 @@ if __package__ in (None, ''):
 
 from deploy.install import (build_runtime, copy_verified, run_command,
                             write_private, REQUIREMENTS, VERSION)
+from deploy import maintenance
 from deploy.program_backup import read_info, check_artifact, verify_program
 from deploy.release_bundle import WHEEL
 from deploy.state_backup import BackupError, locked_installation_backup, verify_backup
@@ -50,7 +50,35 @@ def read_prepared(group, root):
 def publish(path, data):
     pending = path.with_name('.'+path.name+'.pending')
     write_private(pending,(json.dumps(data,sort_keys=True,indent=2)+'\n').encode())
+    maintenance.sync_path(pending)
     os.replace(pending,path)
+    maintenance.sync_path(path.parent)
+
+
+def restore_previous(root, group, previous):
+    """Restore only program paths. Repeating after an interrupted rename is safe."""
+    marker, venv, artifact = root/'install-info.json', root/'.venv', root/'artifacts/current.zip'
+    old_marker, old_venv = group/'previous-install-info.json', group/'previous-venv'
+    old_artifact = group/'previous-bundle.zip'
+    if maintenance.present(old_artifact):
+        check_artifact(old_artifact, previous)
+        os.replace(old_artifact, artifact)
+    if maintenance.present(old_venv):
+        private(old_venv, os.geteuid(), directory=True, modes=(0o700,))
+        if maintenance.present(venv):
+            failed = group/'failed-venv'
+            if maintenance.present(failed):
+                raise BackupError('Multiple program remnants; preserve for inspection')
+            venv.rename(failed)
+        old_venv.rename(venv)
+    if maintenance.present(old_marker):
+        if read_info(old_marker)[1] != previous:
+            raise BackupError('Previous program marker changed')
+        os.replace(old_marker, marker)
+    installation(root, os.geteuid())
+    if read_info(marker)[1] != previous:
+        raise BackupError('Restored program marker mismatch')
+    check_artifact(artifact, previous)
 
 
 def apply(root, group, *, builder=build_runtime, runner=run_command):
@@ -59,6 +87,7 @@ def apply(root, group, *, builder=build_runtime, runner=run_command):
     if sys.platform != 'linux' or sys.version_info < (3,12):
         raise BackupError('Linux and Python 3.12 or newer required')
     root = installation(root,os.geteuid())
+    maintenance.require_idle(root)
     # The maintenance interpreter must survive temporarily moving .venv.
     if Path(sys.prefix).absolute().is_relative_to(root):
         raise BackupError('Use a maintenance interpreter outside the installation')
@@ -107,6 +136,7 @@ def apply(root, group, *, builder=build_runtime, runner=run_command):
             # Reacquire lock and take a fresh snapshot; later receipts are never rewound.
             with locked_installation_backup(root,group/'apply-state',
                                             include_media=prepared['media_included']) as counts:
+                maintenance.require_idle(root)
                 if read_info(root/'install-info.json')[1] != previous:
                     raise BackupError('Current program changed before apply')
                 check_artifact(root/'artifacts/current.zip',previous)
@@ -123,7 +153,10 @@ def apply(root, group, *, builder=build_runtime, runner=run_command):
                 write_private(group/'next-bundle.zip',snapshot.read_bytes())
                 write_private(group/'next-install-info.json',
                               (json.dumps(updated,sort_keys=True,indent=2)+'\n').encode())
+                maintenance.sync_path(group/'next-bundle.zip')
+                maintenance.sync_path(group/'next-install-info.json')
                 publish(group/'applying.json',dict(result,status='applying'))
+                maintenance.begin(root, group)
                 marker, venv, artifact = (root/'install-info.json',root/'.venv',
                                           root/'artifacts/current.zip')
                 old_marker = group/'previous-install-info.json'
@@ -144,28 +177,14 @@ def apply(root, group, *, builder=build_runtime, runner=run_command):
                     check_artifact(artifact,updated)
                     publish(group/'applied.json',result)
                 except BaseException:
-                    # Only move our program paths. Never restore config/DB/media.
-                    # If restoration itself fails, applying.json remains for inspection.
-                    if old_marker.exists():
-                        marker.unlink(missing_ok=True)
-                    if old_artifact.exists():
-                        artifact.unlink(missing_ok=True)
-                        old_artifact.rename(artifact)
-                    if old_venv.exists():
-                        if venv.exists() or venv.is_symlink():
-                            venv.rename(group/'failed-venv')
-                        old_venv.rename(venv)
-                    if old_marker.exists():
-                        old_marker.rename(marker)
+                    restore_previous(root, group, previous)
                     # A signal may arrive immediately after the success marker rename.
                     # Never leave a success marker for a restored old program.
                     (group/'applied.json').unlink(missing_ok=True)
-                    installation(root,os.geteuid())
-                    if read_info(marker)[1] != previous:
-                        raise BackupError('Restored program marker mismatch')
-                    check_artifact(artifact,previous)
                     publish(group/'failed.json',dict(result,status='previous-program-restored'))
+                    maintenance.finish(root, group)
                     raise
+                maintenance.finish(root, group)
                 # Rotation is post-commit, under the same queue lock. A
                 # maintenance failure must never revert a successful update.
                 try:

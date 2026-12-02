@@ -35,8 +35,12 @@ def poll_relay(session, decode, timeout):
             break
         try:
             session.sock.settimeout(min(0.05, remaining))
-            packet, _ = session.sock.recvfrom(65535)
+            packet, peer = session.sock.recvfrom(65535)
         except socket.timeout:
+            continue
+        # SDK 0.1.16 uses the negotiated endpoint for the lifetime of a
+        # session. A new endpoint is selected during a fresh connection.
+        if peer != session.relay_addr:
             continue
         plain = decode(packet)
         if len(plain) < 16 or struct.unpack_from('<I', plain, 8)[0] != 0x0042140A:

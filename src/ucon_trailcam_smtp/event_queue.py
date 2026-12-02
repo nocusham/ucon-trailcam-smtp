@@ -74,3 +74,14 @@ def ingest_events(path, uid, items):
         pending = db.execute("SELECT count(*) FROM events WHERE camera_uid=? AND state='pending'",
                              (uid,)).fetchone()[0]
     return added, known, rejected, pending
+
+
+def ingest_diagnostic_events(path, uid, items):
+    """Cooperate with runtime and maintenance even on a legacy test path."""
+    from ucon_trailcam_smtp.maintenance_guard import require_startable
+    from ucon_trailcam_smtp.queue_download import batch_lock
+
+    require_startable(None, path)
+    with batch_lock(path, create=True):
+        require_startable(None, path)
+        return ingest_events(path, uid, items)

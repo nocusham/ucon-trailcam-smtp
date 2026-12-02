@@ -10,5 +10,5 @@ idna==3.20
 kcp==0.1.6
 p4p-camera-sdk==0.1.16
 packaging==26.4
-Pillow==12.3.0
+Pillow==13.0.0
 typing_extensions==4.16.0

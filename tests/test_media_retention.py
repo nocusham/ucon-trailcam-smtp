@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from ucon_trailcam_smtp.media_retention import Retention, parse_retention, cleanup
+from ucon_trailcam_smtp.media_retention import Retention, parse_retention, cleanup, reconcile_originals
 
 
 class RetentionTests(unittest.TestCase):
@@ -46,6 +46,26 @@ class RetentionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cleanup(self.db, self.root, Retention(False), self.now, apply=True)
 
+    def test_reconcile_only_unsent_originals_and_preserve_remaining_bytes(self):
+        missing = self.add('missing', 'downloaded')
+        damaged = self.add('changed', 'downloaded')
+        accepted = self.add('accepted')
+        missing.unlink()
+        damaged.write_bytes(b'partial fixture')
+        accepted.unlink()
+        with self.db:
+            self.db.execute("DELETE FROM deliveries WHERE itemid IN ('missing','changed')")
+        self.assertEqual(reconcile_originals(self.db, self.root, self.now, emit=lambda _: None), 2)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM downloads').fetchone(), (3,))
+        self.assertEqual(reconcile_originals(self.db, self.root, self.now, apply=True, emit=lambda _: None), 2)
+        self.assertEqual(damaged.read_bytes(), b'partial fixture')
+        self.assertEqual(dict(self.db.execute('SELECT itemid,state FROM events')),
+                         {'missing':'pending', 'changed':'pending', 'accepted':'sent'})
+        self.assertEqual(dict(self.db.execute('SELECT itemid,reason FROM original_repairs')),
+                         {'missing':'missing', 'changed':'content_changed'})
+        self.assertEqual(self.db.execute('SELECT itemid,accepted_utc FROM deliveries').fetchall(),
+                         [('accepted', 100)])
+
     def test_automatic_age_configuration(self):
         from ucon_trailcam_smtp.media_retention import capture_cutoff
         self.assertEqual(parse_retention(None).automatic_days, 90)
@@ -75,6 +95,23 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(self.run_cleanup(True), (1, size, 0))
         self.assertFalse(old.exists())
         self.assertTrue(new.exists())
+
+    def test_same_device_bind_mount_is_not_removed(self):
+        from unittest.mock import patch
+        path = self.add('old')
+        def mount(fd):
+            return 2 if Path(os.readlink(f'/proc/self/fd/{fd}')) == path.parent else 1
+        with patch('ucon_trailcam_smtp.media_mounts.mount_id', side_effect=mount):
+            self.assertEqual(self.run_cleanup(True), (0,0,1))
+        self.assertEqual(path.read_bytes(), b'original test bytes')
+
+    def test_retention_reaches_valid_original_after_multiple_pages_of_missing_files(self):
+        for i in range(130):
+            self.add(f'missing-{i:03d}').unlink()
+        latest = self.add('valid')
+        size = latest.stat().st_size
+        self.assertEqual(self.run_cleanup(True), (1,size,130))
+        self.assertFalse(latest.exists())
 
     def test_interrupted_after_unlink_reconciled_without_guessing(self):
         from unittest.mock import patch

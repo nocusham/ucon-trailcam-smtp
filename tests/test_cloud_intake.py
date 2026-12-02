@@ -73,14 +73,56 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.worker.cycle(1060), 'ok')
         self.assertEqual(self.calls, [('a', 1000, 1060)])
 
+    async def test_missing_camera_keeps_healthy_cursor_and_recovers_on_refresh(self):
+        init_intake(self.db, ['b'], 1000)
+        self.worker.uids = ('b', 'a')
+        async def refresh(_):
+            return [{'device_uid':'a'}, {'device_uid':'b'}]
+        self.worker.refresh_devices = refresh
+        self.assertEqual(await self.worker.cycle(1060), 'partial')
+        self.assertEqual(self.worker.ready_uids, {'a'})
+        self.assertEqual(self.calls, [('a', 1000, 1060)])
+        self.assertEqual(dict(self.db.execute('SELECT camera_uid,last_end FROM cloud_cursors')),
+                         {'a':1060,'b':1000})
+        self.assertEqual(await self.worker.cycle(1960), 'ok')
+        self.assertEqual(self.worker.ready_uids, {'a','b'})
+
+    async def test_per_camera_api_failure_and_account_authentication_failure(self):
+        init_intake(self.db, ['b'], 1000)
+        self.worker.uids = ('a', 'b')
+        self.worker.session = ({}, [{'device_uid':'a'}, {'device_uid':'b'}])
+        query = self.worker.query
+        status = 503
+        async def selective(headers, uid, begin, end):
+            if uid == 'b':
+                raise ApiError('fixture', stage='cloud event list', http_status=status)
+            return await query(headers, uid, begin, end)
+        self.worker.query = selective
+        self.assertEqual(await self.worker.cycle(1060), 'partial')
+        self.assertEqual(self.worker.ready_uids, {'a'})
+        status = 401
+        self.assertEqual(await self.worker.cycle(1120), 'error')
+        self.assertFalse(self.worker.ready_uids)
+        self.assertIsNone(self.worker.session)
+
     async def test_restart_overlap_and_bounded_catchup(self):
         await self.worker.cycle(1600)
         self.restart()
         await self.worker.cycle(10000)
-        self.assertEqual(self.calls[-1], ('a', 1300, 5200))
+        self.assertEqual(self.calls[-1], ('a', 1000, 5200))
         await self.worker.cycle(10060)
-        self.assertEqual(self.calls[-1], ('a', 4900, 8800))
+        self.assertEqual(self.calls[-1], ('a', 4300, 8800))
         self.assertEqual(self.logins, 2)
+
+    async def test_recent_recheck_recovers_late_items_and_deduplicates_after_restart(self):
+        for now in range(1060, 1420, 60):
+            self.assertEqual(await self.worker.cycle(now), 'ok')
+        self.items = [{'uid':'a','et_utc':1001,'itemid':'late','type':1}]
+        self.assertEqual(await self.worker.cycle(1420), 'ok')
+        self.assertEqual(self.db.execute('SELECT itemid FROM events').fetchall(), [('late',)])
+        self.restart()
+        self.assertEqual(await self.worker.cycle(1480), 'ok')
+        self.assertEqual(self.db.execute('SELECT itemid FROM events').fetchall(), [('late',)])
 
     async def test_expired_backlog_skipped_without_advancing_failed_cursor(self):
         now = 1000 + 100 * 86400

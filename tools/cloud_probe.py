@@ -13,7 +13,7 @@ import httpx
 from ucon_trailcam_smtp.ucon_auth import read_credentials
 from ucon_trailcam_smtp.cloud_image import ImageError, reference_scheme, select_latest, fetch_image
 from ucon_trailcam_smtp.event_metadata import select_event, save_metadata
-from ucon_trailcam_smtp.event_queue import ingest_events, QueueError
+from ucon_trailcam_smtp.event_queue import ingest_diagnostic_events, QueueError
 from ucon_trailcam_smtp.cloud_watch import watch
 from ucon_trailcam_smtp.camera_selection import profile_uid
 # Re-export the original API helpers for legacy diagnostic callers.
@@ -26,7 +26,7 @@ async def query_events(client, account, password, index, begin, end, *, schema=F
     result = await list_cloud_events(client, headers, uid, begin, end)
     items = result['items']
     if queue_db is not None:
-        added, known, rejected, pending = ingest_events(queue_db, uid, items)
+        added, known, rejected, pending = ingest_diagnostic_events(queue_db, uid, items)
         print(f'Queue: new={added}, known={known}, rejected={rejected}, pending={pending}')
     if schema:
         print_event_schema(result, uid)

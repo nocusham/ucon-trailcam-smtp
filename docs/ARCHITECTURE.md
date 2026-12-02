@@ -34,7 +34,7 @@ The worker uses UTC epoch seconds for persistent event and retry timestamps. `sm
 | Retry and original evidence | `download_retries`, `download_attempts`, `downloads`, `media_cleanup` |
 | Route and delivery evidence | `deliveries`, `delivery_routes`, `historical_deliveries`, `delivery_resolutions`, `smtp_retries`, `smtp_pacing`, `smtp_size_limits` |
 
-Some tables are initialized on first use. [Schema compatibility](../deploy/schema_compatibility.py) enumerates the required and optional catalog for verified maintenance. The database lock is advisory. It coordinates cooperating commands on the same queue, including the service and installed backup. Use detached test queues for the [legacy diagnostics](../tools/README.md), which include a cloud writer outside that lock.
+Some tables are initialized on first use. [Schema compatibility](../deploy/schema_compatibility.py) enumerates the required and optional catalog for verified maintenance. The advisory lock coordinates writers on the same queue, including the service, installed backup and legacy cloud diagnostics. Use detached test queues for [diagnostics](../tools/README.md).
 
 ## Failures and review limits
 

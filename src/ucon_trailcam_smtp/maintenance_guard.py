@@ -10,6 +10,8 @@ class MaintenanceBlocked(ValueError):
 def require_startable(config, queue):
     roots = set()
     for path, directory in ((config, 'config'), (queue, 'data')):
+        if path is None:
+            continue
         parent = Path(path).resolve().parent
         if parent.name == directory:
             roots.add(parent.parent)

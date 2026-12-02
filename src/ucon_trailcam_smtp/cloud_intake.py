@@ -4,13 +4,14 @@ import asyncio
 import datetime as dt
 import time
 import tomllib
-from contextlib import closing
+from contextlib import closing, ExitStack
 from pathlib import Path
 
 from ucon_trailcam_smtp.health_alerts import init_health, observe
 from ucon_trailcam_smtp.safe_diagnostics import cloud_fields, error_fields
 from ucon_trailcam_smtp.camera_telemetry import REFRESH_SECONDS, init_telemetry, record_snapshot, record_history, prune_history
 from ucon_trailcam_smtp.media_retention import capture_cutoff, parse_retention
+from ucon_trailcam_smtp.maintenance_guard import require_startable
 
 
 MAX_STEP = 3600
@@ -183,6 +184,7 @@ class Intake:
 
 
 async def run(args):
+    require_startable(args.config, args.queue_db)
     import httpx
     from ucon_trailcam_smtp.camera_smtp import load_profiles
     from ucon_trailcam_smtp.cloud_api import ApiError, discover_devices, list_cloud_events, list_devices
@@ -194,10 +196,9 @@ async def run(args):
         raise ValueError('No enabled cameras')
     with args.config.open('rb') as source:
         retention = parse_retention(tomllib.load(source).get('retention'))
-    # Create privately before locking; do not promote historical queues.
-    with closing(open_queue(args.queue_db)):
-        pass
-    with batch_lock(args.queue_db), closing(open_queue(args.queue_db)) as db:
+    with batch_lock(args.queue_db, create=True), ExitStack() as stack:
+        require_startable(args.config, args.queue_db)
+        db = stack.enter_context(closing(open_queue(args.queue_db)))
         init_intake(db, [p.uid for p in profiles], int(time.time()))
         init_telemetry(db)
         if args.resume_login:

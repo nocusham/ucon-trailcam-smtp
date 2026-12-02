@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from PIL import Image
 from ucon_trailcam_smtp.cloud_image import ImageError
-from ucon_trailcam_smtp.mail_message import load_image, build_message, send_message
+from ucon_trailcam_smtp.mail_message import load_image, load_original, build_message, send_message
 
 
 class SmtpProbeTests(unittest.TestCase):
@@ -18,6 +18,8 @@ class SmtpProbeTests(unittest.TestCase):
             self.assertEqual(attachment.get_content_type(), 'image/png')
             self.assertEqual(attachment.get_filename(), 'photo.bin')
             self.assertEqual(attachment.get_payload(decode=True), path.read_bytes())
+            with self.assertRaises(ImageError):
+                load_original(path)
             path.write_bytes(b'<html>not an image</html>')
             with self.assertRaises(ImageError):
                 load_image(path)

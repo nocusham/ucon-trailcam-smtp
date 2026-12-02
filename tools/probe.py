@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from ucon_trailcam_smtp.h4_events import list_events_staged
 from ucon_trailcam_smtp.event_match import queued_times, match_events
 from ucon_trailcam_smtp.queue_download import batch_lock, load_rows, eligible, check_existing, download_batch
-from ucon_trailcam_smtp.cloud_image import validate_image
+from ucon_trailcam_smtp.cloud_image import validate_original
 from ucon_trailcam_smtp.h4_download import download_photo, MAX_SIZE
 from ucon_trailcam_smtp.sdk_relay import DiagnosticRelay, relay_compat
 from pathlib import Path
@@ -164,7 +164,7 @@ def main():
             resources.enter_context(batch_lock(args.download_queue))
             batch_begin, batch_end = begin, end
             batch_rows = load_rows(args.download_queue, device.device_uid, begin, end)
-            check_existing(args.download_queue, device.device_uid, batch_rows, begin, end, validate_image)
+            check_existing(args.download_queue, device.device_uid, batch_rows, begin, end, validate_original)
             pending = sum(eligible(row, begin, end) for row in batch_rows)
             print(f'Batch pending eligible originals: {pending}; limit={args.batch_limit}')
             if args.retry_due:
@@ -226,7 +226,7 @@ def main():
                                                            device.device_uid, batch_rows,
                                                            batch_begin, batch_end, events,
                                                            args.output_dir, args.batch_limit,
-                                                           download_photo, validate_image,
+                                                           download_photo, validate_original,
                                                            retry_ids=retry_ids, on_failure=on_failure)
                         elif args.download_photo:
                             stage = 'experimental JPEG download'

@@ -27,7 +27,7 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
     from ucon_trailcam_smtp.queue_download import load_rows, download_batch
     from ucon_trailcam_smtp.h4_events import list_events_staged
     from ucon_trailcam_smtp.h4_download import download_photo
-    from ucon_trailcam_smtp.cloud_image import validate_image
+    from ucon_trailcam_smtp.cloud_image import validate_original
     now = int(time.time())
     uid = profile.uid
     threshold = settings.threshold('camera')
@@ -58,7 +58,7 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
             missing = download_batch(session, args.queue_db, uid, rows, begin, end,
                                      events, args.output_dir, limit,
                                      partial(download_photo, require_native_filename=True),
-                                     validate_image, retry_ids=ids, on_failure=failed)
+                                     validate_original, retry_ids=ids, on_failure=failed)
         return int(bool(missing))
     except TimeoutError:
         if listing:
@@ -81,7 +81,7 @@ async def run(args):
     from ucon_trailcam_smtp.cloud_api import ApiError, discover_devices, list_devices, list_cloud_events
     from ucon_trailcam_smtp.event_queue import open_queue, ingest_events
     from ucon_trailcam_smtp.queue_download import batch_lock
-    from ucon_trailcam_smtp.mail_message import load_image, build_message, send_message
+    from ucon_trailcam_smtp.mail_message import load_original, build_message, send_message
     from ucon_trailcam_smtp.ucon_auth import read_credentials
     if version('p4p-camera-sdk') != '0.1.16':
         raise ValueError('Pinned SDK required')
@@ -124,7 +124,7 @@ async def run(args):
             now = int(time.time())
             return route_batch(db, selected, capture_cutoff(now, retention.automatic_days), now + 1,
                                send_enabled=args.send,
-                               load_image=load_image, build_message=build_message, send_message=send_message,
+                               load_image=load_original, build_message=build_message, send_message=send_message,
                                pacer=pacer if args.send else None)
         def alarms(status):
             nonlocal priority_pending

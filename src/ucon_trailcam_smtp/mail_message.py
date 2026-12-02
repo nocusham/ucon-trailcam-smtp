@@ -2,7 +2,7 @@
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
-from ucon_trailcam_smtp.cloud_image import ImageError, MAX_IMAGE_BYTES, validate_image
+from ucon_trailcam_smtp.cloud_image import ImageError, MAX_IMAGE_BYTES, validate_image, validate_original
 from ucon_trailcam_smtp.event_metadata import metadata_text
 from ucon_trailcam_smtp.smtp_transport import transmit
 
@@ -10,13 +10,17 @@ MIME_SUBTYPE = {'jpg': 'jpeg', 'png': 'png', 'webp': 'webp', 'gif': 'gif',
                 'bmp': 'bmp', 'tiff': 'tiff'}
 
 
-def load_image(path):
+def load_image(path, *, validate=validate_image):
     with path.open('rb') as source:
         data = source.read(MAX_IMAGE_BYTES + 1)
     if len(data) > MAX_IMAGE_BYTES:
         raise ImageError('Image size limit exceeded')
-    ext, width, height = validate_image(data)
+    ext, width, height = validate(data)
     return data, ext, width, height, path.name
+
+
+def load_original(path):
+    return load_image(path, validate=validate_original)
 
 
 def build_message(sender, recipient, image, event=None):

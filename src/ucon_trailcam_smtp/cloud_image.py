@@ -80,25 +80,30 @@ def select_latest(items, uid):
     return candidates[0]
 
 
-def validate_image(data):
+def validate_image(data, *, formats=tuple(FORMATS)):
     """Verify structure and fully decode a bounded single-frame raster image."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('error', Image.DecompressionBombWarning)
-            with Image.open(BytesIO(data)) as im:
+            with Image.open(BytesIO(data), formats=formats) as im:
                 fmt, (width, height) = im.format, im.size
-                if fmt not in FORMATS or width * height > MAX_PIXELS:
+                if fmt not in formats or width * height > MAX_PIXELS:
                     raise ImageError('Cloud image: unsupported format or pixel limit exceeded')
                 if getattr(im, 'n_frames', 1) != 1:
                     raise ImageError('Cloud image: multi-frame image not supported')
                 im.verify()
-            with Image.open(BytesIO(data)) as im:
+            with Image.open(BytesIO(data), formats=formats) as im:
                 im.load()
         return FORMATS[fmt], width, height
     except ImageError:
         raise
     except Exception:
         raise ImageError('Cloud image: invalid or incomplete image') from None
+
+
+def validate_original(data):
+    """SD-card originals use the JPEG decoder only."""
+    return validate_image(data, formats=('JPEG',))
 
 
 async def fetch_image(client, item, output_dir):

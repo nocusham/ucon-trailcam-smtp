@@ -9,7 +9,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from ucon_trailcam_smtp.cloud_image import validate_image
+from ucon_trailcam_smtp.cloud_image import validate_original
 from ucon_trailcam_smtp.event_match import match_events
 from ucon_trailcam_smtp.service_download import validate_batch_limit, WINDOW_SECONDS
 from ucon_trailcam_smtp.history_receipts import observations, event_uncertain
@@ -36,9 +36,7 @@ def read_original(path):
         data = source.read(MAX_BYTES+1)
     if len(data)>MAX_BYTES:
         raise ValueError('Original exceeds size limit')
-    ext,w,h = validate_image(data)
-    if ext!='jpg':
-        raise ValueError('Original is not JPEG')
+    _,w,h = validate_original(data)
     return data, (hashlib.sha256(data).hexdigest(),len(data),w,h)
 
 

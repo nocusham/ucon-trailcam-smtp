@@ -199,7 +199,7 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
 
 def main():
     from ucon_trailcam_smtp.queue_download import batch_lock
-    from ucon_trailcam_smtp.mail_message import load_image, build_message, send_message
+    from ucon_trailcam_smtp.mail_message import load_original, build_message, send_message
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True, type=Path)
     parser.add_argument('--queue-db', required=True, type=Path)
@@ -229,7 +229,7 @@ def main():
             if not args.send:
                 print('Validation only; no SMTP or state changes.')
             return route_batch(db, profiles, begin, end, preview_sent=args.preview_sent,
-                               send_enabled=args.send, load_image=load_image,
+                               send_enabled=args.send, load_image=load_original,
                                build_message=build_message, send_message=send_message,
                                pacer=Pacer(db, interval) if args.send else None)
     except (Exception, KeyboardInterrupt) as exc:

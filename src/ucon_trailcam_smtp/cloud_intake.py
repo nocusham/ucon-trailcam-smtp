@@ -14,7 +14,9 @@ from ucon_trailcam_smtp.media_retention import capture_cutoff, parse_retention
 
 
 MAX_STEP = 3600
-OVERLAP = 300
+# Recheck recent windows for delayed visibility. The provider's completeness
+# and pagination contract is still unverified.
+OVERLAP = 15 * 60
 
 
 def init_intake(db, uids, now):

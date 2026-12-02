@@ -16,6 +16,10 @@ SCHEMA_VERSION = 1
 REQUIRED = frozenset(('events', 'cloud_runtime', 'cloud_cursors',
                       'health_incidents', 'camera_telemetry', 'download_retries'))
 DDL = {
+    'alert_deliveries': """CREATE TABLE IF NOT EXISTS alert_deliveries (
+            category TEXT NOT NULL, scope TEXT NOT NULL, first_failure INTEGER NOT NULL,
+            started_utc INTEGER NOT NULL, recovered_utc INTEGER, message_id TEXT NOT NULL,
+            outcome TEXT NOT NULL, PRIMARY KEY(category,scope,first_failure,started_utc,message_id))""",
     'camera_telemetry': """CREATE TABLE IF NOT EXISTS camera_telemetry (
             camera_uid TEXT PRIMARY KEY, observed_utc INTEGER NOT NULL,
             latest_active_utc INTEGER, activity_field_seen INTEGER NOT NULL,

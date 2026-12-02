@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
-from ucon_trailcam_smtp.smtp_transport import smtp_failure_fields
+from ucon_trailcam_smtp.smtp_retry import table_exists
+from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, definitely_rejected, smtp_failure_fields
 
 
 @dataclass(frozen=True)
@@ -146,13 +147,23 @@ def due_notices(db, settings, now, cameras, *, inactivity_scopes=()):
     rows = db.execute('SELECT category,scope,first_failure,last_failure,failures,code,blocked,'
                       'recovered_at,last_attempt,last_notice FROM health_incidents ORDER BY first_failure,category,scope')
     result = []
+    has_delivery_evidence = table_exists(db, 'alert_deliveries')
     for cat, scope, first, last, count, code, blocked, recovery, attempt, notice in rows:
         if cat in ('camera', 'inactivity') and scope not in cameras:
             continue
         if cat == 'inactivity' and scope not in inactivity_scopes:
             continue
-        if attempt is not None and now - attempt < settings.retry_minutes * 60:
-            continue
+        if attempt is not None and (recovery is not None or notice is None or attempt > notice):
+            evidence = db.execute('SELECT outcome FROM alert_deliveries WHERE category=? AND scope=? '
+                                  'AND first_failure=? AND started_utc=? AND recovered_utc IS ? '
+                                  'ORDER BY message_id DESC LIMIT 1',
+                                  (cat, scope, first, attempt, recovery)).fetchone() if has_delivery_evidence else None
+            if evidence == ('not_submitted',):
+                if now - attempt < settings.retry_minutes * 60:
+                    continue
+            elif recovery is not None or now - attempt < settings.repeat_hours * 3600:
+                # This includes a pre-upgrade attempt whose outcome was not recorded.
+                continue
         if recovery is not None:
             if not settings.recovery or notice is None:
                 continue
@@ -206,16 +217,32 @@ def dispatch_due(db, settings, now, cameras, send, *, emit=print, inactivity_sco
         if pacer is not None and not pacer.reserve():
             emit('SMTP interval not elapsed; alarm deferred.')
             break
+        message = build_alert(settings, n)
+        message_id = str(message['Message-ID'])
         with db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('''CREATE TABLE IF NOT EXISTS alert_deliveries (
+            category TEXT NOT NULL, scope TEXT NOT NULL, first_failure INTEGER NOT NULL,
+            started_utc INTEGER NOT NULL, recovered_utc INTEGER, message_id TEXT NOT NULL,
+            outcome TEXT NOT NULL, PRIMARY KEY(category,scope,first_failure,started_utc,message_id))''')
             db.execute('UPDATE health_incidents SET last_attempt=? WHERE category=? AND scope=?',
                        (now, n.category, n.scope))
+            db.execute("INSERT INTO alert_deliveries VALUES (?,?,?,?,?,?,'uncertain')",
+                       (n.category, n.scope, n.first_failure, now, n.recovered_at, message_id))
+        key = (n.category, n.scope, n.first_failure, now, message_id)
         try:
-            send(build_alert(settings, n))
+            send(message)
         except Exception as exc:
             failed += 1
-            emit(f'Alert SMTP failed; {smtp_failure_fields(exc)}; retry throttled')
+            if definitely_rejected(exc):
+                with db:
+                    record_outcome(db, key, 'not_submitted')
+                emit(f'Alert SMTP not accepted; {smtp_failure_fields(exc)}; retry throttled.')
+            else:
+                emit(f'Alert SMTP outcome uncertain; {smtp_failure_fields(exc)}; regular notice schedule applies.')
             continue
         with db:
+            record_outcome(db, key, 'accepted')
             if n.recovered_at is not None:
                 db.execute('DELETE FROM health_incidents WHERE category=? AND scope=?', (n.category, n.scope))
             else:
@@ -225,13 +252,24 @@ def dispatch_due(db, settings, now, cameras, send, *, emit=print, inactivity_sco
     return accepted, failed
 
 
+def record_outcome(db, key, outcome):
+    updated = db.execute('UPDATE alert_deliveries SET outcome=? WHERE category=? AND scope=? '
+                         "AND first_failure=? AND started_utc=? AND message_id=? AND outcome='uncertain'",
+                         (outcome, *key))
+    if updated.rowcount != 1:
+        raise ValueError('Alert delivery evidence changed before completion')
+
+
 def smtp_sender(settings, environ=None):
     from ucon_trailcam_smtp.local_credentials import read_secret_values
     from ucon_trailcam_smtp.mail_message import send_message
-    values = read_secret_values() if environ is None else environ
+    try:
+        values = read_secret_values() if environ is None else environ
+    except (OSError, ValueError):
+        raise SafeSMTPFailure('Alert credentials unavailable', stage='auth') from None
     password = values.get(settings.password_env) if settings.username else None
     if settings.username and not password:
-        raise ValueError('Missing alert SMTP password')
+        raise SafeSMTPFailure('Missing alert SMTP password', stage='auth')
     return lambda msg: send_message(msg, settings.host, settings.port, settings.security,
                                     settings.username or None, password)
 

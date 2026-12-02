@@ -10,7 +10,7 @@ Device-list refreshes populate battery, signal, online, activity and charging ob
 
 ## Delivery evidence
 
-An alert attempt is persisted for retry throttling. An ambiguous SMTP result can lead to another alert attempt after the cooldown, since alert incidents do not use the image Message-ID resolution workflow. Phase A verified this with synthetic acknowledgments. Use the [release roadmap](RELEASE_ROADMAP.md#phase-a-findings) to track the open semantics decision.
+Each alarm attempt records its Message-ID before SMTP. Proven setup failures use `retry_minutes`. If SMTP acceptance is unclear, a new scheduled notice can follow after `repeat_hours` while the incident persists. An ambiguous recovery notice stays recorded and is sent only once. An upgrade treats older recorded attempts without an outcome as uncertain. See [settings](CONFIGURATION.md#alarms-and-telemetry).
 
 The checkout command below lists the manual test interface. Calling it with configuration alone validates alert settings without mail. Adding `--send-test` can submit one actual message through an enabled alert route and requires deliberate authorization. It makes no camera or cloud requests.
 

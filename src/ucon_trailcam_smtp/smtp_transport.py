@@ -24,6 +24,16 @@ class SMTPSizeLimit(SafeSMTPFailure):
         self.limit = limit
 
 
+def definitely_rejected(exc):
+    if isinstance(exc, SafeSMTPFailure):
+        return True
+    if isinstance(exc, (smtplib.SMTPSenderRefused, smtplib.SMTPDataError)):
+        return 400 <= exc.smtp_code <= 599
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return bool(exc.recipients) and all(400 <= code <= 599 for code, _ in exc.recipients.values())
+    return False
+
+
 def smtp_failure_fields(exc):
     if isinstance(exc, SafeSMTPFailure):
         return (f'stage={allowed(exc.diagnostic_stage, SMTP_STAGES)} '

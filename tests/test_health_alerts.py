@@ -1,3 +1,4 @@
+import smtplib
 import sqlite3
 import tempfile
 import unittest
@@ -80,11 +81,48 @@ class HealthAlertTests(unittest.TestCase):
 
     def test_failed_alarm_retry_throttled(self):
         self.check('login', 'ucon', 0, code=20005, blocked=True)
-        self.send.side_effect = TimeoutError
+        self.send.side_effect = smtplib.SMTPDataError(451, b'fixture rejection')
         self.assertEqual(self.dispatch(900), (0, 1))
         self.assertEqual(self.dispatch(4499), (0, 0))
         self.send.side_effect = None
         self.assertEqual(self.dispatch(4500), (1, 0))
+
+    def test_uncertain_alarm_waits_for_regular_repeat_across_restart(self):
+        self.check('login', 'ucon', 0, code=20005, blocked=True)
+        self.send.side_effect = TimeoutError
+        self.assertEqual(self.dispatch(900), (0, 1))
+        original = str(self.send.call_args.args[0]['Message-ID'])
+        self.db.close()
+        self.db = sqlite3.connect(self.path)
+        self.send.side_effect = None
+        self.assertEqual(self.dispatch(4500), (0, 0))
+        self.assertEqual(self.dispatch(900 + 86400), (1, 0))
+        self.assertNotEqual(str(self.send.call_args.args[0]['Message-ID']), original)
+        self.assertEqual(self.db.execute('SELECT outcome FROM alert_deliveries ORDER BY started_utc').fetchall(),
+                         [('uncertain',),('accepted',)])
+
+    def test_uncertain_recovery_is_not_sent_again(self):
+        self.check('login', 'ucon', 0, code=20005, blocked=True)
+        self.assertEqual(self.dispatch(900), (1, 0))
+        self.check('login', 'ucon', 900, healthy=True)
+        self.send.side_effect = TimeoutError
+        self.assertEqual(self.dispatch(900), (0, 1))
+        self.db.close()
+        self.db = sqlite3.connect(self.path)
+        self.send.side_effect = None
+        self.assertEqual(self.dispatch(900 + 2 * 86400), (0, 0))
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_commit_failure_after_acceptance_keeps_uncertain_attempt(self):
+        self.check('login', 'ucon', 0, code=20005, blocked=True)
+        def accepted(_):
+            self.db.execute("""CREATE TRIGGER fixture_fail BEFORE UPDATE OF outcome ON alert_deliveries
+                    BEGIN SELECT RAISE(ABORT, 'fixture commit failure'); END""")
+        self.send.side_effect = accepted
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.dispatch(900)
+        self.assertEqual(self.db.execute('SELECT outcome FROM alert_deliveries').fetchall(), [('uncertain',)])
+        self.assertEqual(self.dispatch(4500), (0, 0))
 
     def test_shared_pacer_defers_without_marking_alarm_attempt(self):
         from ucon_trailcam_smtp.smtp_pacing import Pacer, NANOSECONDS

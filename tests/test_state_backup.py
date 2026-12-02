@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from deploy.state_backup import BackupError, create_backup, verify_backup, rehearse
 
@@ -65,6 +66,21 @@ class StateBackupTests(unittest.TestCase):
         self.assertEqual(self.db.read_bytes(), before)
         self.assertEqual((self.backup / 'config/.env').stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.backup / 'state/media/image.jpg').read_bytes(), self.original.read_bytes())
+
+    def test_backup_accepts_dedicated_mount_and_rejects_nested_mount(self):
+        nested = self.media / 'external'
+        nested.mkdir(mode=0o700)
+        foreign = nested / 'photo.jpg'
+        foreign.write_bytes(b'foreign fixture')
+        foreign.chmod(0o600)
+        with patch('deploy.state_backup.mount_paths', return_value={self.media, nested}):
+            with self.assertRaisesRegex(BackupError, 'Nested mount'):
+                self.create()
+        self.assertFalse(self.backup.exists())
+        self.assertEqual(foreign.read_bytes(), b'foreign fixture')
+        with patch('deploy.state_backup.mount_paths', return_value={self.media}):
+            self.assertEqual(self.create(), {'pending':1,'sent':1})
+        self.assertEqual(foreign.read_bytes(), b'foreign fixture')
 
     def test_wal_committed_rows_are_in_snapshot(self):
         with closing(sqlite3.connect(self.db)) as db:

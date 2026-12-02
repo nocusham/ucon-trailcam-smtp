@@ -76,6 +76,15 @@ class AttemptTests(unittest.TestCase):
         self.assertEqual(self.cleanup(),(0,0))
         self.assertTrue(a.exists())
 
+    def test_nested_mount_does_not_remove_registered_file(self):
+        from unittest.mock import patch
+        attempt = self.add('mounted')
+        def mount(fd):
+            return 2 if Path(os.readlink(f'/proc/self/fd/{fd}')) == attempt else 1
+        with patch('ucon_trailcam_smtp.media_mounts.mount_id', side_effect=mount):
+            self.assertEqual(self.cleanup(), (0,1))
+        self.assertEqual((attempt/'photo.jpg').read_bytes(), b'partial')
+
     def test_committed_and_uncertain_protected(self):
         a = self.add('committed')
         b = self.add('uncertain')

@@ -10,6 +10,7 @@ import time
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
+from ucon_trailcam_smtp.media_mounts import require_same_mount
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 from ucon_trailcam_smtp.history_receipts import exclusion, event_uncertain
 
@@ -186,9 +187,11 @@ def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
         key_fd = os.open(key, directory_flags, dir_fd=root_fd)
         stack.callback(os.close, key_fd)
         safe_directory(key_fd)
+        require_same_mount(root_fd, key_fd)
         attempt_fd = os.open(rel.parts[1], directory_flags, dir_fd=key_fd)
         stack.callback(os.close, attempt_fd)
         safe_directory(attempt_fd)
+        require_same_mount(root_fd, attempt_fd)
         try:
             fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=attempt_fd)
         except FileNotFoundError:
@@ -205,6 +208,7 @@ def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                         or info.st_nlink != 1):
                     raise ValueError('Unexpected original file identity')
+                require_same_mount(root_fd, source.fileno())
                 if info.st_size != size:
                     raise OriginalMismatch('Original differs from receipt')
                 data = source.read(size+1)

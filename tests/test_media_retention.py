@@ -96,6 +96,15 @@ class RetentionTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(new.exists())
 
+    def test_same_device_bind_mount_is_not_removed(self):
+        from unittest.mock import patch
+        path = self.add('old')
+        def mount(fd):
+            return 2 if Path(os.readlink(f'/proc/self/fd/{fd}')) == path.parent else 1
+        with patch('ucon_trailcam_smtp.media_mounts.mount_id', side_effect=mount):
+            self.assertEqual(self.run_cleanup(True), (0,0,1))
+        self.assertEqual(path.read_bytes(), b'original test bytes')
+
     def test_interrupted_after_unlink_reconciled_without_guessing(self):
         from unittest.mock import patch
         path = self.add('old')

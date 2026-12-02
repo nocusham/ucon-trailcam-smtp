@@ -17,7 +17,7 @@ import zipfile
 
 from deploy.install import write_private
 from deploy.program_backup import read_info, verify_program
-from deploy.state_backup import BackupError, verify_backup
+from deploy.state_backup import BackupError, mount_paths, verify_backup
 from deploy.systemd_unit import private
 
 KEEP = 3
@@ -42,15 +42,6 @@ def timestamp(value):
     if parsed.tzinfo is None or parsed.utcoffset() != dt.timedelta(0):
         raise BackupError('Expected UTC update timestamp')
     return parsed
-
-
-def mount_paths():
-    # Linux mountinfo includes same-device bind mounts, unlike ismount().
-    paths = set()
-    for line in Path('/proc/self/mountinfo').read_text().splitlines():
-        fields = line.split()
-        paths.add(Path(re.sub(r'\\([0-7]{3})',lambda m: chr(int(m[1],8)),fields[4])))
-    return paths
 
 
 def tree_digest(group):

@@ -9,6 +9,7 @@ import time
 from contextlib import closing, ExitStack
 from pathlib import Path
 
+from ucon_trailcam_smtp.media_mounts import require_same_mount
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 
 
@@ -43,12 +44,14 @@ def remove_attempt(root, root_fd, raw, uid, ident, cutoff, *, apply):
             return True
         stack.callback(os.close, key_fd)
         safe_directory(key_fd)
+        require_same_mount(root_fd, key_fd)
         try:
             attempt_fd = os.open(rel.parts[1], flags, dir_fd=key_fd)
         except FileNotFoundError:
             return True
         stack.callback(os.close, attempt_fd)
         safe_directory(attempt_fd)
+        require_same_mount(root_fd, attempt_fd)
         if os.fstat(attempt_fd).st_mtime > cutoff:
             return False
         names = os.listdir(attempt_fd)
@@ -62,6 +65,14 @@ def remove_attempt(root, root_fd, raw, uid, ident, cutoff, *, apply):
                 raise ValueError('Unexpected incomplete file identity')
             if info.st_mtime > cutoff:
                 return False
+            file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=attempt_fd)
+            try:
+                opened = os.fstat(file_fd)
+                if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                    raise ValueError('Incomplete file changed during inspection')
+                require_same_mount(root_fd, file_fd)
+            finally:
+                os.close(file_fd)
             if apply:
                 current = os.stat(name, dir_fd=attempt_fd, follow_symlinks=False)
                 if (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != (

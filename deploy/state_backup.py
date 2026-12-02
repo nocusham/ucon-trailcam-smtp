@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import stat
@@ -19,6 +20,17 @@ import sys
 
 class BackupError(ValueError):
     pass
+
+
+def mount_paths():
+    # mountinfo includes same-device bind mounts.
+    return {Path(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), line.split()[4]))
+            for line in Path('/proc/self/mountinfo').read_text().splitlines()}
+
+
+def check_tree_mounts(root):
+    if any(path != root and path.is_relative_to(root) for path in mount_paths()):
+        raise BackupError('Nested mount in backup or media tree')
 
 
 def directory(path):
@@ -84,13 +96,23 @@ def copy_file(source, target):
 
 
 def copy_tree(source, target):
-    directory(source)
-    target.mkdir(mode=0o700)
-    for item in sorted(source.iterdir()):
-        if item.is_dir() and not item.is_symlink():
-            copy_tree(item, target / item.name)
-        else:
-            copy_file(item, target / item.name)
+    source = directory(source)
+    check_tree_mounts(source)
+    root_device = source.stat().st_dev
+
+    def walk(folder, dest):
+        directory(folder)
+        dest.mkdir(mode=0o700)
+        for item in sorted(folder.iterdir()):
+            info = item.lstat()
+            if info.st_dev != root_device:
+                raise BackupError('Backup or media path crosses a filesystem boundary')
+            if stat.S_ISDIR(info.st_mode):
+                walk(item, dest / item.name)
+            else:
+                copy_file(item, dest / item.name)
+
+    walk(source, target)
 
 
 def read_db(path):
@@ -109,12 +131,16 @@ def snapshot(source, target):
 
 
 def inventory(root):
+    check_tree_mounts(root)
+    root_device = root.stat().st_dev
     result = {}
     def walk(folder):
         directory(folder)
         if folder.stat().st_mode & 0o077:
             raise BackupError('Backup directory is not private')
         for path in sorted(folder.iterdir()):
+            if path.lstat().st_dev != root_device:
+                raise BackupError('Backup path crosses a filesystem boundary')
             rel = path.relative_to(root).as_posix()
             if path.is_dir() and not path.is_symlink():
                 walk(path)
@@ -129,6 +155,8 @@ def inventory(root):
 def check_state(db_path, media, original_media):
     """Validate receipts; media=None checks database consistency only."""
     regular(db_path)
+    if media is not None:
+        check_tree_mounts(media)
     with closing(read_db(db_path)) as db:
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise BackupError('SQLite integrity check failed')
@@ -209,6 +237,7 @@ def check_state(db_path, media, original_media):
 
 def verify_backup(root, *, allow_without_media=False):
     root = directory(root)
+    files = inventory(root)
     marker = root / 'manifest.json'
     if regular(marker).st_mode & 0o077:
         raise BackupError('Backup manifest is not private')
@@ -224,7 +253,6 @@ def verify_backup(root, *, allow_without_media=False):
             raise BackupError('Backup excludes media; explicit partial verification required')
     elif manifest['format'] != 1 or set(manifest) != {'format','original_media','event_counts','files'}:
         raise BackupError('Unsupported backup manifest')
-    files = inventory(root)
     if files != manifest.get('files'):
         raise BackupError('Backup inventory or digest mismatch')
     required = {'config/config.toml', 'config/.env', 'state/events.sqlite3'}
@@ -280,6 +308,7 @@ def _locked_backup(config, state, media, destination, *, require_schema=False, i
     db = state / 'events.sqlite3'
     regular(db)
     with queue_lock(db):
+        check_tree_mounts(media)
         destination.mkdir(mode=0o700)
         (destination / 'config').mkdir(mode=0o700)
         (destination / 'state').mkdir(mode=0o700)

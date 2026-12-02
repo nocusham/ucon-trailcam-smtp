@@ -31,6 +31,8 @@ bash deploy/check-package.sh "$REF_PY"
 bash deploy/check-install.sh "$REF_PY"
 ```
 
+For commit-bound dependency evidence, pass an absolute JSON output path as the second argument to `check-package.sh`. The check records the resolved source URLs and SHA-256 values, native wheel build evidence, target interpreter and platform, development bundle digest, and OSV results. Review a nonzero advisory result before release. The evidence describes the tested package inputs. It does not distribute dependency wheels.
+
 Use the verified install syntax below.
 
 ```sh

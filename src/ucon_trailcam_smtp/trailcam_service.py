@@ -109,8 +109,11 @@ async def run(args):
             resume_login(db)
         cameras = {p.uid: p.name for p in profiles}
         def on_devices(devices, now, covered):
+            selected = {device['device_uid']: device for device in devices}
             for p in profiles:
-                device, = [d for d in devices if isinstance(d, dict) and d.get('device_uid') == p.uid]
+                device = selected.get(p.uid)
+                if device is None:
+                    continue
                 photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
                                     "AND json_extract(metadata_json,'$.type')=1", (p.uid, now)).fetchone()
                 status = record_snapshot(db, p.uid, device, now, enabled=p.inactivity_warning,
@@ -135,7 +138,7 @@ async def run(args):
             # Photo fallback remains observation-only until completeness is verified.
             capable = {uid for uid, in db.execute("SELECT camera_uid FROM camera_telemetry WHERE source='cloud_activity'")}
             enabled = {p.uid for p in profiles if p.inactivity_warning} & capable
-            scopes = fresh_scopes(db, enabled, now) if status == 'ok' else set()
+            scopes = fresh_scopes(db, enabled & intake.ready_uids, now) if status in ('ok','partial') else set()
             if not args.send_alerts:
                 count = len(due_notices(db, settings, now, cameras, inactivity_scopes=scopes))
                 print(f'Alarm preview: due={count}; no alarm SMTP.')
@@ -183,6 +186,7 @@ async def run(args):
                     next_cleanup = time.monotonic() + 3600
                 failed += await run_cycle(profiles, cloud=lambda: intake.cycle(int(time.time())),
                                           devices=lambda: intake.session[1],
+                                          relay_uids=lambda: intake.ready_uids,
                                           download=lambda p,d: download_one(db,args,p,d,policy,settings,
                                                                           automatic_days=retention.automatic_days),
                                           deliver=deliver, alerts=alarms, download_enabled=args.download)

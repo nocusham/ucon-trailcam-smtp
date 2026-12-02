@@ -38,7 +38,7 @@ Some tables are initialized on first use. [Schema compatibility](../deploy/schem
 
 ## Failures and review limits
 
-- Cloud and SMTP setup retry scheduling are persisted. A failed cloud cycle skips Relay work, while already verified local originals may still be considered for SMTP. A missing or failed enabled camera can currently block shared cloud/relay work for other cameras.
+- Cloud and SMTP setup retry scheduling are persisted. An account-wide cloud failure skips relay work. A camera-specific cloud failure defers that camera's relay until a successful check. Already verified local originals can still be considered for SMTP.
 - The fixed intake overlap has no verified upstream completeness or pagination contract. A synthetic delayed-visibility case in Phase A was missed. Whether the provider exposes similar delays or truncation remains open.
 - A lost SMTP acknowledgment or a process/receipt failure can leave an attempt uncertain. Resolve the whole Message-ID against available evidence before retrying. SMTP acceptance remains external to SQLite.
 - Original JPEG transfer, verification and attachment accept up to 16 MiB. The distinct message limit is applied to serialized MIME. Grouping splits messages at the route limit. Individual size holds are excluded from automatic sending and age-based deletion of unsent originals.

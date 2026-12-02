@@ -71,6 +71,7 @@ class Intake:
         self.session = None
         self.refresh_devices, self.on_devices = refresh_devices, on_devices
         self.last_refresh = None
+        self.ready_uids = set()
         capture_cutoff(0, automatic_days)
         self.automatic_days = automatic_days
 
@@ -83,6 +84,7 @@ class Intake:
 
     async def cycle(self, now):
         db = self.db
+        self.ready_uids.clear()
         if login_blocked(db):
             self.emit('Login blocked (20005); correct credentials and explicitly resume. No cloud requests.')
             return 'blocked'
@@ -105,28 +107,30 @@ class Intake:
                 fresh_devices = True
             if not isinstance(devices, list):
                 raise self.api_error('device discovery: invalid list', stage='device discovery', diagnostic_kind='invalid_schema')
+            matches = {uid: [d for d in devices if isinstance(d, dict) and d.get('device_uid') == uid]
+                       for uid in self.uids}
+            selected = {uid: found[0] for uid, found in matches.items() if len(found) == 1}
+            if fresh_devices and selected:
+                record_history(db, selected, list(selected.values()), now)
+            last_camera_error = None
             for uid in self.uids:
-                if sum(isinstance(d, dict) and d.get('device_uid') == uid for d in devices) != 1:
-                    raise self.api_error('Configured camera missing or ambiguous', stage='device discovery', diagnostic_kind='camera_selection')
-            if fresh_devices:
-                record_history(db, self.uids, devices, now)
-            for uid in self.uids:
-                begin, end = window(db, uid, now, automatic_days=self.automatic_days)
-                if end <= begin:
-                    self.emit('Cloud intake baseline initialized; no elapsed interval yet.')
+                try:
+                    if uid not in selected:
+                        raise self.api_error('Configured camera missing or ambiguous', stage='device discovery',
+                                             diagnostic_kind='camera_selection')
+                    if await self.poll_camera(headers, uid, now):
+                        covered.add(uid)
+                except self.api_error as exc:
+                    if getattr(exc, 'http_status', None) == 401 or getattr(exc, 'stage', None) == 'login':
+                        raise
+                    last_camera_error = exc
+                    self.emit(f'Camera cloud check failed; {cloud_fields(exc)} cursor retained.')
                     continue
-                result = await self.query(headers, uid, begin, end)
-                items = photo_items(result['items'], uid, begin, end)
-                added, known, rejected, pending = self.store(uid, items)
-                if rejected:
-                    raise self.api_error('Cloud photo metadata rejected; cursor retained', stage='cloud event list', diagnostic_kind='metadata_rejected')
-                # Store commits first. If interrupted before cursor commit, overlap/dedup replay is safe.
-                with db:
-                    db.execute('UPDATE cloud_cursors SET last_end=? WHERE camera_uid=?', (end, uid))
-                if end == now:
-                    covered.add(uid)
-                self.emit(f'Cloud intake: new={added}, known={known}, pending={pending}, window={end-begin}s')
+                self.ready_uids.add(uid)
+            if last_camera_error is not None and not self.ready_uids:
+                raise last_camera_error
         except self.api_error as exc:
+            self.ready_uids.clear()
             stage = getattr(exc, 'stage', None)
             code = getattr(exc, 'api_code', None)
             if stage == 'login':
@@ -146,15 +150,34 @@ class Intake:
             return 'blocked' if blocked else 'error'
         if fresh_devices:
             if self.on_devices is not None:
-                self.on_devices(devices, now, covered)
+                matched = [device for uid, device in selected.items() if uid in self.ready_uids]
+                self.on_devices(matched, now, covered)
             self.last_refresh = now
-        observe(db, 'api', 'ucon', healthy=True, now=now)
+        observe(db, 'api', 'ucon', healthy=last_camera_error is None, now=now,
+                code=getattr(last_camera_error, 'api_code', None))
         with db:
             db.execute('UPDATE cloud_runtime SET failures=0,next_due=0 WHERE id=1')
         if prior_failures:
             stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat()
             self.emit(f'Cloud recovered; previous_failures={prior_failures} utc={stamp}; retry state cleared.')
-        return 'ok'
+        return 'partial' if last_camera_error is not None else 'ok'
+
+    async def poll_camera(self, headers, uid, now):
+        begin, end = window(self.db, uid, now, automatic_days=self.automatic_days)
+        if end <= begin:
+            self.emit('Cloud intake baseline initialized; no elapsed interval yet.')
+            return False
+        result = await self.query(headers, uid, begin, end)
+        items = photo_items(result['items'], uid, begin, end)
+        added, known, rejected, pending = self.store(uid, items)
+        if rejected:
+            raise self.api_error('Cloud photo metadata rejected; cursor retained', stage='cloud event list',
+                                 diagnostic_kind='metadata_rejected')
+        # Store commits first. An interruption before cursor commit can safely replay.
+        with self.db:
+            self.db.execute('UPDATE cloud_cursors SET last_end=? WHERE camera_uid=?', (end, uid))
+        self.emit(f'Cloud intake: new={added}, known={known}, pending={pending}, window={end-begin}s')
+        return end == now
 
 
 async def run(args):
@@ -182,8 +205,11 @@ async def run(args):
             return 1
         account, password = read_credentials(interactive=False)
         def on_devices(devices, now, covered):
+            selected = {device['device_uid']: device for device in devices}
             for p in profiles:
-                device, = [d for d in devices if isinstance(d, dict) and d.get('device_uid') == p.uid]
+                device = selected.get(p.uid)
+                if device is None:
+                    continue
                 photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
                                     "AND json_extract(metadata_json,'$.type')=1", (p.uid, now)).fetchone()
                 status = record_snapshot(db, p.uid, device, now, enabled=p.inactivity_warning,

@@ -79,7 +79,11 @@ Use a matching trusted source checkout and a maintenance interpreter outside `IN
 | Rollback | `bash update.sh --rollback --directory "$INSTALL" --source "$GROUP" --destination "$NEW_GROUP"` | Rebuilds the previous verified program from the currently applied update group. Uses a new `update-NAME` group and rechecks the older code against current state. Optional `--without-media` controls the new backup. |
 | Recover | `bash update.sh --recover --directory "$INSTALL" --prepared "$GROUP"` | Verifies the interrupted exchange, reinstates its saved previous program and checks the current SQLite and originals before allowing subsequent starts. For interrupted rollback, use the rollback's newly prepared group. |
 
-`--apply` and `--rollback` select the wrapper mode and must come first. A never-started install with no initialized queue cannot use ordinary update preparation (A-015). Program rollback retains the latest live database, configuration, media and automatic/historical SMTP receipts. It cannot undo SMTP acceptance. Restoring an older queue can lose acceptance evidence and risk repeat messages.
+`--apply`, `--rollback` and `--recover` select the wrapper mode and must come first. Program rollback retains the latest database, configuration, media and automatic/historical SMTP receipts. Restoring an older queue can lose acceptance evidence and risk repeat messages.
+
+### Before first start
+
+Verify a completed, unused installation with `python3 -m deploy.program_backup inspect-fresh --directory "$INSTALL"`. Its marker and retained bundle must agree and its data, media, log and backup directories must be empty. A lone queue lock or missing completion marker requires inspection. Install the new reviewed bundle into a fresh sibling directory using `install.sh`, then verify that new target the same way. Review any intended configuration separately and retain the original installation while reviewing the new one. Use the normal verified backup and update workflow for initialized installations.
 
 After successful apply or rollback, rotation keeps the current verified completed group and two further most recent verified groups. Manual, unverified, incomplete or altered groups are outside the automatic limit and are preserved. Rotation failure can leave extra groups and does not revert a successful update. Independently retained program bundles still depend on compatible runtime dependencies when rebuilt.
 

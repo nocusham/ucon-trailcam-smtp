@@ -28,13 +28,21 @@ Phase A recommended **GO for offline work** and **NO-GO for S5.6 on the audited 
 | --- | --- |
 | A-001 · Pillow | Pins use Pillow 13.0.0. Original-photo paths allow JPEG and diagnostics retain their supported formats. |
 | A-002 · Automatic SMTP uncertainty | The offline resolver handles complete automatic and historical Message-ID groups. |
-| A-003 · Image size mismatch | Original JPEGs have a 16 MiB file limit and full SMTP messages have a configurable route limit. Individual size holds retain their originals and allow later events to progress. |
+| A-003 · Image size mismatch | Original JPEGs have a 16 MiB file limit and full SMTP messages have a configurable route limit. Individual size holds retain their originals and allow later events to progress. The adopted 10 MiB default is tracked below. [Default change task](#default-smtp-message-size) |
 | A-008 · Interrupted maintenance | Controlled interruption and recovery passed on the disposable Debian 13 LXC. Its User systemd manager enforced the interlock. Recovery verified and restored the previous program while preserving the current SQLite and media state. [Target evidence](development/TEST_EVIDENCE.md#debian-lxc-user-systemd) |
 | A-009 · SDK terms | Phase D still requires a license decision for the entire SDK before public release or SDK redistribution. |
 
 For `p4p-camera-sdk` 0.1.16, the Git tag and PyPI publishing attestations identify commit `327939db193116269fd06c6c86a25ae4affa44ad`. The wheel metadata has no license expression or license classifier. Its `NOTICE` identifies MIT-licensed prior work. The upstream license clarification is open. Phase D needs terms for dependency use, applicable notices and any planned redistribution. [Source tag](https://github.com/ArtemKiyashko/p4p_camera_sdk/tree/v0.1.16) · [PyPI publishing provenance](https://pypi.org/project/p4p-camera-sdk/#provenance) · [License request](https://github.com/ArtemKiyashko/p4p_camera_sdk/issues/1)
 
 UBIA event completeness (A-005), live relay behavior (A-011) and live mail delivery remain open for S5.6. The dependency check records the Debian builds and their artifact inputs. A complete native build lock and tests on additional targets remain open under A-013. Phase B completed the documentation consolidation in A-016. [Service](SERVICE.md) · [Deployment](../deploy/README.md) · [Offline evidence](development/TEST_EVIDENCE.md#phase-a-offline-remediation)
+
+## Default SMTP message size
+
+**Open implementation task.** On 2026-12-02 the project adopted **10 MiB (10,485,760 bytes)** as the configurable default for complete serialized SMTP image messages. Both tested Revierwelt ports advertised that limit. The current runtime default is 23 MiB. Apply 10 MiB today with an explicit value on the camera route. [Revierwelt test](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Configuration](CONFIGURATION.md#camera-smtp)
+
+- Change the shared `DEFAULT_MAX_MESSAGE_BYTES` to `10 * 1024 * 1024`. Verify the default in automatic and historical camera delivery and the standalone checkout queue sender. Use explicit `[cameras.smtp].max_message_bytes` or `--max-message-bytes` when supplied. Apply a smaller server `SIZE` when advertised. [Current sizing code](../src/ucon_trailcam_smtp/smtp_size.py)
+- Verify messages at the effective size boundary, oversized single images and groups that span more than one message. Check the serialized headers, body and encoded attachments. An automatic size hold preserves the original and keeps later eligible images available for sending. Historical sends apply the same route limit to the export.
+- Update the documented runtime default and the example comment when the shared code default changes.
 
 ## L3 and S5.6 evidence
 

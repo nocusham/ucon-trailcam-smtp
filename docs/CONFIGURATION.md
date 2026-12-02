@@ -33,7 +33,13 @@ Each camera entry requires a `[cameras.smtp]` table, including when disabled. A 
 | `password` | String | Empty | Literal exception for the documented public Revierwelt credential only, restricted to its SMTP host and recipient domain. |
 | `mode` | String | `"single"` | `"single"` sends one image. `"grouped"` groups images for one camera. Revierwelt requires single-image mode and distinct recipient addresses across profiles. |
 | `limit` | Integer | `3` | 1–10 eligible originals per SMTP selection. In grouped mode this caps images per message. Paced single-image dispatch sends at most one per call. |
-| `max_message_bytes` | Integer | `24117248` (23 MiB) | Positive limit for the full SMTP message with MIME encoding. A lower size advertised by the server also applies. Originals have a separate 16 MiB file limit. |
+| `max_message_bytes` | Integer | `24117248` (23 MiB) in the current runtime | Positive per-camera limit for the full serialized SMTP message, including headers, body and Base64-encoded attachments. A lower SMTP `SIZE` advertisement takes precedence. The original JPEG file limit is 16 MiB. |
+
+The project adopted **10 MiB (10,485,760 bytes)** as the configurable default for camera image messages. The runtime default change is open. To apply the policy now, set the value in each applicable camera's existing `[cameras.smtp]` table. [Default change task](RELEASE_ROADMAP.md#default-smtp-message-size)
+
+```toml
+max_message_bytes = 10485760
+```
 
 The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. Choose a lower `max_message_bytes` when a receiving mailbox has a smaller known limit. [Size holds and sending](SERVICE.md#delivery-and-retry)
 

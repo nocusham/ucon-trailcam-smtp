@@ -1,6 +1,6 @@
 # Planned feature: optional image footer
 
-**Status:** requirements agreed on 2026-11-26; not implemented. Implementation follows the existing milestones (long-duration test, production layout, LXC/systemd, Revierwelt and other open goals). The ongoing field test remains unchanged.
+**Status.** Implementation is open. The requirements were agreed on 2026-11-26. Use the December 2 standalone Revierwelt JPEG import as the baseline for the footer acceptance test. [Revierwelt evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
 
 ## Goal
 
@@ -48,7 +48,7 @@ This is a planned TOML subsection, not a currently accepted option. Further prop
 1. Download the SD original and verify it as before using MD5, JPEG validation and the local SHA256 download receipt.
 2. If disabled, attach the unchanged original bytes as before.
 3. If enabled, create a separate expanded-canvas delivery copy after original verification and before SMTP. Never overwrite the original; no permanent second image collection is necessary.
-4. Validate the delivery copy for JPEG format, full photo area, expected dimensions, allowed size and correct attachment. Keep original-hash verification; validate the modified MIME attachment against the generated copy, not against the original hash.
+4. Validate the delivery copy for JPEG format, full photo area, expected dimensions and correct attachment. Check the full serialized message against the effective SMTP limit after rendering and encoding the footer copy. The adopted default is 10 MiB and routes can set their own value. Verify the original against its receipt and the MIME attachment against the generated copy. [SMTP size policy](CONFIGURATION.md#camera-smtp)
 5. Preserve the original camera filename as attachment name, existing subject and mail metadata. Process each photo with its own event data, including grouped delivery and multiple cameras.
 6. On footer-generation failure, do not silently fall back to an unlabelled attachment or deliver incorrect metadata; preserve the original and pending delivery state. Classify the error locally. No camera re-download solely because rendering failed.
 7. Preserve duplicate-delivery protection, SMTP retry rules, retention and original receipts. The generated copy and actual metadata used must be auditable in the future implementation.
@@ -61,7 +61,7 @@ This is a planned TOML subsection, not a currently accepted option. Further prop
 - Small and large resolutions, long aliases, day/night images, appropriate font size and JPEG quality.
 - Two camera profiles with different settings; single and grouped delivery.
 - Generation and size-validation failures without delivery or another camera access; no duplicate delivery after retry.
-- Synthetic images first, then private SMTP tests, then Revierwelt compatibility.
+- Synthetic images first, then private SMTP tests, then a single-image import check in Revierwelt using a footer copy.
 
 ## Out of scope for version 1
 

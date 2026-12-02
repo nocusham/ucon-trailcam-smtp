@@ -16,7 +16,9 @@ The reference camera is **DEATTI DL04**. The historical label **H4** refers to t
 
 Linux, an unprivileged account and Python 3.12 or later are required. The historical S1–S5.5 acceptance covers Ubuntu with Python 3.14.4 and an unprivileged Debian 13 x86-64 Proxmox LXC with Python 3.13.5. The application can also be installed as a normal user on Linux. Native KCP may need build tools where a compatible wheel is unavailable. [Validation evidence](docs/PRODUCTION_READINESS.md)
 
-**Development status.** The offline-verified Phase A corrections are on `main`. The Debian 13 regression passed 516 tests on each of Python 3.13.5 and 3.14.4. The historical systemd and lingering lifecycle checks used local probes. Phase C covers the current operator workflow. S5.6 and production approval remain open. [Phase A merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/2) · [Release roadmap and protected reference run](docs/RELEASE_ROADMAP.md)
+**Development status.** The merged Phase A corrections passed 516 tests on both Python 3.13.5 and 3.14.4 on Debian 13. Phase C passed on a disposable Debian 13 LXC with User systemd. The December 2 L3 checkpoint is interim. [Readiness and verification scope](docs/PRODUCTION_READINESS.md) · [L3 checkpoint](docs/development/TEST_EVIDENCE.md#l3-interim-checkpoint-2026-12-02)
+
+**SMTP status.** A standalone JPEG test confirmed import into the Revierwelt portal. Certificate-verified TLS on port 5465 and end-to-end camera delivery to Revierwelt remain open. The project adopted a configurable default of **10 MiB for the full SMTP message**. Apply it in the current runtime by setting `max_message_bytes = 10485760` on the camera route. [Revierwelt test](docs/development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Default change task](docs/RELEASE_ROADMAP.md#default-smtp-message-size)
 
 ## Documentation
 

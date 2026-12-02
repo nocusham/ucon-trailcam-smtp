@@ -2,9 +2,23 @@
 import smtplib
 import ssl
 from email.message import Message
+from email.utils import getaddresses
 
 from ucon_trailcam_smtp.safe_diagnostics import SMTP_STAGES, KINDS, allowed, error_fields, error_kind, number_field
 from ucon_trailcam_smtp.smtp_size import message_bytes
+
+
+def public_revierwelt_route(host, username, recipients):
+    addresses = getaddresses([str(header) for header in recipients])
+    return (host.lower().rstrip('.') == 'smtp.revierwelt.de'
+            and username.lower() == 'cam@revierwelt.de'
+            and len(addresses) == 1 and addresses[0][1].lower().endswith('@revierwelt.de'))
+
+
+def require_secure_authentication(security, host, username, password, recipients):
+    if security == 'none' and username and not (
+            password == 'mail' and public_revierwelt_route(host, username, recipients)):
+        raise ValueError('Private SMTP credentials require certificate-verified TLS or STARTTLS')
 
 
 class SafeSMTPFailure(OSError):
@@ -46,6 +60,10 @@ def smtp_failure_fields(exc):
 def transmit(msg, host, port, security, username=None, password=None):
     if security not in ('tls', 'starttls', 'none'):
         raise ValueError('Unsupported SMTP security mode')
+    if security == 'none' and username:
+        recipients = ([value for header in ('To','Cc','Bcc') for value in msg.get_all(header, [])]
+                      if isinstance(msg, Message) else [])
+        require_secure_authentication(security, host, username, password, recipients)
     started = accepted = False
     stage = 'tls_context'
     try:

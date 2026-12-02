@@ -173,6 +173,30 @@ password = "mail"
             with self.assertRaises(DeliveryError):
                 load_profiles(path)
 
+    def test_explicit_plaintext_profiles_and_startup_warning(self):
+        from ucon_trailcam_smtp.camera_smtp import warn_plaintext
+        path = Path(self.fixture.tmp.name) / 'profiles.toml'
+        config = '''[[cameras]]
+name = "fixture"
+uid = "own"
+[cameras.smtp]
+host = "smtp.revierwelt.de"
+security = "none"
+port = 5025
+from = "s@example.invalid"
+to = "r@revierwelt.de"
+'''
+        public = config + 'username = "cam@revierwelt.de"\npassword = "mail"\n'
+        for value in (config, public):
+            path.write_text(value)
+            logger = Mock()
+            warn_plaintext(load_profiles(path), emit=logger)
+            logger.assert_called_once()
+            self.assertIn('TLS or STARTTLS', logger.call_args.args[0])
+        path.write_text(config + 'username = "private-user"\npassword_env = "PASS"\n')
+        with self.assertRaisesRegex(DeliveryError, 'Private SMTP credentials require'):
+            load_profiles(path)
+
     def test_camera_password_loaded_from_file(self):
         path = Path(self.fixture.tmp.name) / '.env'
         path.write_text('PASS1=local-secret\n')

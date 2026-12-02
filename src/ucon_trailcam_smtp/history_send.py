@@ -7,7 +7,7 @@ from ucon_trailcam_smtp.history_download import read_original
 from ucon_trailcam_smtp.history_receipts import camera_uncertain, reserve, finish, rollback_unsent
 from ucon_trailcam_smtp.queue_smtp import prepare, message_batches, validate_destination
 from ucon_trailcam_smtp.mail_message import build_message
-from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
+from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, require_secure_authentication, smtp_failure_fields
 from ucon_trailcam_smtp.smtp_retry import retry_due, record_setup_failure, clear_retry
 from ucon_trailcam_smtp.smtp_size import effective_limit, remember_limit
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
@@ -32,6 +32,7 @@ def preflight(db,profile,secrets,*,now=None):
     password = profile.password or secrets.get(profile.password_env) if profile.username else None
     if profile.username and not password:
         raise ValueError('Missing configured SMTP password')
+    require_secure_authentication(profile.security, profile.host, profile.username, password, [profile.recipient])
     return password
 
 
@@ -78,7 +79,7 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
     for rec in records:
         prepared(rec)
     if profile.security=='none':
-        emit('WARNING: unencrypted SMTP explicitly configured for this camera')
+        emit('WARNING: SMTP is unencrypted. Configure certificate-verified TLS or STARTTLS when available.')
     if allow_unknown:
         emit('WARNING: unknown delivery history explicitly allowed; duplicates are possible.')
     route = profile.route()

@@ -79,7 +79,7 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
 async def run(args):
     require_startable(args.config, args.queue_db)
     import httpx
-    from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch
+    from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch, warn_plaintext
     from ucon_trailcam_smtp.cloud_api import ApiError, discover_devices, list_devices, list_cloud_events
     from ucon_trailcam_smtp.event_queue import open_queue, ingest_events
     from ucon_trailcam_smtp.queue_download import batch_lock
@@ -90,6 +90,7 @@ async def run(args):
     profiles = [p for p in load_profiles(args.config) if p.enabled]
     if not profiles:
         raise ValueError('No enabled cameras')
+    warn_plaintext(profiles)
     settings = load_alerts(args.config)
     with args.config.open('rb') as source:
         raw = tomllib.load(source)

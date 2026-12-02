@@ -89,9 +89,28 @@ class SmtpProbeTests(unittest.TestCase):
         with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
             client = factory.return_value.__enter__.return_value
             client.send_message.return_value = {}
-            send_message(object(), 'example.invalid', 5025, 'none', 'user', 'secret')
+            send_message(object(), 'example.invalid', 25, 'none')
             client.starttls.assert_not_called()
-            client.login.assert_called_once_with('user', 'secret')
+            client.login.assert_not_called()
+            client.send_message.assert_called_once()
+
+    def test_plain_auth_is_limited_to_public_revierwelt_route(self):
+        message = EmailMessage()
+        message['To'] = 'fixture@revierwelt.de'
+        message.set_content('Photo fixture')
+        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+            for host, user, password in (
+                    ('example.invalid', 'cam@revierwelt.de', 'mail'),
+                    ('smtp.revierwelt.de', 'private-user', 'private-fixture'),
+                    ('smtp.revierwelt.de', 'cam@revierwelt.de', 'private-fixture')):
+                with self.assertRaises(ValueError):
+                    send_message(message, host, 5025, 'none', user, password)
+            factory.assert_not_called()
+            client = factory.return_value.__enter__.return_value
+            client.send_message.return_value = {}
+            send_message(message, 'smtp.revierwelt.de', 5025, 'none', 'cam@revierwelt.de', 'mail')
+            client.starttls.assert_not_called()
+            client.login.assert_called_once_with('cam@revierwelt.de', 'mail')
             client.send_message.assert_called_once()
 
     def test_plain_text_event_fields_and_filename(self):

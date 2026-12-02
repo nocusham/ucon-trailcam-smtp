@@ -1,6 +1,7 @@
 """Shared legacy SMTP settings reader for manual SMTP entrypoints."""
 import getpass
 from ucon_trailcam_smtp.local_credentials import read_secret_values
+from ucon_trailcam_smtp.smtp_transport import public_revierwelt_route, require_secure_authentication
 
 
 def read_smtp_settings():
@@ -16,12 +17,15 @@ def read_smtp_settings():
         raise ValueError('Invalid SMTP_PORT')
     username = values.get('SMTP_USERNAME', '').strip()
     password = values.get('SMTP_PASSWORD')
+    if security == 'none' and username and not public_revierwelt_route(host, username, [recipient]):
+        raise ValueError('Private SMTP credentials require certificate-verified TLS or STARTTLS')
     if username and not password:
         password = getpass.getpass('SMTP password: ')
     if username and not password:
         raise ValueError('SMTP password is required when username is set')
     if password and not username:
         raise ValueError('SMTP_USERNAME is required when password is set')
+    require_secure_authentication(security, host, username, password, [recipient])
     if security == 'none':
-        print('WARNING: SMTP without TLS; message and any credentials are unencrypted.')
+        print('WARNING: SMTP is unencrypted. Configure certificate-verified TLS or STARTTLS when available.')
     return sender, recipient, host, port, security, username or None, password

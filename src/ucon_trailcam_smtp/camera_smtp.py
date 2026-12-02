@@ -17,6 +17,7 @@ from ucon_trailcam_smtp.service_download import DEFAULT_BATCH_LIMIT, parse_batch
 from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval, validate_interval
 from ucon_trailcam_smtp.smtp_retry import retry_due
 from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES
+from ucon_trailcam_smtp.smtp_transport import public_revierwelt_route, require_secure_authentication
 import time
 from ucon_trailcam_smtp.history_receipts import camera_uncertain
 
@@ -124,6 +125,8 @@ def load_profiles(path):
         if (password and password_env or bool(username) != bool(password_env or password)
                 or (password_env and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', password_env))):
             raise DeliveryError('SMTP username requires exactly one password source')
+        if security == 'none' and username and not public_revierwelt_route(host, username, [recipient]):
+            raise DeliveryError('Private SMTP credentials require certificate-verified TLS or STARTTLS')
         validate_destination(mode, host, recipient)
         if recipient.lower().endswith('@revierwelt.de'):
             if recipient.lower() in rw:
@@ -133,6 +136,13 @@ def load_profiles(path):
                                username, password_env, mode, limit, password, inactivity_warning, inactivity_days,
                                download_limit, max_message_bytes))
     return profiles
+
+
+def warn_plaintext(profiles, *, emit=print):
+    names = ', '.join(p.name for p in profiles if p.enabled and p.security == 'none')
+    if names:
+        emit(f'WARNING: Unencrypted SMTP configured for: {names}. '
+             'Configure certificate-verified TLS or STARTTLS when available.')
 
 
 def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=False,
@@ -172,6 +182,7 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
             password = p.password or environ.get(p.password_env)
             if not password:
                 raise DeliveryError('Missing configured SMTP password')
+            require_secure_authentication(p.security, p.host, p.username, password, [p.recipient])
         jobs.append((p, items, password))
     if send_enabled and pacer is not None:
         # At most one message per dispatch, globally oldest eligible first.
@@ -185,8 +196,6 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
         emit(f'Camera {p.name}: ready={len(items)}, mode={p.mode}, security={p.security}')
         if not items:
             continue
-        if send_enabled and p.security == 'none':
-            emit('WARNING: unencrypted SMTP explicitly configured for this camera')
         def send(msg):
             send_message(msg, p.host, p.port, p.security, p.username or None, password)
         try:
@@ -231,6 +240,7 @@ def main():
             profiles = [p for p in profiles if p.name == args.camera]
             if not profiles:
                 raise DeliveryError('Unknown configured camera')
+        warn_plaintext(profiles)
         tz = ZoneInfo(args.tz)
         begin = int(dt.datetime.combine(args.day, dt.time.min, tzinfo=tz).timestamp())
         end = int(dt.datetime.combine(args.day + dt.timedelta(days=1), dt.time.min, tzinfo=tz).timestamp())

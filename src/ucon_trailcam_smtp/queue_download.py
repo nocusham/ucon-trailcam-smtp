@@ -15,11 +15,14 @@ from ucon_trailcam_smtp.history_receipts import protected
 
 
 @contextmanager
-def batch_lock(path):
+def batch_lock(path, *, create=False):
     path = Path(path).resolve()
-    if not path.is_file():
+    if create:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif not path.is_file():
         raise FileNotFoundError('Test queue does not exist')
-    with os.fdopen(os.open(str(path) + '.lock', os.O_CREAT | os.O_RDWR, 0o600), 'r+') as lock:
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(str(path) + '.lock', flags, 0o600), 'r+') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 

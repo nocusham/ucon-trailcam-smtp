@@ -10,4 +10,8 @@ if [[ "${1:-}" == --apply ]]; then
     shift
     exec "${PYTHON:-python3}" -I -B "$ROOT/deploy/update_apply.py" "$@"
 fi
+if [[ "${1:-}" == --recover ]]; then
+    shift
+    exec "${PYTHON:-python3}" -I -B "$ROOT/deploy/recover.py" "$@"
+fi
 exec "${PYTHON:-python3}" -I -B "$ROOT/deploy/update_prepare.py" "$@"

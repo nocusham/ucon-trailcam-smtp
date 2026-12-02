@@ -43,6 +43,9 @@ class SystemdUnitTests(unittest.TestCase):
         self.assertIn('WantedBy=default.target',unit)
         self.assertNotIn('User=',unit)
         self.assertIn('WorkingDirectory='+str(self.root)+'\n',unit)
+        self.assertIn(f'ConditionPathExists=!{self.root}/.maintenance-in-progress\n', unit)
+        self.assertIn(f'ConditionPathExists=!{self.root}/.maintenance-in-progress.pending\n', unit)
+        self.assertIn(f'ConditionPathExists={self.marker}\n', unit)
         self.assertIn('ExecStart="'+str(self.root/'.venv/bin/python')+'" -I -u',unit)
         self.assertIn('Environment="UCON_SECRETS_FILE='+str(self.root/'config/.env')+'"',unit)
         self.assertIn('--queue-db "'+str(self.root/'data/events.sqlite3')+'"',unit)
@@ -60,6 +63,7 @@ class SystemdUnitTests(unittest.TestCase):
         self.assertIn('--interval 120 --download --send --send-alerts',unit)
         self.assertIn('RestartSec=60s',unit)
         self.assertIn('StartLimitBurst=3',unit)
+        self.assertIn(f'ConditionPathExists=!{self.root}/.maintenance-in-progress\n', unit)
 
     def test_root_and_invalid_accounts_rejected(self):
         with patch('deploy.systemd_unit.pwd.getpwnam',return_value=SimpleNamespace(pw_uid=0)):

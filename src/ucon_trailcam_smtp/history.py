@@ -20,6 +20,7 @@ from ucon_trailcam_smtp.event_metadata import event_metadata
 from ucon_trailcam_smtp.service_download import effective_batch_limit
 from ucon_trailcam_smtp.history_receipts import observations
 from ucon_trailcam_smtp.smtp_pacing import parse_interval, validate_interval
+from ucon_trailcam_smtp.maintenance_guard import require_startable
 from ucon_trailcam_smtp.safe_diagnostics import cloud_fields, error_fields
 
 
@@ -109,6 +110,7 @@ async def collect_preview(db, uid, begin, end, query, *, emit=print, include_eve
 
 
 async def run(args):
+    require_startable(args.config, args.queue_db)
     # Lazy imports keep --help offline and independent of live credentials.
     import httpx
     from ucon_trailcam_smtp.cloud_api import discover_devices, list_cloud_events
@@ -120,6 +122,7 @@ async def run(args):
     begin,end = date_range(args.first,args.last,args.tz,int(time.time()))
     with batch_lock(args.queue_db), closing(sqlite3.connect(
             args.queue_db.resolve().as_uri()+('?mode=rw' if args.send else '?mode=ro'),uri=True)) as db:
+        require_startable(args.config, args.queue_db)
         if login_blocked(db):
             print('Login blocked; correct credentials and explicitly resume using the service command first.')
             return 1

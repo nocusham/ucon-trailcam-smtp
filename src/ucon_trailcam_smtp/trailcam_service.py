@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 import tomllib
-from contextlib import closing
+from contextlib import closing, ExitStack
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
@@ -19,6 +19,7 @@ from ucon_trailcam_smtp.service_download import plan_download, effective_batch_l
 from ucon_trailcam_smtp.media_retention import parse_retention, cleanup, capture_cutoff, prune_metadata
 from ucon_trailcam_smtp.download_attempts import cleanup_attempts
 from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval
+from ucon_trailcam_smtp.maintenance_guard import MaintenanceBlocked, require_startable
 
 
 def download_one(db, args, profile, devices, policy, settings, *, automatic_days=90):
@@ -76,6 +77,7 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
 
 
 async def run(args):
+    require_startable(args.config, args.queue_db)
     import httpx
     from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch
     from ucon_trailcam_smtp.cloud_api import ApiError, discover_devices, list_devices, list_cloud_events
@@ -97,9 +99,9 @@ async def run(args):
     if args.cleanup and not retention.enabled:
         raise ValueError('--cleanup conflicts with legacy retention.enabled=false')
     cleanup_enabled = retention.enabled and (args.send or args.cleanup)
-    with closing(open_queue(args.queue_db)):
-        pass
-    with batch_lock(args.queue_db), closing(open_queue(args.queue_db)) as db:
+    with batch_lock(args.queue_db, create=True), ExitStack() as stack:
+        require_startable(args.config, args.queue_db)
+        db = stack.enter_context(closing(open_queue(args.queue_db)))
         init_intake(db, [p.uid for p in profiles], int(time.time()))
         init_telemetry(db)
         init_retry(db)
@@ -200,7 +202,7 @@ def main(argv=None):
         from ucon_trailcam_smtp.history_resolve import main as resolve_main
         return resolve_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog='Use history --help for historical events; resolve --help for offline historical SMTP resolution.')
+                                     epilog='Use history --help for historical events; resolve --help for offline SMTP resolution.')
     parser.add_argument('--config', required=True, type=Path)
     parser.add_argument('--queue-db', required=True, type=Path)
     parser.add_argument('--output-dir', type=Path, default=Path('media/service'))
@@ -237,6 +239,10 @@ def main(argv=None):
                 return asyncio.run(run(args))
             except KeyboardInterrupt:
                 return 130
+            except MaintenanceBlocked:
+                print('Service start blocked by interrupted maintenance. Verify the previous program with --recover.',
+                      file=sys.stderr)
+                return 1
             except Exception as exc:
                 print(f'Service stopped; {error_fields(exc)}.')
                 return 1

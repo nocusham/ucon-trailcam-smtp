@@ -1,17 +1,24 @@
 """Apply with real SQLite backups and mocked dependency installation."""
 from contextlib import closing
 import json
+import multiprocessing
+import os
 from pathlib import Path
+import signal
 import sqlite3
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from deploy import maintenance
+from deploy.recover import recover
 from deploy.update_apply import apply, publish
 from deploy.state_backup import BackupError, verify_backup
 from deploy.program_backup import check_artifact, read_info
 from ucon_trailcam_smtp.queue_download import batch_lock
+from ucon_trailcam_smtp.maintenance_guard import MaintenanceBlocked, require_startable
+from ucon_trailcam_smtp.trailcam_service import main as service_main
 from tests import test_update_prepare
 
 
@@ -35,6 +42,7 @@ class UpdateApplyTests(unittest.TestCase):
         self.assertEqual(root,self.root)
         self.assertFalse(self.marker.exists())
         self.assertTrue((self.group/'previous-venv/old-runtime').exists())
+        self.assertTrue((self.root/maintenance.MARKER).is_file())
         self.venv.mkdir(mode=0o700)
         (self.venv/'bin').mkdir(mode=0o700)
         (self.venv/'bin/python').symlink_to(Path(sys.executable).resolve())
@@ -65,6 +73,7 @@ class UpdateApplyTests(unittest.TestCase):
         with closing(sqlite3.connect(self.group/'apply-state/state/events.sqlite3')) as db:
             self.assertEqual(db.execute('SELECT accepted_utc FROM deliveries').fetchone(),(456,))
         self.assertEqual(json.loads((self.group/'applied.json').read_text()),result)
+        self.assertFalse((self.root/maintenance.MARKER).exists())
         self.assertTrue((self.venv/'new-runtime').exists())
         self.assertTrue((self.group/'previous-venv/old-runtime').exists())
         info = read_info(self.marker)[1]
@@ -150,3 +159,49 @@ class UpdateApplyTests(unittest.TestCase):
         self.assertFalse((self.group/'applied.json').exists())
         self.assertEqual(json.loads((self.group/'failed.json').read_text())['status'],
                          'previous-program-restored')
+
+    def test_hard_interruption_blocks_worker_and_recovery_preserves_latest_evidence(self):
+        with closing(sqlite3.connect(self.queue)) as db, db:
+            db.execute('UPDATE deliveries SET accepted_utc=789')
+        latest = self.queue.read_bytes()
+
+        def interrupted(root, work, *, runner):
+            self.builder(root, work, runner=runner)
+            os.kill(os.getpid(), signal.SIGKILL)
+
+        child = multiprocessing.get_context('fork').Process(
+            target=self.run_apply, kwargs={'builder': interrupted})
+        child.start()
+        child.join(10)
+        if child.is_alive():
+            child.kill()
+            child.join(5)
+        self.assertEqual(child.exitcode, -signal.SIGKILL)
+        self.assertTrue((self.root/maintenance.MARKER).is_file())
+        self.assertFalse(self.marker.exists())
+        config = self.root/'config/config.toml'
+        with self.assertRaises(MaintenanceBlocked):
+            require_startable(config, self.queue)
+        with patch('ucon_trailcam_smtp.ucon_auth.read_credentials', side_effect=AssertionError) as credentials:
+            self.assertEqual(service_main(['--config', str(config), '--queue-db', str(self.queue)]), 1)
+            credentials.assert_not_called()
+        verify_runtime = Mock()
+        result = recover(self.root, self.group, runner=verify_runtime)
+        self.assertEqual(result['source_commit'], 'a'*40)
+        verify_runtime.assert_called_once()
+        require_startable(config, self.queue)
+        self.assertEqual(self.queue.read_bytes(), latest)
+        self.assertTrue((self.venv/'old-runtime').is_file())
+        self.assertTrue((self.group/'failed-venv/new-runtime').is_file())
+
+    def test_verification_failure_after_publish_keeps_worker_blocked(self):
+        with patch('deploy.update_apply.maintenance.finish', side_effect=OSError('fixture stop')):
+            with self.assertRaises(OSError):
+                self.run_apply()
+        self.assertTrue((self.group/'applied.json').is_file())
+        with self.assertRaises(subprocess.CalledProcessError):
+            recover(self.root, self.group, runner=Mock(side_effect=subprocess.CalledProcessError(1, [])))
+        self.assertTrue((self.root/maintenance.MARKER).is_file())
+        recover(self.root, self.group, runner=Mock())
+        self.assertFalse((self.root/maintenance.MARKER).exists())
+        self.assertFalse((self.group/'applied.json').exists())

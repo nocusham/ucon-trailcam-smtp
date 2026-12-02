@@ -10,8 +10,30 @@ This index records verification checkpoints and their source commits. Capture da
 | L2 · 2026-11-27 | Separate three-cycle idle restart on the same queue. Three successes, no relay, resend or alarm attempts, and ten sent events retained. This was a normal restart. |
 | L3 · 2026-11-28 interim | Initial counters and offline examination of supplied logs record early cloud, relay and telemetry behavior. See the original interim record for its successive windows and counting limitations. |
 | L3 · 2026-11-29 interim on `163f46ba2e355654a477a62073441dd61bbecb5a` | Supplied evidence through 2,658 successful cloud cycles. 29 new events, 28 verified originals, 28 SMTP acceptances and one pending original with seven persisted missing retries. No independent inbox or event-completeness verification at this checkpoint. |
+| L3 · 2026-12-02 interim | 6,976 consecutive logged cycles, 41 new events and 40 accepted image messages. The same original remained pending after 19 confirmed failures. The supplied inbox excerpts show all 12 new image mails since the November 29 checkpoint and three original-download alarms. [Checkpoint details](#l3-interim-checkpoint-2026-12-02) |
 
 Full historical analyses, test conditions, telemetry windows and findings are preserved in the [pinned service evidence](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/SERVICE.md). These are separate from the new candidate validation gate. The [development history](DEVELOPMENT_HISTORY.md) retains earlier camera communication, experiments and observations.
+
+### L3 interim checkpoint (2026-12-02)
+
+The owner supplied read-only log and SQLite summaries taken at 13:34:56 CET (12:34:56 UTC) and two overlapping inbox excerpts. The reference checkout reported `163f46b`. The process observed at the November 29 checkpoint had been running for 4 days, 20 hours and 21 minutes. The log showed cycles 1 through 6,976 with zero sequence gaps or stop records. [November 29 checkpoint](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/SERVICE.md#l3-interim-checkpoint-2026-11-29)
+
+| Metric | Cumulative at December 2 | Change since November 29 |
+| --- | ---: | ---: |
+| Logged cycles | 6,976 | +4,318 |
+| Successful cloud cycles | 6,946 | +4,288 |
+| Failed / deferred cloud cycles | 13 / 17 | +13 / +17 |
+| Newly discovered events | 41 | +12 |
+| Completed relay sessions | 56 | +24 |
+| Verified originals / SMTP-accepted image messages | 40 / 40 | +12 / +12 |
+| Confirmed failures for the pending original | 19 | +12 |
+| SMTP-accepted alarms / alarm failures | 3 / 0 | +3 / 0 |
+
+SQLite held 50 sent events, including 10 from before L3, and one pending event. The 40 accepted L3 messages each had a committed image receipt. The open receipt count and the sent-without-receipt count were both zero. The log recorded zero SMTP setup failures, uncertain submissions or receipt-commit failures. The two inbox excerpts contained 12 distinct image mails with capture times after the previous checkpoint and three download alarms dated November 30, December 1 and December 2. A full inbox reconciliation since L3 began remains part of closure.
+
+The photo captured November 29 at 06:14:51 UTC remained pending. Its latest retry reason was `missing`, and the camera incident remained open. The first and last confirmed failures span 76.7 hours. The last failure at 10:59:04 UTC on December 2 scheduled the next attempt for 16:59:04 UTC, a six-hour interval. The latest alarm timestamp was 10:57:57 UTC, consistent with the mail visible at 11:58 CET. The cause of the missing original remains open.
+
+The cloud log contained 11 recovery entries. At the snapshot the persistent failure counter was zero and the cursor lag was 55 seconds. The 12:27:01 UTC telemetry snapshot reported battery 100, signal 3, online state 2, charging 0 and low power 0, with timestamp 10:59:17 UTC for the last reported activity. Cumulative data and media occupied approximately 2.6 MiB and 20 MiB, respectively, according to `du -sh`. [L3 closure criteria](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
 
 ## Retention and historical delivery R1-R4
 

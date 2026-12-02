@@ -1,11 +1,13 @@
 # Ucon Trailcam SMTP development bundle
 
+> **Offline development only.** S5.6 and production approval remain open.
+
 This ZIP packages an experimental Linux application for disposable development use. It contains the project wheel, public config and credential templates, selected offline check helpers, pinned reference versions, the project license and a payload manifest. Dependencies are installed separately. SDK terms and publication approval are open.
 
 Use the trusted source checkout matching the full `source_commit` in `manifest.json`. Verify the ZIP against a digest obtained independently, and verify the manifest with the matching checkout before extraction or installation. The manifest checks file integrity. It does not establish code provenance.
 
 From the matching checkout, the installer accepts `bash install.sh --bundle "$BUNDLE" --commit "$COMMIT" --sha256 "$SHA256" --directory "$INSTALL"`. Use a new private target as an unprivileged owner. Installation and the remaining maintenance entry points reside in that source checkout. Successful installation leaves inert local state and creates private templates under `config/config.toml` and `config/.env`.
 
-The technical acceptance covers Ubuntu/Python 3.14.4 and Debian 13/Python 3.13.5 within their recorded scopes. User systemd and system service lifecycle tests used local probes. This is development packaging. S5.6 and production approval remain open.
+The historical technical acceptance covers Ubuntu/Python 3.14.4 and Debian 13/Python 3.13.5 within its recorded scopes. The matching checkout provides `inspect-fresh` for completed unused installations and `update.sh --recover` for an interrupted program exchange. The offline `resolve` command inspects automatic and historical SMTP attempts by Message-ID.
 
 Open `deploy/README.md` and `docs/RELEASE_ROADMAP.md` in the matching trusted source checkout for commands and approval status. [Project repository](https://github.com/nocusham/ucon-trailcam-smtp)

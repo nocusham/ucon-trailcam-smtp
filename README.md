@@ -16,7 +16,7 @@ The reference camera is **DEATTI DL04**. The historical label **H4** refers to t
 
 Linux, an unprivileged account and Python 3.12 or later are required. The technical acceptance covers Ubuntu with Python 3.14.4 and Debian 13 x86-64 with Python 3.13.5 in an unprivileged Proxmox LXC. LXC is one validated target. The application can also be installed as a normal user on Linux. Native KCP may need build tools where a compatible wheel is unavailable. [Validation evidence](docs/PRODUCTION_READINESS.md)
 
-**Development status.** Technical acceptance S1–S5.5 is complete for the documented scope. The User systemd, system service and lingering lifecycle checks used local probes. Phase A found unresolved technical blockers for S5.6, and there is no production approval or published release. See the [release roadmap](docs/RELEASE_ROADMAP.md) for current state and the protected long-running reference test.
+**Development status.** Technical acceptance S1–S5.5 is complete for the documented scope. The User systemd, system service and lingering lifecycle checks used local probes. The Phase A corrections are under offline review. S5.6 and production approval remain open. [Release roadmap and protected reference run](docs/RELEASE_ROADMAP.md)
 
 ## Documentation
 

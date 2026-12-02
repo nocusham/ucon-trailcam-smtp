@@ -1,6 +1,8 @@
 # UBox protocol research and additional-camera validation plan
 
-Reviewed 2026-11-26. Documentation only, during the DEATTI DL04 soak test. No external program was executed, no new cameras contacted, no third-party code imported, and no changes to runtime, dependencies, configuration or database. The ordered cameras remain untested.
+The 2026-11-26 review used source and documentation during the DEATTI DL04 soak test. Model validation remains open.
+
+On 2026-12-02 the owner reported that the Xega XG-23 was enrolled under a separate UBox account. The app showed video capture and offered no switch to still-photo capture for that device. UBox rejected the Ucon account login. The reason for the capture-mode limitation and XG-23 enrollment in Ucon remain open.
 
 ## Scope and evidence
 

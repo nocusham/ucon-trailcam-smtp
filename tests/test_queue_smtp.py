@@ -1,14 +1,20 @@
 import hashlib
 import json
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from email.message import EmailMessage
+from email.policy import SMTP
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from PIL import Image
 from io import BytesIO
-from ucon_trailcam_smtp.queue_smtp import DeliveryError, ready_rows, process, validate_destination
+from ucon_trailcam_smtp.mail_message import build_message
+from ucon_trailcam_smtp.queue_smtp import DeliveryError, message_batches, ready_rows, process, validate_destination
+from ucon_trailcam_smtp.smtp_size import effective_limit, message_bytes
+from ucon_trailcam_smtp.smtp_transport import transmit
 
 
 class QueueSMTPTests(unittest.TestCase):
@@ -51,6 +57,51 @@ class QueueSMTPTests(unittest.TestCase):
 
     def states(self):
         return [r[0] for r in self.db.execute('SELECT state FROM events ORDER BY et_utc')]
+
+    def pad_original(self, itemid, padding):
+        original = Path(self.tmp.name) / f'{itemid}-padded.jpg'
+        data = self.path.read_bytes() + bytes(padding)
+        original.write_bytes(data)
+        with self.db:
+            self.db.execute('UPDATE downloads SET path=?, size=?, sha256=? WHERE itemid=?',
+                            (str(original), len(data), hashlib.sha256(data).hexdigest(), itemid))
+        return original
+
+    def test_default_mime_boundary(self):
+        row = ready_rows(self.db, 1, 400, 1)[0]
+        data = self.path.read_bytes().ljust(7_662_000, b'\0')
+        message = build_message('s@example.invalid', 'r@example.invalid',
+                                (data, 'jpg', 12, 8, self.path.name))
+        message.set_boundary('smtp-size-fixture')
+        body = message.get_body(preferencelist=('plain',))
+        text = body.get_content().rstrip('\n')
+        body.set_content(text, cte='7bit')
+        default = 10_485_760
+        # Adjust the 7-bit body by individual bytes while keeping the JPEG fixed.
+        padding = default - message_bytes(message)
+        self.assertGreater(padding, 1)
+        for size in (default - 1, default, default + 1):
+            with self.subTest(size=size):
+                body.set_content(text + 'x' * (padding + size - default), cte='7bit')
+                self.assertEqual(len(message.as_bytes(policy=SMTP)), size)
+                self.assertEqual(message_bytes(message), size)
+                batches, holds = message_batches([(row, message)], 'single')
+                self.assertEqual(batches, [([row], message)] if size <= default else [])
+                self.assertEqual(holds, [(row, size)] if size > default else [])
+
+    def test_checkout_cli_default_and_explicit_limit(self):
+        self.pad_original('a', 8 * 1024 * 1024)
+        script = Path(__file__).resolve().parents[1] / 'queue_smtp.py'
+        command = [sys.executable, str(script), '--queue-db', str(Path(self.tmp.name) / 'test.sqlite3'),
+                   '--day', '1970-01-01', '--tz', 'UTC', '--mode', 'single']
+        default = subprocess.run(command, capture_output=True, text=True, check=True, timeout=15)
+        self.assertIn('SMTP plan: mode=single, messages=1, images=2', default.stdout)
+        self.assertIn('limit_bytes=10485760', default.stdout)
+        override = subprocess.run(command + ['--max-message-bytes', '12582912'],
+                                  capture_output=True, text=True, check=True, timeout=15)
+        self.assertIn('SMTP plan: mode=single, messages=2, images=2', override.stdout)
+        self.assertNotIn('SMTP size hold', override.stdout)
+        self.assertEqual(self.states(), ['downloaded', 'downloaded', 'pending'])
 
     def test_validation_only(self):
         self.assertEqual(self.run_batch(), 0)
@@ -100,12 +151,8 @@ class QueueSMTPTests(unittest.TestCase):
         later.assert_not_called()
 
     def test_individual_size_hold_preserves_original_and_sends_next(self):
-        original = Path(self.tmp.name) / 'large.jpg'
-        data = self.path.read_bytes() + bytes(4000)
-        original.write_bytes(data)
-        with self.db:
-            self.db.execute("UPDATE downloads SET path=?, size=?, sha256=? WHERE itemid='a'",
-                            (str(original), len(data), hashlib.sha256(data).hexdigest()))
+        original = self.pad_original('a', 4000)
+        data = original.read_bytes()
         send = Mock()
         rows = ready_rows(self.db, 1, 400, 3)
         self.assertEqual(process(self.db, rows, load_image=self.load, build_message=self.build,
@@ -117,24 +164,30 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT itemid FROM deliveries').fetchall(), [('b',)])
 
     def test_advertised_limit_splits_group_without_uncertainty(self):
-        from ucon_trailcam_smtp.smtp_size import message_bytes
-        from ucon_trailcam_smtp.smtp_transport import SMTPSizeLimit
-        accepted = []
-        def send(message):
-            if message_bytes(message) > 1600:
-                raise SMTPSizeLimit(1600)
-            accepted.append(message)
         rows = ready_rows(self.db, 1, 400, 3)
-        self.assertEqual(process(self.db, rows, load_image=self.load, build_message=self.build,
-                                 sender='s@example.invalid', recipient='r@example.invalid', send=send,
-                                 mode='grouped', route={'host':'example.invalid'}, emit=lambda _: None), 0)
+        route = dict(host='smtp.example.invalid', port=25, security='none',
+                     sender='s@example.invalid', recipient='r@example.invalid')
+        with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
+            client = factory.return_value.__enter__.return_value
+            client.esmtp_features = {'size': '1600'}
+            client.send_message.return_value = {}
+            self.assertEqual(process(self.db, rows, load_image=self.load, build_message=self.build,
+                                     sender=route['sender'], recipient=route['recipient'],
+                                     send=lambda msg: transmit(msg, route['host'], route['port'], route['security']),
+                                     mode='grouped', route=route, emit=lambda _: None), 0)
+            self.assertEqual(client.ehlo_or_helo_if_needed.call_count, 3)
         self.assertEqual(self.states(), ['sent', 'sent', 'pending'])
-        self.assertEqual([len(list(msg.iter_attachments())) for msg in accepted], [1, 1])
-        self.assertEqual(self.db.execute('SELECT size_limit FROM smtp_size_limits').fetchone(), (1600,))
+        submitted = [call.args[0] for call in client.send_message.call_args_list]
+        self.assertEqual([len(list(msg.iter_attachments())) for msg in submitted], [1, 1])
+        for message in submitted:
+            self.assertLessEqual(message_bytes(message), 1600)
+        self.assertEqual(effective_limit(self.db, 'own', route, 10_485_760), 1600)
+        self.assertEqual(effective_limit(self.db, 'own', route, 1500), 1500)
+        self.assertEqual(self.db.execute('SELECT count(DISTINCT message_id) FROM deliveries '
+                                         'WHERE accepted_utc IS NOT NULL').fetchone(), (2,))
 
     def test_safe_smtp_failure_retry_and_success(self):
         from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
-        from unittest.mock import patch
         send = Mock(side_effect=SafeSMTPFailure('setup failed'))
         with patch('ucon_trailcam_smtp.queue_smtp.time.time', return_value=1000):
             self.assertEqual(self.run_batch(send), 1)

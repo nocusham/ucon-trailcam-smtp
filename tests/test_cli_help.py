@@ -22,6 +22,11 @@ def normalized_help(text, tool, *, namespace='tools'):
 
 
 class ToolHelpTests(unittest.TestCase):
+    def test_checkout_queue_smtp_size_default(self):
+        result = subprocess.run([sys.executable, 'queue_smtp.py', '--help'], cwd=ROOT,
+                                capture_output=True, text=True, check=True, timeout=15)
+        self.assertIn('(default 10485760 bytes, 10 MiB)', ' '.join(result.stdout.split()))
+
     def test_legacy_and_module_help_match(self):
         env = dict(os.environ, COLUMNS='100', PYTHONDONTWRITEBYTECODE='1')
         for tool in ('probe', 'cloud_probe', 'smtp_probe'):

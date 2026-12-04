@@ -28,7 +28,7 @@ Phase A recommended **GO for offline work** and **NO-GO for S5.6 on the audited 
 | --- | --- |
 | A-001 · Pillow | Pins use Pillow 13.0.0. Original-photo paths allow JPEG and diagnostics retain their supported formats. |
 | A-002 · Automatic SMTP uncertainty | The offline resolver handles complete automatic and historical Message-ID groups. |
-| A-003 · Image size mismatch | Original JPEGs have a 16 MiB file limit and full SMTP messages have a configurable route limit. Individual size holds retain their originals and allow later events to progress. The adopted 10 MiB default is tracked below. [Default change task](#default-smtp-message-size) |
+| A-003 · Image size mismatch | Original JPEGs have a 16 MiB file limit and full SMTP messages have a configurable 10 MiB default. Individual size holds retain their originals and allow later events to progress. [SMTP size policy](#default-smtp-message-size) |
 | A-008 · Interrupted maintenance | Controlled interruption and recovery passed on the disposable Debian 13 LXC. Its User systemd manager enforced the interlock. Recovery verified and restored the previous program while preserving the current SQLite and media state. [Target evidence](development/TEST_EVIDENCE.md#debian-lxc-user-systemd) |
 | A-009 · SDK terms | Phase D still requires a license decision for the entire SDK before public release or SDK redistribution. |
 
@@ -38,11 +38,9 @@ UBIA event completeness (A-005), live relay behavior (A-011) and live mail deliv
 
 ## Default SMTP message size
 
-**Open implementation task.** On 2026-12-02 the project adopted **10 MiB (10,485,760 bytes)** as the configurable default for complete serialized SMTP image messages. Both tested Revierwelt ports advertised that limit. The current runtime default is 23 MiB. Apply 10 MiB today with an explicit value on the camera route. [Revierwelt test](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Configuration](CONFIGURATION.md#camera-smtp)
+**Implemented and verified offline.** The project adopted **10 MiB (10,485,760 bytes)** on 2026-12-02 after both tested Revierwelt ports advertised that limit. Automatic and historical camera delivery and the standalone checkout queue sender now share this default for the full serialized message. An explicit `[cameras.smtp].max_message_bytes` or `--max-message-bytes` overrides the default. A lower advertised SMTP `SIZE` also applies. [Revierwelt test](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Configuration](CONFIGURATION.md#camera-smtp) · [Sizing code](../src/ucon_trailcam_smtp/smtp_size.py)
 
-- Change the shared `DEFAULT_MAX_MESSAGE_BYTES` to `10 * 1024 * 1024`. Verify the default in automatic and historical camera delivery and the standalone checkout queue sender. Use explicit `[cameras.smtp].max_message_bytes` or `--max-message-bytes` when supplied. Apply a smaller server `SIZE` when advertised. [Current sizing code](../src/ucon_trailcam_smtp/smtp_size.py)
-- Verify messages at the effective size boundary, oversized single images and groups that span more than one message. Check the serialized headers, body and encoded attachments. An automatic size hold preserves the original and keeps later eligible images available for sending. Historical sends apply the same route limit to the export.
-- Update the documented runtime default and the example comment when the shared code default changes.
+Synthetic fixtures verified that messages of 10,485,759 and 10,485,760 bytes fit the default and that a 10,485,761-byte message is held. SMTP stubs verified regrouping at a smaller server limit, continued delivery of eligible images after a size hold, and historical checks that retain skipped originals. [Queue sender tests](../tests/test_queue_smtp.py) · [Camera route tests](../tests/test_camera_smtp.py) · [Historical sender tests](../tests/test_history_send.py)
 
 ## L3 and S5.6 evidence
 

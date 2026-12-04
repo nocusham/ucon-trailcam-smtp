@@ -10,7 +10,7 @@
 | B · Documentation consolidation | Completed | Owner approved the documentation changes, the status wording and the historical archive on 2026-11-30. |
 | C · Operator documentation | Completed | Local installation, maintenance, recovery and foreground checks passed. On the disposable Debian 13 LXC, User systemd blocked the probe with either maintenance marker and during interrupted maintenance. The probe started again after verified recovery. [Local evidence](development/TEST_EVIDENCE.md#phase-c-operator-verification) · [Target evidence](development/TEST_EVIDENCE.md#debian-lxc-user-systemd) |
 | D · SDK and dependencies | Open | Confirm SDK provenance and rights, dependency security status and distribution scope. |
-| E · L3 closure | Open. Post-minimum evidence and owner decision pending. | Review continuity, counters, retries, telemetry, inbox delivery and missing originals. Record the owner decision after the review. [Closure evidence status](development/TEST_EVIDENCE.md#l3-closure-evidence-status-2026-12-04) |
+| E · L3 closure | Open. Post-minimum evidence reviewed. Owner decision pending. | Record the owner decision on closure with the documented original-download incident and evidence limitations. [Post-minimum evidence](development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04) |
 | F · S5.6 isolated live candidate | Blocked | Close E, address relevant A findings, freeze the candidate SHA and trusted artifact digest, then validate actual originals, SMTP acceptance, inbox and recovery. |
 | G · Release and production decision | Blocked | Resolve release blockers, finish B–F as applicable and obtain explicit owner approval for publication and production activation. |
 
@@ -44,6 +44,6 @@ Synthetic fixtures verified that messages of 10,485,759 and 10,485,760 bytes fit
 
 ## L3 and S5.6 evidence
 
-L3's minimum observation period elapsed on **2026-12-04 at 16:11:34 UTC (17:11:34 CET)**. The December 2 checkpoint remains the most recent operating evidence reviewed. Phase E closure requires a post-minimum evidence review, including actual inbox receipts and queue consistency, followed by the owner decision. Use independent state and avoid a second live worker on the same stream for S5.6. Establish the authorized camera, account, SMTP recipient, test scope and stop/recovery criteria before starting. [Closure evidence status](development/TEST_EVIDENCE.md#l3-closure-evidence-status-2026-12-04)
+L3's minimum observation period elapsed on **2026-12-04 at 16:11:34 UTC (17:11:34 CET)**. The post-minimum capture at 17:41:22 UTC (18:41:22 CET) shows 10,158 complete cycles and reconciled SMTP and queue counters. L3 closure with documented limitations is recommended. The owner decision is pending. Use independent state and avoid a second live worker on the same stream for S5.6. Establish the authorized camera, account, SMTP recipient, test scope and stop/recovery criteria before starting. [Post-minimum evidence](development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04)
 
 After Phase E closure, document the DL04's persistent photo/video setting request and verify its effect on SD recordings. Use separate XG-23 evidence to decide whether its firmware supports the same control. This comparison is part of the UBox research track. [Post-L3 capture mode comparison](UBOX_RESEARCH.md#post-l3-capture-mode-comparison)

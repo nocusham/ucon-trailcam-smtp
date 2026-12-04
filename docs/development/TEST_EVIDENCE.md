@@ -11,7 +11,8 @@ This index records verification checkpoints and their source commits. Capture da
 | L3 · 2026-11-28 interim | Initial counters and offline examination of supplied logs record early cloud, relay and telemetry behavior. See the original interim record for its successive windows and counting limitations. |
 | L3 · 2026-11-29 interim on `163f46ba2e355654a477a62073441dd61bbecb5a` | Supplied evidence through 2,658 successful cloud cycles. 29 new events, 28 verified originals, 28 SMTP acceptances and one pending original with seven persisted missing retries. No independent inbox or event-completeness verification at this checkpoint. |
 | L3 · 2026-12-02 interim | 6,976 consecutive logged cycles, 41 new events and 40 accepted image messages. The same original remained pending after 19 confirmed failures. The supplied inbox excerpts show all 12 new image mails since the November 29 checkpoint and three original-download alarms. [Checkpoint details](#l3-interim-checkpoint-2026-12-02) |
-| L3 · 2026-12-04 closure status | The minimum period elapsed. The December 2 checkpoint remains the most recent operating evidence reviewed. [Outstanding closure evidence](#l3-closure-evidence-status-2026-12-04) |
+| L3 · 2026-12-04 status before host capture | The minimum period elapsed. The December 2 checkpoint was the latest operating evidence at publication. [Outstanding closure evidence](#l3-closure-evidence-status-2026-12-04) |
+| L3 · 2026-12-04 post-minimum capture | 10,158 complete cycles, 50 accepted image messages and one pending original after 28 confirmed failures. The inbox excerpts show 50 image and five download fault mails. [Post-minimum evidence](#l3-post-minimum-evidence-2026-12-04) |
 
 Full historical analyses, test conditions, telemetry windows and findings are preserved in the [pinned service evidence](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/SERVICE.md). These are separate from the new candidate validation gate. The [development history](DEVELOPMENT_HISTORY.md) retains earlier camera communication, experiments and observations.
 
@@ -38,7 +39,7 @@ The cloud log contained 11 recovery entries. At the snapshot the persistent fail
 
 ### L3 closure evidence status (2026-12-04)
 
-Phase E remains open. The seven-day minimum elapsed at **2026-12-04 16:11:34 UTC (17:11:34 CET)**. The most recent operating evidence reviewed for this update is still the [December 2 checkpoint](#l3-interim-checkpoint-2026-12-02). A post-minimum operating snapshot and an owner decision are pending.
+This section records the status before the December 4 host capture. The seven-day minimum elapsed at **2026-12-04 16:11:34 UTC (17:11:34 CET)**. At publication, the latest operating evidence was the [December 2 checkpoint](#l3-interim-checkpoint-2026-12-02). The [December 4 host capture](#l3-post-minimum-evidence-2026-12-04) provides the subsequent operating evidence.
 
 | Reference point | Evidence |
 | --- | --- |
@@ -49,7 +50,43 @@ Phase E remains open. The seven-day minimum elapsed at **2026-12-04 16:11:34 UTC
 | Missing original | The photo captured at 2026-11-29 06:14:51 UTC (07:14:51 CET) was pending after 19 confirmed failures. The last confirmed failure was at 2026-12-02 10:59:04 UTC (11:59:04 CET), with the next attempt due at 16:59:04 UTC (17:59:04 CET). The camera incident remained open. The current retry and incident state is pending review. |
 | Inbox and telemetry | The December 2 excerpts showed 12 image mails for captures after the November 29 checkpoint and three original-download alarms dated November 30 through December 2. A full inbox reconciliation is pending. Earlier CSV evidence covered 531 samples and 178 distinct observations through November 29. The December 2 SQLite reading was one current telemetry snapshot. |
 
-The closure review needs the process and matching log, a read-only SQLite snapshot, the local telemetry CSV through the end of the observation, and actual inbox evidence for the L3 interval. Review each source's capture time if the worker is still running. In the log, a cycle header shows a start and the final alarm dispatch line shows that the cycle reached its last stage with cleanup disabled. Compare uptime and the cycle sequence for gaps, duplicates, restarts and stops. Review cloud, relay and SMTP counters alongside SQLite. Count accepted messages by distinct Message-ID and images by event receipt, bounded by the receipt acceptance time. Match inbox headers locally and report image and alarm coverage. Use persisted retry failures and incident timestamps to review the missing original, and count telemetry observations per camera by `observed_utc`. [Phase E criteria](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
+The closure review needs the process and matching log, a read-only SQLite snapshot, the available telemetry observations, and actual inbox evidence for the L3 interval. Review each source's capture time if the worker is still running. In the log, a cycle header shows a start and the final alarm dispatch line shows that the cycle reached its last stage with cleanup disabled. Compare uptime and the cycle sequence for gaps, duplicates, restarts and stops. Review cloud, relay and SMTP counters alongside SQLite. Count accepted messages by distinct Message-ID and images by event receipt, bounded by the receipt acceptance time. Match inbox headers locally and report image and alarm coverage. Use persisted retry failures and incident timestamps to review the missing original, and count telemetry observations per camera by `observed_utc`. [Phase E criteria](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
+
+### L3 post-minimum evidence (2026-12-04)
+
+The owner supplied a bounded read-only log and SQLite capture on the DEATTI DL04 reference checkout and nine overlapping inbox excerpts. The SQLite cutoff was **2026-12-04 17:41:22.261 UTC (18:41:22.261 CET)**, 1 h 29 min 48.261 s after the seven-day minimum. The log bounds immediately before and after the database snapshot contained the same 2,725,808 bytes. A single worker was observed at both process checks, with the expected database and log open directly or through its log writer. Download, image mail and alerts were enabled, and cleanup was disabled.
+
+| Time evidence | UTC | CET |
+| --- | --- | --- |
+| Log header start, checkout `163f46ba2e355654a477a62073441dd61bbecb5a` | 2026-11-27 16:11:34 | 2026-11-27 17:11:34 |
+| Start reported for the process observed on December 4 | 2026-11-27 16:15:49 | 2026-11-27 17:15:49 |
+| Minimum observation end | 2026-12-04 16:11:34 | 2026-12-04 17:11:34 |
+| Last complete cycle, 10,158 | 2026-12-04 between 17:39:12.248 and 17:41:22.248 | 2026-12-04 between 18:39:12.248 and 18:41:22.248 |
+| SQLite cutoff | 2026-12-04 17:41:22.261 | 2026-12-04 18:41:22.261 |
+
+Cycle starts 1 through 10,158 each had the final alarm summary. Two complete cycles started after the first timed log boundary, which places cycle 10,158 after the minimum. The sequence had zero gaps, repeated numbers, counter decreases or terminal stop or completion records. The reported process start is 4 min 15 s after the log header and 2 min 2 s after the first L3 receipt. It also differs from the start inferred at the November 29 checkpoint. The cause of the timing discrepancy is unresolved. The log supports sequential operation through the cutoff, with the last complete cycle at least 7 days 1 h 23 min after the start reported for the observed process. [November 29 checkpoint](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/SERVICE.md#l3-interim-checkpoint-2026-11-29)
+
+| Metric | December 2 | December 4 | Change |
+| --- | ---: | ---: | ---: |
+| Logged cycle starts | 6,976 | 10,158 | +3,182 |
+| Cloud success / failure / backoff | 6,946 / 13 / 17 | 10,088 / 32 / 38 | +3,142 / +19 / +21 |
+| Cloud recoveries | 11 | 29 | +18 |
+| New events | 41 | 51 | +10 |
+| Relay completions | 56 | 75 | +19 |
+| Verified originals / accepted L3 image messages | 40 / 40 | 50 / 50 | +10 / +10 |
+| Sent / pending events | 50 / 1 | 60 / 1 | +10 / 0 |
+| Confirmed failures for the pending original | 19 | 28 | +9 |
+| Accepted / failed alarm sends | 3 / 0 | 5 / 0 | +2 / 0 |
+
+The log recorded 75 relay openings and 75 completions. The cloud cursor reached **17:40:41 UTC (18:40:41 CET)** with about 41 s of lag, a persistent failure count of zero and `next_due=0`. The 50 L3 image messages counted by distinct Message-ID have 50 accepted event receipts with matching download receipts. The acceptance interval begins at the log header and ends at the SQLite cutoff. Committed L3 acceptances range from November 27 at 16:13:47 UTC to December 4 at 14:31:41 UTC. Another ten accepted messages and image receipts predate L3. There were zero open receipts, sent events without accepted receipts, or accepted receipts without a sent event. The log recorded zero SMTP setup failures, uncertain submissions and acceptance commit failures.
+
+The pending photo was captured November 29 at **06:14:51 UTC (07:14:51 CET)**. SQLite records `missing`, 28 confirmed failures and no download or delivery receipt for this event. The first and last confirmed failures were November 29 at 06:15:28 UTC (07:15:28 CET) and December 4 at 17:01:46 UTC (18:01:46 CET), a span of 5 days 10 h 46 min 18 s. The next attempt was due December 4 at 23:01:46 UTC (December 5 at 00:01:46 CET), six hours after the last failure. The camera incident remained open. The last accepted fault notice was stored at 10:58:22 UTC (11:58:22 CET) on December 4. The five visible original-download fault mails span November 30 through December 4, with one each day. The last inbox entry shows 11:58 CET. The supplied views show zero recovery mails. The persisted retry state supports the failure count on this checkout, where the relay context can suppress retry log lines.
+
+The nine supplied inbox views show 50 distinct image mail entries by capture timestamp and attachment preview after removing overlap and excluding older test entries. Capture times in the subjects range from November 27 at 16:12:48 UTC (17:12:48 CET) to December 4 at 14:31:03 UTC (15:31:03 CET). The counts agree with the committed L3 image and alarm totals. The views provide visual evidence of arrival for the entries shown. Message-ID reconciliation, precise receipt times for most messages and mailbox-wide duplicate detection remain unverified.
+
+SQLite's latest per-camera observation was **17:36:41 UTC (18:36:41 CET)** on December 4, with battery 100, signal code 3, online code 2, charging 0 and low power 0. The last reported activity was 17:02:00 UTC (18:02:00 CET). This reference version replaces the observation for each camera in `camera_telemetry`. The separate read-only query at 17:57:01 UTC (18:57:01 CET) found one telemetry row for one camera on the same checkout and confirmed the per-camera primary key. Its newer observation was 17:51:42 UTC (18:51:42 CET), 901 seconds after the observation at the cutoff, with the same reported values and last activity time. The previously reviewed series covered 531 local reads and 178 observations through November 29. These two December 4 snapshots establish one interval. The intervening series and its gaps remain unverified. Battery values are cloud reports. The earlier ambient-temperature data came from a separate sensor. [Runtime telemetry storage](https://github.com/nocusham/ucon-trailcam-smtp/blob/163f46ba2e355654a477a62073441dd61bbecb5a/camera_telemetry.py) · [Earlier telemetry evidence](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/SERVICE.md#l3-interim-checkpoint-2026-11-29)
+
+**Phase E remains open pending the owner's decision.** The review recommends closure with the documented outstanding original, process-start discrepancy, telemetry coverage and visual inbox reconciliation. [Phase E criteria](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
 
 ## Retention and historical delivery R1-R4
 

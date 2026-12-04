@@ -125,6 +125,10 @@ Both ports returned `EHLO 250` and advertised `SIZE 10485760` (10 MiB). The 5025
 
 The report observed the same certificate before and during the diagnostic send. That invocation established encrypted transport and JPEG import while certificate and hostname verification were disabled. Delivery on port 5465 with server identity verified remains open. The bridge's TLS transport uses Python's default verification context. [Bridge transport](../../src/ucon_trailcam_smtp/smtp_transport.py) · [Python TLS context](https://docs.python.org/3.13/library/ssl.html#ssl.create_default_context) · [Forum report on port 5465](https://forum.wildundhund.de/posts/5562371/)
 
+## XEGA XG-23 and UBox interim results (2026-12-04)
+
+The supplied December 2–4 tests on a dedicated UBox account verified authenticated device selection, complete SD day lists, two byte-verified MP4 downloads in separate relay sessions and one controlled new SD entry observed twice. The bounded cloud lists were empty with cloud storage disabled. The companion JPEG matched an independent SD copy in a reconstructed app transfer. Reconnect reliability, independent JPEG retrieval and automatic still capture remain open. [Full test analysis and SDK comparison](XG23_UBOX_EVIDENCE.md)
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

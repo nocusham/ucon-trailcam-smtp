@@ -11,6 +11,7 @@ This index records verification checkpoints and their source commits. Capture da
 | L3 · 2026-11-28 interim | Initial counters and offline examination of supplied logs record early cloud, relay and telemetry behavior. See the original interim record for its successive windows and counting limitations. |
 | L3 · 2026-11-29 interim on `163f46ba2e355654a477a62073441dd61bbecb5a` | Supplied evidence through 2,658 successful cloud cycles. 29 new events, 28 verified originals, 28 SMTP acceptances and one pending original with seven persisted missing retries. No independent inbox or event-completeness verification at this checkpoint. |
 | L3 · 2026-12-02 interim | 6,976 consecutive logged cycles, 41 new events and 40 accepted image messages. The same original remained pending after 19 confirmed failures. The supplied inbox excerpts show all 12 new image mails since the November 29 checkpoint and three original-download alarms. [Checkpoint details](#l3-interim-checkpoint-2026-12-02) |
+| L3 · 2026-12-04 closure status | The minimum period elapsed. The December 2 checkpoint remains the most recent operating evidence reviewed. [Outstanding closure evidence](#l3-closure-evidence-status-2026-12-04) |
 
 Full historical analyses, test conditions, telemetry windows and findings are preserved in the [pinned service evidence](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/SERVICE.md). These are separate from the new candidate validation gate. The [development history](DEVELOPMENT_HISTORY.md) retains earlier camera communication, experiments and observations.
 
@@ -34,6 +35,21 @@ SQLite held 50 sent events, including 10 from before L3, and one pending event. 
 The photo captured November 29 at 06:14:51 UTC remained pending. Its latest retry reason was `missing`, and the camera incident remained open. The first and last confirmed failures span 76.7 hours. The last failure at 10:59:04 UTC on December 2 scheduled the next attempt for 16:59:04 UTC, a six-hour interval. The latest alarm timestamp was 10:57:57 UTC, consistent with the mail visible at 11:58 CET. The cause of the missing original remains open.
 
 The cloud log contained 11 recovery entries. At the snapshot the persistent failure counter was zero and the cursor lag was 55 seconds. The 12:27:01 UTC telemetry snapshot reported battery 100, signal 3, online state 2, charging 0 and low power 0, with timestamp 10:59:17 UTC for the last reported activity. Cumulative data and media occupied approximately 2.6 MiB and 20 MiB, respectively, according to `du -sh`. [L3 closure criteria](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
+
+### L3 closure evidence status (2026-12-04)
+
+Phase E remains open. The seven-day minimum elapsed at **2026-12-04 16:11:34 UTC (17:11:34 CET)**. The most recent operating evidence reviewed for this update is still the [December 2 checkpoint](#l3-interim-checkpoint-2026-12-02). A post-minimum operating snapshot and an owner decision are pending.
+
+| Reference point | Evidence |
+| --- | --- |
+| Runtime checkout and log start | `163f46ba2e355654a477a62073441dd61bbecb5a`. The recorded log header starts at 2026-11-27 16:11:34 UTC (17:11:34 CET). |
+| Process observation | The November 29 observation at 12:22:52 UTC (13:22:52 CET) reported 44 h 11 min 17 s of elapsed process time. That implies a start near 2026-11-27 16:11:35 UTC (17:11:35 CET). The December 2 checkpoint reported the same process, with elapsed time given to the minute. [November 29 evidence](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/SERVICE.md#l3-interim-checkpoint-2026-11-29) |
+| Latest operating snapshot | 2026-12-02 12:34:56 UTC (13:34:56 CET). Cycle 6,976 is the last logged cycle number in that checkpoint. The final complete cycle and its time still require the log tail and a timestamp or capture bounds. |
+| Intake, delivery and queue | 41 new events, 56 completed relay sessions and 40 verified originals. The 40 accepted image messages each had one committed event receipt. SQLite also held ten pre-L3 sent events and one pending event. The December 2 snapshot recorded zero open receipts and zero sent events without an accepted receipt. |
+| Missing original | The photo captured at 2026-11-29 06:14:51 UTC (07:14:51 CET) was pending after 19 confirmed failures. The last confirmed failure was at 2026-12-02 10:59:04 UTC (11:59:04 CET), with the next attempt due at 16:59:04 UTC (17:59:04 CET). The camera incident remained open. The current retry and incident state is pending review. |
+| Inbox and telemetry | The December 2 excerpts showed 12 image mails for captures after the November 29 checkpoint and three original-download alarms dated November 30 through December 2. A full inbox reconciliation is pending. Earlier CSV evidence covered 531 samples and 178 distinct observations through November 29. The December 2 SQLite reading was one current telemetry snapshot. |
+
+The closure review needs the process and matching log, a read-only SQLite snapshot, the local telemetry CSV through the end of the observation, and actual inbox evidence for the L3 interval. Review each source's capture time if the worker is still running. In the log, a cycle header shows a start and the final alarm dispatch line shows that the cycle reached its last stage with cleanup disabled. Compare uptime and the cycle sequence for gaps, duplicates, restarts and stops. Review cloud, relay and SMTP counters alongside SQLite. Count accepted messages by distinct Message-ID and images by event receipt, bounded by the receipt acceptance time. Match inbox headers locally and report image and alarm coverage. Use persisted retry failures and incident timestamps to review the missing original, and count telemetry observations per camera by `observed_utc`. [Phase E criteria](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
 
 ## Retention and historical delivery R1-R4
 

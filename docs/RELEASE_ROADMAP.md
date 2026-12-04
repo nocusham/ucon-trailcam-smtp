@@ -47,3 +47,5 @@ UBIA event completeness (A-005), live relay behavior (A-011) and live mail deliv
 ## L3 and S5.6 evidence
 
 L3's minimum observation period ends **2026-12-04 17:11:34 CET (16:11:34 UTC)**. The December 2 checkpoint is interim. Verify actual inbox receipts and queue consistency before treating L3 as closed. Use independent state and avoid a second live worker on the same stream for S5.6. Establish the authorized camera, account, SMTP recipient, test scope and stop/recovery criteria before starting. [December 2 checkpoint](development/TEST_EVIDENCE.md#l3-interim-checkpoint-2026-12-02)
+
+After Phase E closure, document the DL04's persistent photo/video setting request and verify its effect on SD recordings. Use separate XG-23 evidence to decide whether its firmware supports the same control. This comparison is part of the UBox research track. [Post-L3 capture mode comparison](UBOX_RESEARCH.md#post-l3-capture-mode-comparison)

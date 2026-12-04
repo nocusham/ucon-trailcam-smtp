@@ -12,6 +12,8 @@ The current bridge's automatic intake filters for H4 cloud photo items. Its SD m
 
 If the regular app offers an automatic still mode, test one motion event. Record the original setting and restore it afterward. The acceptance evidence is one new native event key and a directly retrieved complete still whose name, capture time, format and SHA-256 agree with an independently obtained SD copy. The app setting and event record establish the capture's origin.
 
+The post-L3 DL04 comparison will identify the persistent photo/video setting and assess whether the tested XEGA firmware supports it. A switch on the DL04 establishes the behavior for that camera and firmware. XEGA support needs its own setting and recording evidence. [Post-L3 capture mode comparison](../UBOX_RESEARCH.md#post-l3-capture-mode-comparison)
+
 ## Intraday list and relay evidence
 
 In one operator-run session on December 4, a short elapsed UTC interval used two known recording seconds as its boundaries. The native camera reply contained all three advertised unique keys on one page, including both boundary entries. Client filtering excluded the end boundary. The two remaining keys exactly matched the subset of the previously complete day list. This establishes inclusive native endpoints and a half-open client selection for the tested interval.

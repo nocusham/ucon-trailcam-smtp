@@ -99,6 +99,8 @@ Use the existing reference Ubuntu development server and separate experimental d
 
 ### XEGA XG-23 (UBox) · standalone validation
 
+The operator found SD video and motion detection enabled and no automatic still mode in the menus checked. The compatibility review also verified the bridge's photo match rule offline. One intraday read matched the complete day reference after client filtering, and a generic MP4 read matched an independent SD copy. Automatic original still capture remains unverified for this setup. [Original-photo compatibility review](development/XG23_UBOX_COMPATIBILITY.md)
+
 1. Establish whether the tested firmware exposes automatic still capture. If available, associate one controlled capture with its event and compare the retrieved original with the card.
 2. Extend the standalone reader evidence if needed for continuous intake. Use the measured reconnects and complete day reads as the baseline for close correlation, intraday query widths, camera-generated page boundaries and token renewal.
 3. Use the two controlled motion tests as the SD event baseline. Establish read cost, completeness and duplicate handling under the intended cadence before choosing an event source. Cloud event availability depends on separately verified entitlement and responses.

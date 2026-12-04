@@ -1,13 +1,13 @@
 # UBox protocol research and additional-camera validation plan
 
-The 2026-11-26 review used source and documentation during the DEATTI DL04 soak test. Model validation remains open.
+The November 26, 2026 review compared public sources with the DEATTI DL04 implementation. Tests on December 2–4 then verified a standalone XG-23 read path on a separate UBox account. Two sessions retrieved the same SD MP4 intact, and a controlled test detected one new SD entry. Relay readiness across repeats, independent JPEG retrieval and automatic still capture remain open. [XG-23 evidence and SDK comparison](development/XG23_UBOX_EVIDENCE.md)
 
-On 2026-12-02 the owner reported that the Xega XG-23 was enrolled under a separate UBox account. The app showed video capture and offered no switch to still-photo capture for that device. UBox rejected the Ucon account login. The reason for the capture-mode limitation and XG-23 enrollment in Ucon remain open.
+The owner reported video capture with no still-photo switch shown for this XG-23. UBox rejected the Ucon account login. The cause of the capture-mode limitation and XG-23 enrollment in Ucon remain open.
 
 ## Scope and evidence
 
 - Reference camera: DEATTI DL04 (Ucon), historically called H4 in this repository. Existing SD-original, SMTP and bounded continuous service tests succeeded.
-- Next reference: WOLFANG WT08-WB (Ucon), then Xega XG-23 (UBox), after the agreed first-system milestones. App associations are the project owner's information, not independent hardware verification.
+- Additional cameras: the XEGA XG-23 was tested independently over UBox. WOLFANG WT08-WB validation is pending. Its Ucon association comes from the owner.
 - External source: [mahumadad/ubox-p4p, pinned revision 6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8](https://github.com/mahumadad/ubox-p4p/tree/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8). GitHub metadata reports last push 2026-07-22; later issue reports were also inspected. This was a static source/documentation review, not a reproduction of its experiments.
 - Current dependency: [p4p-camera-sdk v0.1.16](https://github.com/ArtemKiyashko/p4p_camera_sdk/tree/v0.1.16). The SDK itself attributes its P4P crypto implementation to ubox-p4p. Its [credentials.py](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/credentials.py) and [p4p_crypto.py](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/p4p_crypto.py) were inspected.
 
@@ -15,7 +15,9 @@ Evidence labels below distinguish our tested behavior, external author reports/s
 
 ## 1. REST cloud API: high reuse potential
 
-| Aspect | Current Ucon implementation | UBox documented behavior |
+The table records the historical source comparison. The XG-23 test confirmed a different login path and an assigned API host. Both its bounded API calls and the app's full-day cloud list were empty for the account with cloud video storage disabled. [Observed XG-23 API](development/XG23_UBOX_EVIDENCE.md#account-cloud-api-and-telemetry)
+
+| Aspect | Current Ucon implementation | Historical UBox reference |
 | --- | --- | --- |
 | Portal | https://portal-uni-acc.ubiam.com | https://portal.ubianet.com |
 | App context | app=ucon, ver=2.0.10 | app=ubox, ver=3.0.0 |
@@ -51,7 +53,7 @@ The external project documents a vendor P4P envelope, master/relay discovery, KC
 
 Sources: [p4p_crypto.py](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/p4p_crypto.py), especially lines 35–85 and 137–192; [p4p_stream.py](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/p4p_stream.py), especially lines 424–454 and 545–584; [KCP_DEMUX.md](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/KCP_DEMUX.md#L13-L64). Local comparison: h4_crypto.py, h4_receive.py, probe.py relay_compat and existing development history.
 
-The external author reports about one GOP (roughly two seconds of video) from the relay and repeated KCP windows without progress. The author proposes that upstream ACKs may not reach or be applied by the camera; the findings document also allows missing upstream fields or bounded bootstrap behavior. A phone test using relay-only transport reportedly succeeded. Our DL04 path achieved complete file transfer, but under different camera/network/client conditions. The unencoded outbound wrapper and missing tail permutations are concrete code differences worth testing if a new camera stalls; they are not proven causes of the external failure. Do not assert that relays are universally incapable of sustained transfer, or that our corrections will necessarily solve UBox. Distinguish wake acknowledgement, binding, camera KCP progress, native control reply and actual JPEG completion in diagnostics. Avoid persistent live streams, unnecessary wake bursts and gap-tolerant reconstruction for battery-operated original retrieval. Do not hard-code historical server IPs or open inbound ports simply because an older external example uses a VPS.
+The external author reports about one GOP (roughly two seconds of video) from the relay and repeated KCP windows without progress. The author proposes that upstream ACKs may not reach or be applied by the camera; the findings document also allows missing upstream fields or bounded bootstrap behavior. A phone test using relay-only transport reportedly succeeded. Our DL04 path achieved complete file transfer under different camera/network/client conditions. The XG-23 read probe has since verified full MP4 transfers and observed intermittent timeouts before valid device info. The cause of the reported external failure remains open. Distinguish wake acknowledgement, binding, camera KCP progress, native control reply and file completion in diagnostics. Avoid persistent live streams, unnecessary wake bursts and gap-tolerant reconstruction for battery-operated original retrieval. Do not hard-code historical server IPs or open inbound ports simply because an older external example uses a VPS. [XG-23 relay evidence](development/XG23_UBOX_EVIDENCE.md#relay-readiness-and-device-controls)
 
 See [README sections 4–6](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/README.md#L167-L253) and [FINDINGS.md relay analysis](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/FINDINGS.md#L304-L337).
 
@@ -61,14 +63,16 @@ External ENDPOINTS.md section 4 describes cloud snapshots but no verified full c
 
 For DL04 we already have staged native SD listing (256/257), timestamp correlation (observed cloud photo type 1 / SD type 4, length 65535), original metadata (260/261), data (262/263), complete block coverage and metadata MD5 checks. These are candidates for a controlled read-only comparison, not a universal UBox command/schema mapping. Never substitute img_url or a live frame silently. If SD list type, metadata checksum, file type or native name differs, stop and investigate against the official app for the owned camera. Do not guess at firmware settings, recording controls or deletion commands. Verify the downloaded file against an independently obtained original from that camera's SD card.
 
+For the tested XG-23, the native path returned complete video files. Its paired 640 × 360 JPEG matched the card in a reconstructed app transfer. A standalone JPEG fetch and an original still from automatic capture are separate validation tasks. [XG-23 file evidence](development/XG23_UBOX_EVIDENCE.md#sd-inventory-event-matching-and-file-integrity)
+
 Sources: [ENDPOINTS.md, lines 287–310](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/ENDPOINTS.md#L287-L310), [IOCTRLS.md, lines 105–115](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/IOCTRLS.md#L105-L115); local h4_events.py, h4_download.py, event_match.py.
 
 ## 4. Relevant open upstream issues
 
-Checked 2026-11-26; these are user reports, not confirmed solutions or tests of the ordered XG-23.
+The November 26 review recorded the following external user reports. The dedicated XG-23 tests are reported separately. [XG-23 evidence](development/XG23_UBOX_EVIDENCE.md)
 
 - [#2 Recording Retrieval from SD card](https://github.com/mahumadad/ubox-p4p/issues/2), opened 2026-07-18: no solution in the reviewed issue.
-- [#3 Accessing 4G camera, password?](https://github.com/mahumadad/ubox-p4p/issues/3), opened 2026-08-26: uncertainty about device credentials. Our preferred approach remains authenticated device-list discovery, not guessed or default passwords. Verify that UBox returns a usable device_pwd for the owner's exact UID.
+- [#3 Accessing 4G camera, password?](https://github.com/mahumadad/ubox-p4p/issues/3), opened 2026-08-26: uncertainty about device credentials. The December XG-23 test used the owner's device-list record for that camera and authenticated a read session. Applicability to other models remains open.
 - [#4 Relay wake acknowledgements but no session on XG-S20-AU4g / RBX](https://github.com/mahumadad/ubox-p4p/issues/4), opened 2026-08-30: another Xega model, XG-S20, firmware 2254.0.19.23, not XG-23. The reporter used a Windows implementation based on the pinned builders, not the unmodified external CLI. Eleven attempts and another reachability probe received wake responses but no binding/session or media; official UBox app live view worked. KCP media delivery was never reached. This is a reason to test pre-session discovery/binding independently and not assume every 4G model is compatible. Our outbound KCP fixes cannot explain a failure that precedes KCP without additional evidence. All three issues were open with no comments when inspected.
 
 ## 5. Sleep, hardware and data use
@@ -81,11 +85,11 @@ Retain the event-driven approach: passive authenticated cloud polling, no direct
 
 Keep a single application and reuse the verified queue, mail routing, retries, telemetry, retention and later image-footer pipeline. Separate provider/account authentication from camera-specific transport capabilities. Do not duplicate the whole service or switch the dependency during the current soak test. Provider/account identifiers should scope tokens, cloud cursors, login/API incidents and backoff; camera identity must not rely on unproven global UID uniqueness. If a schema migration is needed, preserve existing sent and uncertain receipts, document backup/rollback and test deduplication. Transport variants should be selected explicitly after validation; unsupported cameras fail closed. Never activate newly discovered cameras automatically. No broad concurrent SDK monkeypatching; the current sequential scoped compatibility wrapper must be preserved or replaced by isolated implementation before parallel relay work. These are future design decisions, not implemented configuration options.
 
-## 7. Staged test plan (after the existing first-system milestones)
+## 7. Staged test plan
 
 Use the existing reference Ubuntu development server and separate experimental databases/media directories, private test recipients and authorized accounts. Do not change the active production installation or the current soak-test process. Capture only sanitized metadata and aggregate counters in public notes.
 
-### WOLFANG WT08-WB (Ucon) — first
+### WOLFANG WT08-WB (Ucon) · pending
 
 1. Record actual label, app model, firmware version, app version and whether using a personal SIM; do not publish UID or serial.
 2. Enroll in the normal Ucon account, check exact UID and device-list schema, including battery and last-activity field. Keep new camera disabled for automatic service until tested.
@@ -93,20 +97,19 @@ Use the existing reference Ubuntu development server and separate experimental d
 4. One bounded relay test, then SD listing and original download using the existing DL04 path as a candidate. Compare native name, capture time, JPEG dimensions, MD5 and independent SD original bytes. If incompatible, inspect the ordinary app workflow on the owned device; do not relax validation.
 5. Test a batch, idle no-relay behavior, restart deduplication, SMTP routing to a distinct private recipient, and coexistence with DL04. Include a simulated or naturally occurring single-camera failure, ensuring it does not block the other camera. Record actual SIM consumption separately.
 
-### Xega XG-23 (UBox) — second
+### XEGA XG-23 (UBox) · standalone validation
 
-1. Confirm physical/app model and firmware, then authenticate via a separate ordinary UBox account with an isolated read-only cloud probe. Verify portal/context/response schema using normal app behavior. No automatic trial of Ucon credentials or repeated wrong-password attempts.
-2. Discover exact authorized device UID and presence of usable relay credentials, without printing secret values. Test passive event intake with a fresh baseline, repeated PIR stills and app closed. Verify whether cloud entitlement, pagination, timestamps, photo type and battery support the same semantics. Check latest_active_utc independently.
-3. Run a bounded P4P diagnostic on the owned camera. Distinguish discovery, wake acknowledgement, session binding, KCP progress and settings/list response. If binding fails, focus on pre-session differences; if KCP stalls, compare wrapper encoding/tails/draining against the existing DL04 implementation and normal app evidence. No blanket retry storms or bypass attempts.
-4. Validate SD event/file protocol separately as for WOLFANG. Require full JPEG bytes and verified original identity, not a live clip/thumbnail. If unsupported, leave automatic download disabled.
-5. Only after single-camera success, integrate an isolated UBox provider/account into the service. Test Ucon plus UBox concurrently at the application level with sequential relays; independent login/API failure/backoff, per-camera routing, no duplicates, no additional idle wakes and no cross-provider credentials. Run bounded and extended reference-server tests before any deployment upgrade.
+1. Use the verified account, device and SD read path as the baseline. Record the stages of a fresh session and characterize reconnects and close results with a bounded number of attempts on the separate test account.
+2. Verify an independent companion-JPEG download against the card. Test arbitrary interval and event selection and safe destination writes with offline fixtures before one bounded live check. Establish whether the device can produce an automatic still suitable for the existing bridge.
+3. Repeat controlled SD detection. Record unique keys, raw event fields, timestamp correlation and completeness. Establish the cloud behavior under the available entitlement and the cost of wake/read attempts before choosing an event source.
+4. Evaluate isolated UBox integration after the photo and event criteria are met. Test per-account backoff, per-camera routing and deduplication, and authorization separation in mixed-provider acceptance. [Evidence, remaining gaps and priorities](development/XG23_UBOX_EVIDENCE.md#implementation-provenance-and-project-decision)
 
 ## 8. Reuse and licensing
 
-The external repository contains an [MIT LICENSE](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/LICENSE) with an interoperability disclaimer; GitHub metadata classifies it as Other/NOASSERTION. The text grants MIT permissions subject to retaining the notices. The current SDK explicitly attributes its vendored codec to that project. If borrowing actual code later, preserve applicable copyright/license notices and verify provenance of each component. This does not resolve the separate SDK-wide licensing question previously recorded. Do not redistribute vendor native binaries or firmware. No additional dependency or external code adopted in this review.
+The external repository contains an [MIT LICENSE](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/LICENSE) with an interoperability disclaimer; GitHub metadata classifies it as Other/NOASSERTION. The text grants MIT permissions subject to retaining the notices. The current SDK explicitly attributes its vendored codec to that project. The external XG-23 test package also credits an MIT codec extract and tagged MIT KCP sources. Preserve applicable notices and component provenance in future code imports. The SDK-wide license question is still open under Phase D. [XG-23 provenance](development/XG23_UBOX_EVIDENCE.md#implementation-provenance-and-project-decision) · [SDK license request](https://github.com/ArtemKiyashko/p4p_camera_sdk/issues/1)
 
 Potential upstream feedback after successful model validation: narrowly scoped tests for encoded relay output, tail handling and complete receive-queue draining, with synthetic fixtures and sanitized aggregate observations. Do not present DL04 results as proof of the cause of issue #4; do not post private captures or identifiers. No external issue or pull request created by this review.
 
 ## Conclusion
 
-Highest reuse potential: account-scoped REST event discovery and the shared P4P/KCP foundations. Highest remaining risk: actual relay binding and full SD-original compatibility on the new 4G models. Preserve our verified DL04 implementation; test WOLFANG first, Xega separately, then combine. No change to the current milestone sequence or running soak test.
+The XG-23 results support a standalone SD reader for the tested firmware. Reliable repeat sessions, a usable automatic event source and independently verified still originals are the next compatibility questions. WOLFANG needs its own validation. Application acceptance continues through the documented DL04 milestones. [Release roadmap](RELEASE_ROADMAP.md)

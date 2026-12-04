@@ -1,6 +1,6 @@
 # UBox protocol research and additional-camera validation plan
 
-The November 26, 2026 review compared public sources with the DEATTI DL04 implementation. Tests on December 2–4 then verified a standalone XG-23 read path on a separate UBox account. Two sessions retrieved the same SD MP4 intact, and a controlled test detected one new SD entry. Relay readiness across repeats, independent JPEG retrieval and automatic still capture remain open. [XG-23 evidence and SDK comparison](development/XG23_UBOX_EVIDENCE.md)
+The November 26, 2026 review compared public sources with the DEATTI DL04 implementation. Tests on December 2–4 then verified a standalone XG-23 read path on a separate UBox account. The December 4 follow-up verified independent companion-JPEG retrieval, complete SD reads after measured reconnects and a second controlled motion record. The minimum reliable reconnect interval and automatic still capture remain open. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) · [Interim evidence and SDK comparison](development/XG23_UBOX_EVIDENCE.md)
 
 The owner reported video capture with no still-photo switch shown for this XG-23. UBox rejected the Ucon account login. The cause of the capture-mode limitation and XG-23 enrollment in Ucon remain open.
 
@@ -63,7 +63,7 @@ External ENDPOINTS.md section 4 describes cloud snapshots but no verified full c
 
 For DL04 we already have staged native SD listing (256/257), timestamp correlation (observed cloud photo type 1 / SD type 4, length 65535), original metadata (260/261), data (262/263), complete block coverage and metadata MD5 checks. These are candidates for a controlled read-only comparison, not a universal UBox command/schema mapping. Never substitute img_url or a live frame silently. If SD list type, metadata checksum, file type or native name differs, stop and investigate against the official app for the owned camera. Do not guess at firmware settings, recording controls or deletion commands. Verify the downloaded file against an independently obtained original from that camera's SD card.
 
-For the tested XG-23, the native path returned complete video files. Its paired 640 × 360 JPEG matched the card in a reconstructed app transfer. A standalone JPEG fetch and an original still from automatic capture are separate validation tasks. [XG-23 file evidence](development/XG23_UBOX_EVIDENCE.md#sd-inventory-event-matching-and-file-integrity)
+For the tested XG-23, the native path returned complete video files and 640 × 360 companion JPEGs. One independent JPEG fetch matched the card byte for byte. A still original from automatic capture is the remaining photo compatibility question. [XG-23 file evidence](development/XG23_UBOX_FOLLOWUP.md#sd-selection-and-file-integrity)
 
 Sources: [ENDPOINTS.md, lines 287–310](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/ENDPOINTS.md#L287-L310), [IOCTRLS.md, lines 105–115](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/IOCTRLS.md#L105-L115); local h4_events.py, h4_download.py, event_match.py.
 
@@ -99,10 +99,10 @@ Use the existing reference Ubuntu development server and separate experimental d
 
 ### XEGA XG-23 (UBox) · standalone validation
 
-1. Use the verified account, device and SD read path as the baseline. Record the stages of a fresh session and characterize reconnects and close results with a bounded number of attempts on the separate test account.
-2. Verify an independent companion-JPEG download against the card. Test arbitrary interval and event selection and safe destination writes with offline fixtures before one bounded live check. Establish whether the device can produce an automatic still suitable for the existing bridge.
-3. Repeat controlled SD detection. Record unique keys, raw event fields, timestamp correlation and completeness. Establish the cloud behavior under the available entitlement and the cost of wake/read attempts before choosing an event source.
-4. Evaluate isolated UBox integration after the photo and event criteria are met. Test per-account backoff, per-camera routing and deduplication, and authorization separation in mixed-provider acceptance. [Evidence, remaining gaps and priorities](development/XG23_UBOX_EVIDENCE.md#implementation-provenance-and-project-decision)
+1. Establish whether the tested firmware exposes automatic still capture. If available, associate one controlled capture with its event and compare the retrieved original with the card.
+2. Extend the standalone reader evidence if needed for continuous intake. Use the measured reconnects and complete day reads as the baseline for close correlation, intraday query widths, camera-generated page boundaries and token renewal.
+3. Use the two controlled motion tests as the SD event baseline. Establish read cost, completeness and duplicate handling under the intended cadence before choosing an event source. Cloud event availability depends on separately verified entitlement and responses.
+4. Evaluate isolated UBox integration after the photo and event criteria are met. Test per-account backoff, per-camera routing and deduplication, and authorization separation in mixed-provider acceptance. [Follow-up evidence and implications](development/XG23_UBOX_FOLLOWUP.md#project-implications)
 
 ## 8. Reuse and licensing
 
@@ -112,4 +112,4 @@ Potential upstream feedback after successful model validation: narrowly scoped t
 
 ## Conclusion
 
-The XG-23 results support a standalone SD reader for the tested firmware. Reliable repeat sessions, a usable automatic event source and independently verified still originals are the next compatibility questions. WOLFANG needs its own validation. Application acceptance continues through the documented DL04 milestones. [Release roadmap](RELEASE_ROADMAP.md)
+The XG-23 results support a standalone SD reader for the tested firmware. Automatic still capture and a durable event source are the photo bridge's compatibility questions. WOLFANG needs its own validation. Application acceptance continues through the documented DL04 milestones. [Release roadmap](RELEASE_ROADMAP.md)

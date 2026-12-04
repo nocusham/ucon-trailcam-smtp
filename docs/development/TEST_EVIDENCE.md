@@ -127,7 +127,11 @@ The report observed the same certificate before and during the diagnostic send. 
 
 ## XEGA XG-23 and UBox interim results (2026-12-04)
 
-The supplied December 2–4 tests on a dedicated UBox account verified authenticated device selection, complete SD day lists, two byte-verified MP4 downloads in separate relay sessions and one controlled new SD entry observed twice. The bounded cloud lists were empty with cloud storage disabled. The companion JPEG matched an independent SD copy in a reconstructed app transfer. Reconnect reliability, independent JPEG retrieval and automatic still capture remain open. [Full test analysis and SDK comparison](XG23_UBOX_EVIDENCE.md)
+The supplied December 2–4 tests on a dedicated UBox account verified authenticated device selection, complete SD day lists, two byte-verified MP4 downloads in separate relay sessions and one controlled new SD entry observed twice. The bounded cloud lists were empty with cloud storage disabled. The companion JPEG matched an independent SD copy in a reconstructed app transfer. [Interim analysis and SDK comparison](XG23_UBOX_EVIDENCE.md)
+
+## XEGA XG-23 and UBox follow-up (2026-12-04)
+
+All six authenticated relay attempts completed their requested reads. Three sessions returned the same complete 23-entry list, including reconnects after 429.552 and 30.530 seconds. Two independent companion JPEGs passed the device checksum, and one matched the SD reference byte for byte. A separate controlled motion increased the SD list from five to six unique entries, and two complete reads confirmed the same new key. The 21 supplied offline tests passed an independent rerun. Automatic original still capture remains unverified. [Follow-up evidence](XG23_UBOX_FOLLOWUP.md)
 
 ## Decisions and original sources
 

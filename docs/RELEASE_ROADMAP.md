@@ -18,7 +18,7 @@ S1–S5.5 technical acceptance is recorded at `e29b269514fc10cd7880d9269076250da
 
 Standalone Revierwelt JPEG import was confirmed on December 2. Certificate-verified TLS on port 5465 and camera-to-Revierwelt acceptance remain open. [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
 
-Standalone XEGA XG-23 research verified a UBox account and SD read path, two intact MP4 downloads and one controlled new SD entry. Next priorities are repeatable relay sessions, independent JPEG retrieval and evidence of an automatic still mode. XG-23 integration remains deferred. The DEATTI DL04 is the service reference camera, with H4 as its historical label. The optional image footer remains planned. [XG-23 evidence](development/XG23_UBOX_EVIDENCE.md) · [Image footer](IMAGE_FOOTER.md)
+Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPEG retrieval, and controlled SD event detection. The December 4 follow-up also verified successful reads at two measured reconnect gaps. Integration remains deferred pending automatic original-still evidence, a supported event source and separate service acceptance. The DEATTI DL04 is the service reference camera, with H4 as its historical label. The optional image footer remains planned. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) · [Image footer](IMAGE_FOOTER.md)
 
 ## Phase A findings
 

@@ -88,7 +88,7 @@ SQLite's latest per-camera observation was **17:36:41 UTC (18:36:41 CET)** on De
 
 **Phase E closed on 2026-12-04 by owner approval.** The decision accepts the outstanding original at the capture cutoff, the process-start discrepancy, the limited telemetry coverage and the visual inbox reconciliation. [Phase E decision](../RELEASE_ROADMAP.md#l3-and-s56-evidence)
 
-The owner's shutdown check found no matching L3 worker at **2026-12-04 18:15:43 UTC (19:15:43 CET)**. The queue and delivery counts above refer to the earlier SQLite cutoff. A separate post-shutdown queue snapshot is pending.
+The owner's shutdown check found no matching L3 worker at **2026-12-04 18:15:43 UTC (19:15:43 CET)**. The owner reported a verified private backup of the L3 log, SQLite database and media with a backup timestamp of **18:29:59 UTC (19:29:59 CET)**. The SQLite copy passed `PRAGMA quick_check` and the file SHA-256 checks passed. The post-shutdown copy held 60 `sent` events, one `pending` event and zero open delivery receipts. The last logged cycle start was 10,192. The detailed cycle and delivery review above covers the earlier cutoff at cycle 10,158.
 
 ## Retention and historical delivery R1-R4
 

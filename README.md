@@ -10,7 +10,7 @@ Ucon Trailcam SMTP is an experimental, self-hosted bridge that sends original SD
 - Persistent retries, camera telemetry and optional alerts, a configurable retention policy, and explicit export or delivery of historical photos.
 - Manual operation or a generated User systemd or system service. The development installation supports backup, update, software rollback and uninstall as the installation owner.
 
-The reference camera is **DEATTI DL04**. The historical label **H4** refers to the same test camera. Standalone XEGA XG-23 research verified UBox SD listing and MP4 retrieval. XG-23 integration remains deferred. Known limits include cloud event completeness, relay interoperability and provider-specific SMTP behavior. [XG-23 evidence](docs/development/XG23_UBOX_EVIDENCE.md) · [Architecture and implementation limits](docs/ARCHITECTURE.md)
+The reference camera is **DEATTI DL04**. The historical label **H4** refers to the same test camera. Standalone XEGA XG-23 research verified UBox SD listing, MP4 retrieval and companion-JPEG retrieval. Automatic still capture and SMTP integration remain open for the XG-23. Known limits include cloud event completeness, relay interoperability and provider-specific SMTP behavior. [XG-23 follow-up](docs/development/XG23_UBOX_FOLLOWUP.md) · [Architecture and implementation limits](docs/ARCHITECTURE.md)
 
 ## Requirements and status
 

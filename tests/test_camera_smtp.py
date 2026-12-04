@@ -85,6 +85,38 @@ class CameraRoutingTests(unittest.TestCase):
         self.assertEqual(send.call_args.args[1], self.b.host)
         self.assertEqual(self.fixture.states(), ['downloaded', 'sent', 'pending'])
 
+    def test_delivery_uses_toml_message_limits(self):
+        held = self.fixture.pad_original('a', 8 * 1024 * 1024)
+        self.fixture.pad_original('b', 8 * 1024 * 1024)
+        path = Path(self.fixture.tmp.name) / 'profiles.toml'
+        path.write_text('''[[cameras]]
+name = "one"
+uid = "own"
+[cameras.smtp]
+host = "smtp.one.invalid"
+from = "s@example.invalid"
+to = "r@example.invalid"
+
+[[cameras]]
+name = "two"
+uid = "second"
+[cameras.smtp]
+host = "smtp.two.invalid"
+from = "s@example.invalid"
+to = "r@example.invalid"
+max_message_bytes = 12582912
+''')
+        profiles = load_profiles(path)
+        self.assertEqual([p.max_message_bytes for p in profiles], [10_485_760, 12_582_912])
+        send = Mock()
+        self.assertEqual(self.route(profiles, send, send_enabled=True, environ={}), 0)
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[1], 'smtp.two.invalid')
+        self.assertEqual(self.fixture.states(), ['smtp_oversize', 'sent', 'pending'])
+        self.assertTrue(held.is_file())
+        self.assertEqual(self.db.execute('SELECT itemid FROM deliveries WHERE accepted_utc IS NOT NULL').fetchall(),
+                         [('b',)])
+
     def test_paced_global_oldest_and_deferral(self):
         from ucon_trailcam_smtp.smtp_pacing import Pacer, NANOSECONDS
         now = 100 * NANOSECONDS

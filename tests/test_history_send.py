@@ -57,9 +57,9 @@ class HistorySendTests(unittest.TestCase):
         self.sleeps+=1
         self.now+=n
 
-    def run_send(self,**kw):
+    def run_send(self,*,emit=lambda _:None,**kw):
         return send_export(self.db,self.profile,self.root,self.pacer,self.send,
-                           sleep=self.sleep,now=lambda:self.now,emit=lambda _:None,**kw)
+                           sleep=self.sleep,now=lambda:self.now,emit=emit,**kw)
 
     def test_order_and_shared_pacing(self):
         self.add('b',200)
@@ -130,6 +130,19 @@ class HistorySendTests(unittest.TestCase):
         self.send.assert_called_once()
         self.assertEqual(self.db.execute('SELECT itemid FROM historical_deliveries').fetchall(), [('b',)])
         self.assertGreater(held.stat().st_size, 5000)
+
+    def test_historical_default_limit_holds_export_before_submission(self):
+        held = self.add('a', 100, padding=8 * 1024 * 1024)
+        original = held.read_bytes()
+        self.add('b', 200)
+        emit = Mock()
+        self.assertEqual(self.run_send(emit=emit), 1)
+        self.assertIn('limit_bytes=10485760', emit.call_args_list[0].args[0])
+        self.send.assert_called_once()
+        self.assertEqual(held.read_bytes(), original)
+        self.assertEqual(self.db.execute('SELECT itemid, accepted_utc FROM historical_deliveries').fetchall(),
+                         [('b', self.now)])
+        self.assertFalse(camera_uncertain(self.db, 'a'))
 
     def test_preflight_password_and_original_uncertain(self):
         with self.assertRaises(ValueError):

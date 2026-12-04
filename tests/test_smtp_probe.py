@@ -33,7 +33,7 @@ class SmtpProbeTests(unittest.TestCase):
             self.assertEqual([call[0] for call in client.method_calls],
                              ['ehlo', 'starttls', 'ehlo', 'login', 'send_message'])
 
-    def test_original_loader_accepts_sixteen_mib_instead_of_probe_cap(self):
+    def test_original_file_and_smtp_message_limits_are_independent(self):
         from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, message_bytes
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'photo.jpg'
@@ -44,9 +44,9 @@ class SmtpProbeTests(unittest.TestCase):
             with path.open('r+b') as out:
                 out.truncate(MAX_ORIGINAL_BYTES)
             image = load_original(path)
-            self.assertEqual(len(image[0]), MAX_ORIGINAL_BYTES)
+            self.assertEqual(len(image[0]), 16_777_216)
             message = build_message('s@example.invalid', 'r@example.invalid', image)
-            self.assertLess(message_bytes(message), DEFAULT_MAX_MESSAGE_BYTES)
+            self.assertGreater(message_bytes(message), DEFAULT_MAX_MESSAGE_BYTES)
             with self.assertRaises(ImageError):
                 load_image(path)
             with path.open('r+b') as out:

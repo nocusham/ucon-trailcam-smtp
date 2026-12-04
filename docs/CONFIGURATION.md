@@ -33,15 +33,15 @@ Each camera entry requires a `[cameras.smtp]` table, including when disabled. A 
 | `password` | String | Empty | Literal exception for the documented public Revierwelt credential only, restricted to its SMTP host and recipient domain. |
 | `mode` | String | `"single"` | `"single"` sends one image. `"grouped"` groups images for one camera. Revierwelt requires single-image mode and distinct recipient addresses across profiles. |
 | `limit` | Integer | `3` | 1–10 eligible originals per SMTP selection. In grouped mode this caps images per message. Paced single-image dispatch sends at most one per call. |
-| `max_message_bytes` | Integer | `24117248` (23 MiB) in the current runtime | Positive per-camera limit for the full serialized SMTP message, including headers, body and Base64-encoded attachments. A lower SMTP `SIZE` advertisement takes precedence. The original JPEG file limit is 16 MiB. |
+| `max_message_bytes` | Integer | `10485760` (10 MiB) | Positive per-camera limit for the full serialized SMTP message, including headers, body and Base64-encoded attachments. A lower SMTP `SIZE` advertisement takes precedence. The original JPEG file limit is 16 MiB. |
 
-The project adopted **10 MiB (10,485,760 bytes)** as the configurable default for camera image messages. The runtime default change is open. To apply the policy now, set the value in each applicable camera's existing `[cameras.smtp]` table. [Default change task](RELEASE_ROADMAP.md#default-smtp-message-size)
+Automatic and historical delivery use the camera's `[cameras.smtp]` setting. For a route with an 8 MiB limit, add this value to the camera's existing table.
 
 ```toml
-max_message_bytes = 10485760
+max_message_bytes = 8388608
 ```
 
-The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. Choose a lower `max_message_bytes` when a receiving mailbox has a smaller known limit. [Size holds and sending](SERVICE.md#delivery-and-retry)
+The standalone checkout sender uses the same default and accepts its own `--max-message-bytes` override. The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. [Size holds and sending](SERVICE.md#delivery-and-retry)
 
 An enabled unencrypted camera route produces a warning at worker startup. A standalone JPEG probe confirmed SMTP acceptance and Revierwelt portal import on the documented port 5025. The probe on port 5465 completed with implicit TLS 1.3 and certificate and hostname verification disabled for the diagnostic send. Certificate-verified TLS on port 5465 remains open. Both ports advertised a 10 MiB limit for the full SMTP message during the test. [Revierwelt instructions](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
 

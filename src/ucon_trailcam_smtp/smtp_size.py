@@ -5,7 +5,7 @@ import time
 from ucon_trailcam_smtp.smtp_retry import table_exists
 
 
-DEFAULT_MAX_MESSAGE_BYTES = 23 * 1024 * 1024
+DEFAULT_MAX_MESSAGE_BYTES = 10 * 1024 * 1024
 SIZE_LIMIT_TTL = 24 * 60 * 60
 
 

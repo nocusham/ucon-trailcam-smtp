@@ -278,7 +278,8 @@ def main():
     parser.add_argument('--smtp-interval', type=int, default=DEFAULT_INTERVAL,
                         help='Manual minimum interval between attempts, seconds (1–3600)')
     parser.add_argument('--max-message-bytes', type=int, default=DEFAULT_MAX_MESSAGE_BYTES,
-                        help='Maximum serialized SMTP message size (default 23 MiB)')
+                        help=('Maximum serialized SMTP message size '
+                              f'(default %(default)d bytes, {DEFAULT_MAX_MESSAGE_BYTES / (1024 * 1024):g} MiB)'))
     args = parser.parse_args()
     if args.mode not in ('single', 'grouped'):
         parser.error('SMTP_MODE must be single or grouped')

@@ -76,9 +76,9 @@ password_env = "SMTP_PASSWORD"
 # Explicit unencrypted authentication also requires the published account cam@revierwelt.de.
 # password = "mail"
 
-# Full serialized SMTP message in bytes, including headers and MIME encoding.
-# Uncomment to apply the adopted 10 MiB policy. The current runtime defaults to
-# 23 MiB when omitted. See docs/RELEASE_ROADMAP.md#default-smtp-message-size.
+# Full serialized SMTP message in bytes, including headers, body and encoded attachments.
+# The default is 10 MiB (10485760 bytes). Set a positive integer to override it.
+# A lower limit advertised by the SMTP server also applies.
 # max_message_bytes = 10485760
 
 # single (default): one image per email; required for Revierwelt.

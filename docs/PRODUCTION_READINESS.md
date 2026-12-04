@@ -24,10 +24,10 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 
 | Status | Scope |
 | --- | --- |
-| Implemented and verified offline | Per-camera queue and failure isolation, automatic and historical SMTP resolution by Message-ID, TLS modes, alarm handling, retry and pacing, retention, installation, backup, update, interrupted-program recovery, code rollback, rotation, uninstall and unit rendering. |
+| Implemented and verified offline | Per-camera queue and failure isolation, automatic and historical SMTP resolution by Message-ID, the 10 MiB SMTP message default, TLS modes, alarm handling, retry and pacing, retention, installation, backup, update, interrupted-program recovery, code rollback, rotation, uninstall and unit rendering. [SMTP size policy](RELEASE_ROADMAP.md#default-smtp-message-size) |
 | Implemented with representative live evidence | Selected DEATTI DL04 event discovery, matching, SD originals and single-recipient SMTP on historical reference runs. The validation concerns documented earlier builds and test periods. |
 | Implemented with open behavior or scope | UBIA event completeness, live relay interoperability, grouped live SMTP, certificate-verified TLS on Revierwelt port 5465 and maintenance recovery after physical power loss. [Phase A findings](RELEASE_ROADMAP.md#phase-a-findings) |
-| Planned or deferred | S5.6, camera-to-Revierwelt acceptance, XG-23 integration, validation of additional models, the optional image footer and the 10 MiB SMTP runtime default. [Default change task](RELEASE_ROADMAP.md#default-smtp-message-size) |
+| Planned or deferred | S5.6, camera-to-Revierwelt acceptance, XG-23 integration, validation of additional models and the optional image footer. |
 | Superseded | Fixed-path privileged deployment and release switching from the [earlier prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e). The current architecture uses one private installation per user-selected target. |
 
 The evidence for normal maintenance does not imply a recovery guarantee after power loss. Acceptance by an SMTP server also does not establish inbox delivery. A production decision requires completion of the documented live, licensing and release gates.

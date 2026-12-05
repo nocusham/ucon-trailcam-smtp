@@ -14,6 +14,10 @@ If the regular app offers an automatic still mode, test one motion event. Record
 
 The post-L3 comparison identified the DL04's persistent photo/video write and verified its effect on motion recordings for that firmware. The tested XEGA firmware still needs its own setting and recording evidence. [DL04 evidence](TEST_EVIDENCE.md#deatti-dl04-recording-mode-and-preview-2026-12-05) · [Capture mode comparison](../UBOX_RESEARCH.md#post-l3-capture-mode-comparison)
 
+## Ucon enrollment and capture settings
+
+On December 5, 2026, the owner reported adding the XEGA XG-23 in Ucon after removing it from the UBox app. The owner opened the XEGA recording settings in Ucon and found no switch between video and picture mode. Whether UBox removal is required for enrollment remains open. Automatic still capture and compatibility with the DL04 recording control remain unverified for the XG-23. [Ucon enrollment and remaining checks](../UBOX_RESEARCH.md#xega-xg-23-enrollment-in-ucon)
+
 ## Intraday list and relay evidence
 
 In one operator-run session on December 4, a short elapsed UTC interval used two known recording seconds as its boundaries. The native camera reply contained all three advertised unique keys on one page, including both boundary entries. Client filtering excluded the end boundary. The two remaining keys exactly matched the subset of the previously complete day list. This establishes inclusive native endpoints and a half-open client selection for the tested interval.

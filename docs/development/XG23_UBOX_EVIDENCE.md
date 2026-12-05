@@ -19,7 +19,7 @@ The verified requests used UBox Android app context in `X-UbiaAPI-CallContext` a
 
 The UTC-offset probe returned empty results in the centered and both hour-shifted windows. The +1 h window was still in the future at request time. The separate app query covered the entire local day, including the actual recording and both offset candidates. The available results leave cloud event timestamp mapping open. The device reported `time_diff=3600` and `is_dst_enabled=false` during the CET tests.
 
-Observed telemetry included raw battery values 98 and 99, signal value `2`, and online-state string `"2"`. `latest_active_utc` reports device activity. Measurement times for battery and signal, value mappings, and the meaning of raw work mode `0` remain open. The owner previously reported that UBox rejected the Ucon login. XG-23 enrollment in Ucon remains untested. The account flow above applies to the dedicated UBox account. [Provider research context](../UBOX_RESEARCH.md#scope-and-evidence)
+Observed telemetry included raw battery values 98 and 99, signal value `2`, and online-state string `"2"`. `latest_active_utc` reports device activity. Measurement times for battery and signal, value mappings, and the meaning of raw work mode `0` remain open. The owner previously reported that UBox rejected the Ucon login. The account flow above applies to the dedicated UBox account. The owner later added the XG-23 in the Ucon app. [Ucon enrollment result](XG23_UBOX_COMPATIBILITY.md#ucon-enrollment-and-capture-settings)
 
 ## SD inventory, event matching and file integrity
 

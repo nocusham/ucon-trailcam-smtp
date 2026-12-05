@@ -12,7 +12,7 @@ The current bridge's automatic intake filters for H4 cloud photo items. Its SD m
 
 If the regular app offers an automatic still mode, test one motion event. Record the original setting and restore it afterward. The acceptance evidence is one new native event key and a directly retrieved complete still whose name, capture time, format and SHA-256 agree with an independently obtained SD copy. The app setting and event record establish the capture's origin.
 
-The post-L3 DL04 comparison will identify the persistent photo/video setting and assess whether the tested XEGA firmware supports it. A switch on the DL04 establishes the behavior for that camera and firmware. XEGA support needs its own setting and recording evidence. [Post-L3 capture mode comparison](../UBOX_RESEARCH.md#post-l3-capture-mode-comparison)
+The post-L3 comparison identified the DL04's persistent photo/video write and verified its effect on motion recordings for that firmware. The tested XEGA firmware still needs its own setting and recording evidence. [DL04 evidence](TEST_EVIDENCE.md#deatti-dl04-recording-mode-and-preview-2026-12-05) · [Capture mode comparison](../UBOX_RESEARCH.md#post-l3-capture-mode-comparison)
 
 ## Intraday list and relay evidence
 

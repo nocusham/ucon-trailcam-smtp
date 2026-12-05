@@ -1,6 +1,6 @@
 # Release roadmap
 
-**Status as of 2026-12-04.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
+**Status as of 2026-12-05.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
 
 ## Baselines and phases
 
@@ -46,4 +46,4 @@ Synthetic fixtures verified that messages of 10,485,759 and 10,485,760 bytes fit
 
 L3's minimum observation period elapsed on **2026-12-04 at 16:11:34 UTC (17:11:34 CET)**. The post-minimum capture at 17:41:22 UTC (18:41:22 CET) shows 10,158 complete cycles and reconciled SMTP and queue counters. The owner approved Phase E closure on December 4 with the limitations recorded in that evidence. Use independent state and avoid a second live worker on the same stream for S5.6. Establish the authorized camera, account, SMTP recipient, test scope and stop/recovery criteria before starting. [Post-minimum evidence and closure decision](development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04)
 
-After Phase E closure, document the DL04's persistent photo/video setting request and verify its effect on SD recordings. Use separate XG-23 evidence to decide whether its firmware supports the same control. This comparison is part of the UBox research track. [Post-L3 capture mode comparison](UBOX_RESEARCH.md#post-l3-capture-mode-comparison)
+Separate post-L3 tests verified the DL04 photo/video changes through Ucon and authenticated SDK writes, with motion recordings in both modes. Standalone SDK mode readback and XG-23 compatibility remain open in the UBox research track. [DL04 evidence](development/TEST_EVIDENCE.md#deatti-dl04-recording-mode-and-preview-2026-12-05) · [Post-L3 capture mode comparison](UBOX_RESEARCH.md#post-l3-capture-mode-comparison)

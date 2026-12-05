@@ -7,7 +7,7 @@ The owner reported video capture with no still-photo switch shown for this XG-23
 ## Scope and evidence
 
 - Reference camera: DEATTI DL04 (Ucon), historically called H4 in this repository. Existing SD-original, SMTP and bounded continuous service tests succeeded.
-- Additional cameras: the XEGA XG-23 was tested independently over UBox. WOLFANG WT08-WB validation is pending. Its Ucon association comes from the owner.
+- Additional cameras: the XEGA XG-23 was tested independently over UBox. The owner added the WOLFANG WT08 in UBox and inspected its recording settings. [WOLFANG app check](#wolfang-wt08-enrollment-in-ubox)
 - External source: [mahumadad/ubox-p4p, pinned revision 6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8](https://github.com/mahumadad/ubox-p4p/tree/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8). GitHub metadata reports last push 2026-07-22; later issue reports were also inspected. This was a static source/documentation review, not a reproduction of its experiments.
 - Current dependency: [p4p-camera-sdk v0.1.16](https://github.com/ArtemKiyashko/p4p_camera_sdk/tree/v0.1.16). The SDK itself attributes its P4P crypto implementation to ubox-p4p. Its [credentials.py](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/credentials.py) and [p4p_crypto.py](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/p4p_crypto.py) were inspected.
 
@@ -89,12 +89,14 @@ Keep a single application and reuse the verified queue, mail routing, retries, t
 
 Use the existing reference Ubuntu development server and separate experimental databases/media directories, private test recipients and authorized accounts. Do not change the active production installation or the current soak-test process. Capture only sanitized metadata and aggregate counters in public notes.
 
-### WOLFANG WT08-WB (Ucon) · pending
+### WOLFANG WT08 enrollment in UBox
 
-1. Record actual label, app model, firmware version, app version and whether using a personal SIM; do not publish UID or serial.
-2. Enroll in the normal Ucon account, check exact UID and device-list schema, including battery and last-activity field. Keep new camera disabled for automatic service until tested.
-3. With app closed, trigger a controlled PIR still and confirm passive cloud detection, event type, timestamp and battery; check that repeated queries alone do not create unwanted recordings.
-4. One bounded relay test, then SD listing and original download using the existing DL04 path as a candidate. Compare native name, capture time, JPEG dimensions, MD5 and independent SD original bytes. If incompatible, inspect the ordinary app workflow on the owned device; do not relax validation.
+On December 5, 2026, the owner reported successful enrollment of the WOLFANG WT08 in the UBox app. The settings checked in UBox showed no identifiable picture mode. The ordered model was previously recorded as `WT08-WB`. The exact suffix for the tested unit, app version and firmware remain to be recorded. Automatic still capture and Ucon enrollment remain open for this camera. [Earlier model reference](development/DEVELOPMENT_HISTORY.md)
+
+1. Record the model label, app model, firmware version, app version and SIM type. Keep device identifiers private.
+2. Verify the camera in its UBox account's device list and record the battery and last-activity fields. Keep the new camera disabled for automatic service until tested.
+3. If an automatic still mode is confirmed, trigger one controlled PIR still with the app closed. Check for the corresponding cloud event, type, timestamp and battery. Verify whether repeated queries alone affect recording.
+4. For a known still event, use one bounded relay test for SD listing and original JPEG retrieval, with the DL04 path as a candidate. Compare native name, capture time, JPEG dimensions, device checksum and bytes against an independent SD copy. Use the ordinary app workflow as a reference if the responses differ.
 5. Test a batch, idle no-relay behavior, restart deduplication, SMTP routing to a distinct private recipient, and coexistence with DL04. Include a simulated or naturally occurring single-camera failure, ensuring it does not block the other camera. Record actual SIM consumption separately.
 
 ### XEGA XG-23 (UBox) · standalone validation
@@ -129,4 +131,4 @@ Potential upstream feedback after successful model validation: narrowly scoped t
 
 ## Conclusion
 
-The XG-23 results support a standalone SD reader for the tested firmware. Automatic still capture and a durable event source are the photo bridge's compatibility questions. WOLFANG needs its own validation. Application acceptance continues through the documented DL04 milestones. [Release roadmap](RELEASE_ROADMAP.md)
+The XG-23 results support a standalone SD reader for the tested firmware. Automatic still capture and a durable event source are the photo bridge's compatibility questions. Application acceptance continues through the documented DL04 milestones. [Release roadmap](RELEASE_ROADMAP.md)

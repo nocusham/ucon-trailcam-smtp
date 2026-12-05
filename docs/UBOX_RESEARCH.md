@@ -2,7 +2,7 @@
 
 The November 26, 2026 review compared public sources with the DEATTI DL04 implementation. Tests on December 2–4 then verified a standalone XG-23 read path on a separate UBox account. The December 4 follow-up verified independent companion-JPEG retrieval, complete SD reads after measured reconnects and a second controlled motion record. The minimum reliable reconnect interval and automatic still capture remain open. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) · [Interim evidence and SDK comparison](development/XG23_UBOX_EVIDENCE.md)
 
-The owner reported video capture with no still-photo switch shown for this XG-23. UBox rejected the Ucon account login. The cause of the capture-mode limitation and XG-23 enrollment in Ucon remain open.
+The owner reported video capture with no still-photo switch shown for this XG-23. UBox rejected the Ucon account login. The cause of the capture-mode limitation remains open. [XG-23 enrollment task in Ucon](#xega-xg-23-enrollment-in-ucon)
 
 ## Scope and evidence
 
@@ -105,6 +105,10 @@ The operator found SD video and motion detection enabled and no automatic still 
 2. Extend the standalone reader evidence if needed for continuous intake. Use the measured reconnects and complete day reads as the baseline for close correlation, intraday query widths, camera-generated page boundaries and token renewal.
 3. Use the two controlled motion tests as the SD event baseline. Establish read cost, completeness and duplicate handling under the intended cadence before choosing an event source. Cloud event availability depends on separately verified entitlement and responses.
 4. Evaluate isolated UBox integration after the photo and event criteria are met. Test per-account backoff, per-camera routing and deduplication, and authorization separation in mixed-provider acceptance. [Follow-up evidence and implications](development/XG23_UBOX_FOLLOWUP.md#project-implications)
+
+### XEGA XG-23 enrollment in Ucon
+
+- [ ] **Try adding the XEGA XG-23 in the Ucon app.** Use the app's standard add-device flow with a Ucon test account. Record the camera firmware, app version and enrollment result. If the camera is added, reconnect and check whether it stays listed, live view opens and capture settings are available. Record any error or requirement to unlink the camera from UBox or reset it.
 
 ### Post-L3 capture mode comparison
 

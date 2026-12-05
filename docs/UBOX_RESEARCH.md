@@ -2,7 +2,7 @@
 
 The November 26, 2026 review compared public sources with the DEATTI DL04 implementation. Tests on December 2–4 then verified a standalone XG-23 read path on a separate UBox account. The December 4 follow-up verified independent companion-JPEG retrieval, complete SD reads after measured reconnects and a second controlled motion record. The minimum reliable reconnect interval and automatic still capture remain open. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) · [Interim evidence and SDK comparison](development/XG23_UBOX_EVIDENCE.md)
 
-The owner reported video capture with no still-photo switch shown for this XG-23. UBox rejected the Ucon account login. The cause of the capture-mode limitation remains open. [XG-23 enrollment task in Ucon](#xega-xg-23-enrollment-in-ucon)
+The owner reported video capture with no still-photo switch shown for this XG-23. UBox rejected the Ucon account login. The cause of the capture-mode limitation remains open. [XG-23 enrollment result in Ucon](#xega-xg-23-enrollment-in-ucon)
 
 ## Scope and evidence
 
@@ -108,7 +108,8 @@ The operator found SD video and motion detection enabled and no automatic still 
 
 ### XEGA XG-23 enrollment in Ucon
 
-- [ ] **Try adding the XEGA XG-23 in the Ucon app.** Use the app's standard add-device flow with a Ucon test account. Record the camera firmware, app version and enrollment result. If the camera is added, reconnect and check whether it stays listed, live view opens and capture settings are available. Record any error or requirement to unlink the camera from UBox or reset it.
+- [x] **Add the XEGA XG-23 in the Ucon app.** The owner added the camera in Ucon after removing it from UBox and inspected the recording settings. The checked menu offered no picture/video toggle. [Enrollment and recording settings](development/XG23_UBOX_COMPATIBILITY.md#ucon-enrollment-and-capture-settings)
+- [ ] **Confirm operation after reconnecting.** Record the app version and camera firmware. Check whether the camera remains listed and live view opens after reconnecting.
 
 ### Post-L3 capture mode comparison
 

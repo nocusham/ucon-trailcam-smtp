@@ -18,7 +18,7 @@ S1–S5.5 technical acceptance is recorded at `e29b269514fc10cd7880d9269076250da
 
 Standalone Revierwelt JPEG import was confirmed on December 2. Certificate-verified TLS on port 5465 and camera-to-Revierwelt acceptance remain open. [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
 
-Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPEG retrieval, and controlled SD event detection. The December 4 follow-up also verified successful reads at two measured reconnect gaps. Integration remains deferred pending automatic original-still evidence, a supported event source and separate service acceptance. The DEATTI DL04 is the service reference camera, with H4 as its historical label. The optional image footer remains planned. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) · [Image footer](IMAGE_FOOTER.md)
+Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPEG retrieval, and controlled SD event detection. The December 4 follow-up also verified successful reads at two measured reconnect gaps. Integration into the original-photo workflow remains deferred pending automatic original-still evidence, a supported event source and separate service acceptance. The DEATTI DL04 is the service reference camera, with H4 as its historical label. The optional image footer remains planned. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) · [Image footer](IMAGE_FOOTER.md)
 
 ## Phase A findings
 
@@ -41,6 +41,10 @@ UBIA event completeness (A-005), live relay behavior (A-011) and live mail deliv
 **Implemented and verified offline.** The project adopted **10 MiB (10,485,760 bytes)** on 2026-12-02 after both tested Revierwelt ports advertised that limit. Automatic and historical camera delivery and the standalone checkout queue sender now share this default for the full serialized message. An explicit `[cameras.smtp].max_message_bytes` or `--max-message-bytes` overrides the default. A lower advertised SMTP `SIZE` also applies. [Revierwelt test](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Configuration](CONFIGURATION.md#camera-smtp) · [Sizing code](../src/ucon_trailcam_smtp/smtp_size.py)
 
 Synthetic fixtures verified that messages of 10,485,759 and 10,485,760 bytes fit the default and that a 10,485,761-byte message is held. SMTP stubs verified regrouping at a smaller server limit, continued delivery of eligible images after a size hold, and historical checks that retain skipped originals. [Queue sender tests](../tests/test_queue_smtp.py) · [Camera route tests](../tests/test_camera_smtp.py) · [Historical sender tests](../tests/test_history_send.py)
+
+## Revierwelt video-to-JPEG fallback
+
+- [ ] **Implement the video-to-JPEG fallback for cameras limited to video capture.** If the XEGA XG-23 or WOLFANG WT08 cannot be switched to automatic still capture, convert each clip from that camera to one JPEG with motion-selected frames and send it in one message to its Revierwelt address. The work includes a single-frame fallback, size and retry handling, and separate Revierwelt acceptance. [Implementation brief](REVIERWELT_VIDEO_TO_JPEG.md)
 
 ## L3 and S5.6 evidence
 

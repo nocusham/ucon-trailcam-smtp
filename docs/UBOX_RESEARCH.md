@@ -89,6 +89,8 @@ Keep a single application and reuse the verified queue, mail routing, retries, t
 
 Use the existing reference Ubuntu development server and separate experimental databases/media directories, private test recipients and authorized accounts. Do not change the active production installation or the current soak-test process. Capture only sanitized metadata and aggregate counters in public notes.
 
+The roadmap tracks a Revierwelt video-to-JPEG fallback for the XEGA XG-23 and WOLFANG WT08 if the tested camera cannot be switched to automatic still capture. [Implementation task](RELEASE_ROADMAP.md#revierwelt-video-to-jpeg-fallback)
+
 ### WOLFANG WT08 enrollment in UBox
 
 On December 5, 2026, the owner reported successful enrollment of the WOLFANG WT08 in the UBox app. The settings checked in UBox showed no identifiable picture mode. The ordered model was previously recorded as `WT08-WB`. The exact suffix for the tested unit, app version and firmware remain to be recorded. Automatic still capture and Ucon enrollment remain open for this camera. [Earlier model reference](development/DEVELOPMENT_HISTORY.md)
@@ -106,7 +108,7 @@ The operator found SD video and motion detection enabled and no automatic still 
 1. Establish whether the tested firmware exposes automatic still capture. If available, associate one controlled capture with its event and compare the retrieved original with the card.
 2. Extend the standalone reader evidence if needed for continuous intake. Use the measured reconnects and complete day reads as the baseline for close correlation, intraday query widths, camera-generated page boundaries and token renewal.
 3. Use the two controlled motion tests as the SD event baseline. Establish read cost, completeness and duplicate handling under the intended cadence before choosing an event source. Cloud event availability depends on separately verified entitlement and responses.
-4. Evaluate isolated UBox integration after the photo and event criteria are met. Test per-account backoff, per-camera routing and deduplication, and authorization separation in mixed-provider acceptance. [Follow-up evidence and implications](development/XG23_UBOX_FOLLOWUP.md#project-implications)
+4. Evaluate isolated UBox integration for native stills after the photo and event criteria are met. Test per-account backoff, per-camera routing and deduplication, and authorization separation in mixed-provider acceptance. [Follow-up evidence and implications](development/XG23_UBOX_FOLLOWUP.md#project-implications)
 
 ### XEGA XG-23 enrollment in Ucon
 

@@ -38,6 +38,14 @@ A smaller server-advertised `SIZE` limits submission. When it forces replanning,
 
 An unresolved automatic or historical attempt blocks subsequent sends for that camera across all queue senders. Use the offline resolver to review the saved Message-ID and route and resolve the complete message. Keep the queue, receipts and originals available for review. A provider acceptance or rejection record for the message can support the decision. Absence from an inbox alone does not prove that SMTP declined a message.
 
+### Grouped delivery verification
+
+Pacing measures the interval between SMTP attempt starts. A camera dispatch can accept both parts of a size-split batch if the first attempt lasts at least that interval. Otherwise the remaining originals stay `downloaded`. A worker cycle can perform several SMTP attempts for the selected camera, and every additional worker cycle can poll UBIA again.
+
+For a two-plus-one attachment test, isolate one enabled profile and verify the three intended originals against their download receipts with all other queue writers stopped. Use `mode = "grouped"` and `limit = 3`. Plan a temporary limit using the complete serialized messages, with room for each single and the first pair and below the size of the triple. Check the actual route's smaller `SIZE` where applicable. A local camera SMTP preview uses the existing queue without polling UBIA. The first authorized worker call must cover both messages. Count connection attempts, including pre-submission size checks that cause replanning, against the SMTP budget separately from worker cycles.
+
+After the call exits, query the queue read-only. Group accepted delivery receipts by Message-ID and match them to the intended events. Compare the SHA-256 of every decoded attachment from the test inbox with its verified original, using Message-ID to match the messages. If both receipt groups are complete, the dispatch is finished. If only the expected final original remains `downloaded` with no delivery evidence, wait until the persisted pacing interval and any retry cooldown are due before a bounded follow-up. Stop on uncertainty, unexpected events or a receipt or attachment mismatch. Use the [local resolver](#historical-delivery-and-resolution) for uncertain groups.
+
 ## Historical delivery and resolution
 
 | Command and arguments | Effect |

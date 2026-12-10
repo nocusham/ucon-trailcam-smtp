@@ -2,7 +2,9 @@
 import argparse
 import asyncio
 import datetime as dt
+import json
 import time
+from collections import Counter
 import tomllib
 from contextlib import closing, ExitStack
 from pathlib import Path
@@ -63,6 +65,22 @@ def photo_items(items, uid, begin, end):
     return [i for i in items if isinstance(i, dict) and i.get('uid', i.get('device_uid')) == uid
             and type(i.get('type')) is int and i['type'] == 1
             and type(i.get('et_utc')) is int and begin <= i['et_utc'] <= end]
+
+
+def evidence_state(db, uid):
+    start, last = db.execute('SELECT start_utc,last_end FROM cloud_cursors WHERE camera_uid=?', (uid,)).fetchone()
+    failures, due = db.execute('SELECT failures,next_due FROM cloud_runtime WHERE id=1').fetchone()
+    return dict(start_utc=start, last_end=last, failures=failures, next_due=due, login_blocked=login_blocked(db))
+
+
+def evidence_events(db, uid, items):
+    events = []
+    for ident, sightings in Counter(item['itemid'] for item in items).items():
+        rows = db.execute('SELECT rowid,et_utc FROM events WHERE camera_uid=? AND itemid=?', (uid, ident)).fetchall()
+        rowid, stamp = rows[0]
+        # Stable within the same test queue. The provider ID can contain device data.
+        events.append(dict(event_id=f'Q{rowid}', et_utc=stamp, sightings=sightings, queue_rows=len(rows)))
+    return sorted(events, key=lambda event: (event['et_utc'], event['event_id']))
 
 
 class Intake:
@@ -194,6 +212,9 @@ async def run(args):
     profiles = [p for p in load_profiles(args.config) if p.enabled]
     if not profiles:
         raise ValueError('No enabled cameras')
+    record_evidence = getattr(args, 'evidence', False)
+    if record_evidence and len(profiles) != 1:
+        raise ValueError('Evidence requires exactly one enabled test camera')
     with args.config.open('rb') as source:
         retention = parse_retention(tomllib.load(source).get('retention'))
     with batch_lock(args.queue_db, create=True), ExitStack() as stack:
@@ -203,10 +224,11 @@ async def run(args):
         init_telemetry(db)
         if args.resume_login:
             resume_login(db)
-        if login_blocked(db):
+        if not record_evidence and login_blocked(db):
             print('Login blocked (20005); correct credentials and use --resume-login. No cloud requests.')
             return 1
-        account, password = read_credentials(interactive=False)
+        credentials = None if record_evidence else read_credentials(interactive=False)
+
         def on_devices(devices, now, covered):
             selected = {device['device_uid']: device for device in devices}
             for p in profiles:
@@ -220,10 +242,31 @@ async def run(args):
                                          coverage_end=now if p.uid in covered else None)
                 print(f'Camera {p.name}: cloud telemetry saved; inactivity={status}')
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+            evidence = None
+            observed_items = ()
+
+            async def discover():
+                nonlocal credentials
+                if credentials is None:
+                    credentials = read_credentials(interactive=False)
+                return await discover_devices(client, *credentials)
+
+            async def query(headers, uid, begin, end):
+                if evidence is not None:
+                    evidence['request'] = dict(begin=begin, end=end, requested_utc=int(time.time()))
+                return await list_cloud_events(client, headers, uid, begin, end)
+
+            def store(uid, items):
+                nonlocal observed_items
+                counts = ingest_events(args.queue_db, uid, items)
+                if evidence is not None:
+                    new, known, rejected, pending = counts
+                    evidence['counts'] = dict(new=new, known=known, rejected=rejected, pending=pending)
+                    observed_items = items
+                return counts
+
             intake = Intake(db, [p.uid for p in profiles],
-                            discover=lambda: discover_devices(client, account, password),
-                            query=lambda h, u, b, e: list_cloud_events(client, h, u, b, e),
-                            store=lambda u, items: ingest_events(args.queue_db, u, items),
+                            discover=discover, query=query, store=store,
                             api_error=ApiError, interval=args.interval,
                             refresh_devices=lambda h: list_devices(client, h), on_devices=on_devices,
                             automatic_days=retention.automatic_days)
@@ -233,7 +276,22 @@ async def run(args):
                 if time.monotonic() >= next_history_cleanup:
                     prune_history(db, int(time.time()), retention.telemetry_days, apply=True)
                     next_history_cleanup = time.monotonic() + 3600
-                status = await intake.cycle(int(time.time()))
+                now = int(time.time())
+                if record_evidence:
+                    observed_items = ()
+                    evidence = dict(cycle_utc=now, before=evidence_state(db, profiles[0].uid),
+                                    request=None, counts=None, events=[])
+                status = 'error'
+                try:
+                    status = await intake.cycle(now)
+                finally:
+                    if evidence is not None:
+                        outcome = 'baseline' if status == 'ok' and evidence['request'] is None else status
+                        if outcome == 'ok':
+                            evidence['events'] = evidence_events(db, profiles[0].uid, observed_items)
+                        evidence.update(status=outcome, finished_utc=int(time.time()),
+                                        after=evidence_state(db, profiles[0].uid))
+                        print('Cloud evidence: ' + json.dumps(evidence), flush=True)
                 results.append(status)
                 if status == 'blocked':
                     break
@@ -249,6 +307,7 @@ def main():
     parser.add_argument('--queue-db', required=True, type=Path)
     parser.add_argument('--cycles', type=int, default=1)
     parser.add_argument('--interval', type=int, default=60)
+    parser.add_argument('--evidence', action='store_true', help='Emit sanitized poll evidence for one test camera')
     parser.add_argument('--resume-login', action='store_true', help='Explicitly release persisted login block')
     args = parser.parse_args()
     if not 1 <= args.cycles <= 1000 or not 10 <= args.interval <= 900:

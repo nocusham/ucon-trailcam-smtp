@@ -177,6 +177,31 @@ class S56UbiaTests(unittest.TestCase):
         self.assertEqual(failed['after']['next_due'], BASE + FINAL + 60)
         self.assertEqual(case.classify(reference('F2', 120))[0]['status'], 'open')
 
+    def test_mixed_response_preserves_positive_evidence_after_empty_reserve(self):
+        case = self.scenario
+        case.photo('valid-provider-id', 480, FINAL)
+        case.photo('', 480, FINAL)
+        case.poll(0)
+        case.poll(EARLY_POLLS[-1])
+        code, mixed = case.poll(FINAL)
+        self.assertEqual((code, mixed['status'], mixed['counts']['rejected']), (1, 'error', 1))
+        self.assertEqual(mixed['before']['last_end'], mixed['after']['last_end'])
+        self.assertEqual(mixed['events'], [dict(event_id='Q1', et_utc=BASE + 480, sightings=1, queue_rows=1)])
+        self.assertFalse(successful(mixed))
+        evidenced, unresolved = case.classify(reference('E4', 480), reference('missing', 360))
+        self.assertEqual((evidenced['status'], unresolved['status']), ('observed', 'open'))
+
+        case.events.clear()
+        self.assertTrue(successful(case.poll(RESERVE)[1]))
+        evidenced, absent = case.classify(reference('E4', 480), reference('missing', 360))
+        self.assertEqual((evidenced['status'], absent['status']), ('observed', 'not_observed'))
+        self.assertEqual(evidenced['first_observed_utc'], utc(BASE + FINAL))
+
+        # Older logs dropped committed observations whenever the poll failed.
+        mixed['events'].clear()
+        opened, = case.classify(reference('E4', 480))
+        self.assertEqual((opened['status'], opened['reason']), ('open', 'incomplete_observation_evidence'))
+
     def test_successful_late_poll_without_full_tolerance_band_is_open(self):
         case = self.scenario
         case.poll(0)

@@ -73,9 +73,9 @@ def evidence_state(db, uid):
     return dict(start_utc=start, last_end=last, failures=failures, next_due=due, login_blocked=login_blocked(db))
 
 
-def evidence_events(db, uid, items):
+def evidence_events(db, uid, observed_ids):
     events = []
-    for ident, sightings in Counter(item['itemid'] for item in items).items():
+    for ident, sightings in Counter(observed_ids).items():
         rows = db.execute('SELECT rowid,et_utc FROM events WHERE camera_uid=? AND itemid=?', (uid, ident)).fetchall()
         rowid, stamp = rows[0]
         # Stable within the same test queue. The provider ID can contain device data.
@@ -243,7 +243,7 @@ async def run(args):
                 print(f'Camera {p.name}: cloud telemetry saved; inactivity={status}')
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             evidence = None
-            observed_items = ()
+            observed_ids = None
 
             async def discover():
                 nonlocal credentials
@@ -257,12 +257,11 @@ async def run(args):
                 return await list_cloud_events(client, headers, uid, begin, end)
 
             def store(uid, items):
-                nonlocal observed_items
-                counts = ingest_events(args.queue_db, uid, items)
-                if evidence is not None:
-                    new, known, rejected, pending = counts
-                    evidence['counts'] = dict(new=new, known=known, rejected=rejected, pending=pending)
-                    observed_items = items
+                if evidence is None:
+                    return ingest_events(args.queue_db, uid, items)
+                counts = ingest_events(args.queue_db, uid, items, observed_ids=observed_ids)
+                new, known, rejected, pending = counts
+                evidence['counts'] = dict(new=new, known=known, rejected=rejected, pending=pending)
                 return counts
 
             intake = Intake(db, [p.uid for p in profiles],
@@ -278,7 +277,7 @@ async def run(args):
                     next_history_cleanup = time.monotonic() + 3600
                 now = int(time.time())
                 if record_evidence:
-                    observed_items = ()
+                    observed_ids = []
                     evidence = dict(cycle_utc=now, before=evidence_state(db, profiles[0].uid),
                                     request=None, counts=None, events=[])
                 status = 'error'
@@ -287,8 +286,8 @@ async def run(args):
                 finally:
                     if evidence is not None:
                         outcome = 'baseline' if status == 'ok' and evidence['request'] is None else status
-                        if outcome == 'ok':
-                            evidence['events'] = evidence_events(db, profiles[0].uid, observed_items)
+                        if evidence['counts'] is not None:
+                            evidence['events'] = evidence_events(db, profiles[0].uid, observed_ids)
                         evidence.update(status=outcome, finished_utc=int(time.time()),
                                         after=evidence_state(db, profiles[0].uid))
                         print('Cloud evidence: ' + json.dumps(evidence), flush=True)

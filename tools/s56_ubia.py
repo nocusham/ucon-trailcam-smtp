@@ -55,19 +55,27 @@ def read_polls(lines):
     return [json.loads(line[len(EVIDENCE_PREFIX):]) for line in lines if line.startswith(EVIDENCE_PREFIX)]
 
 
-def successful(poll):
+def recorded_sightings(poll):
+    """Positive evidence is available as soon as the event ingest commits."""
     request, counts = poll['request'], poll['counts']
-    if poll['status'] != 'ok' or request is None or counts is None:
+    if request is None or counts is None:
         return False
-    before, after = poll['before'], poll['after']
     begin, end = request['begin'], request['end']
-    return (before['start_utc'] == after['start_utc'] <= begin < end == after['last_end'] <= poll['cycle_utc']
+    return (poll['before']['start_utc'] <= begin < end <= poll['cycle_utc']
             <= request['requested_utc'] <= poll['finished_utc']
-            and before['last_end'] <= end and before['next_due'] <= poll['cycle_utc']
-            and not before['login_blocked'] and not after['login_blocked']
-            and after['failures'] == after['next_due'] == counts['rejected'] == 0
             and sum(event['sightings'] for event in poll['events']) == counts['new'] + counts['known']
             and all(begin <= event['et_utc'] <= end and event['queue_rows'] == 1 for event in poll['events']))
+
+
+def successful(poll):
+    if poll['status'] != 'ok' or not recorded_sightings(poll):
+        return False
+    request, counts = poll['request'], poll['counts']
+    before, after = poll['before'], poll['after']
+    return (before['start_utc'] == after['start_utc'] and request['end'] == after['last_end']
+            and before['last_end'] <= request['end'] and before['next_due'] <= poll['cycle_utc']
+            and not before['login_blocked'] and not after['login_blocked']
+            and after['failures'] == after['next_due'] == counts['rejected'] == 0)
 
 
 def evaluate(references, polls):
@@ -77,7 +85,13 @@ def evaluate(references, polls):
 
     good = [poll for poll in polls if successful(poll)]
     seen = defaultdict(list)
-    for poll in good:
+    incomplete = []
+    for poll in polls:
+        if not recorded_sightings(poll):
+            counts = poll['counts']
+            if poll['request'] is not None and counts is not None and counts['new'] + counts['known']:
+                incomplete.append(poll['request'])
+            continue
         for event in poll['events']:
             sightings = seen[event['event_id']]
             if sightings and sightings[0][0] != event['et_utc']:
@@ -102,6 +116,10 @@ def evaluate(references, polls):
                      for sightings in matches.values() for other in references)
         if len(matches) > 1 or shared:
             result.update(reason='ambiguous_match', event_ids=sorted(matches))
+            continue
+        if any(request['begin'] <= photo.taken + photo.tolerance
+               and photo.taken - photo.tolerance <= request['end'] for request in incomplete):
+            result.update(reason='incomplete_observation_evidence')
             continue
         if matches:
             (ident, sightings), = matches.items()

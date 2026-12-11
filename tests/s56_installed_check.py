@@ -94,10 +94,12 @@ def install_offline_hook():
         record('ubia-request')
         now = time.time() - B
         entries = [('E1', 120, 180, 4000), ('E2', 240, 300, 4000), ('E3', 360, 1920, 4000),
-                   ('E4', 480, 1410, 1410), ('', 480, 1410, 1410)]
+                   ('E4', 480, 1410, 1410)]
         items = [dict(uid=uid, itemid=label, type=1, et_utc=B + taken)
                  for label, taken, first, last in entries
                  if first <= now <= last and begin <= B + taken <= end and label != settings['missing']]
+        if now == B + 1410 and begin <= B + 480 <= end:
+            items.append(dict(uid=uid, itemid='missing-timestamp', type=1))
         return {'items': items}
 
     cloud_api.discover_devices = discover

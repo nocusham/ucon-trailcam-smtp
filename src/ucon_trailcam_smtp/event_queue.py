@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from ucon_trailcam_smtp.event_metadata import event_metadata
+from ucon_trailcam_smtp.event_metadata import event_metadata, valid_event_timestamp
 
 
 class QueueError(Exception):
@@ -51,7 +51,7 @@ def ingest_events(path, uid, items, *, observed_ids=None):
                 continue
             ident, stamp = item.get('itemid'), item.get('et_utc')
             if (not isinstance(ident, str) or not ident.strip() or len(ident) > 512
-                    or type(stamp) is not int or not 0 < stamp <= 4102444800):
+                    or not valid_event_timestamp(stamp)):
                 rejected += 1
                 continue
             try:

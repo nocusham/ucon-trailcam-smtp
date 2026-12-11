@@ -50,7 +50,7 @@ to = "test@example.invalid"
     def photo(self, name, taken, visible, *, uid=UID, kind=1):
         self.events.append((BASE + visible, dict(itemid=name, uid=uid, type=kind, et_utc=BASE + taken)))
 
-    def poll(self, offset, *, fail=False, evidence=True, response_delay=0):
+    def poll(self, offset, *, fail=False, evidence=True, response_delay=0, extra_items=()):
         self.now = BASE + offset
 
         async def list_events(client, headers, uid, begin, end):
@@ -59,7 +59,7 @@ to = "test@example.invalid"
                 raise ApiError('private fixture error', stage='cloud event list', http_status=503)
             items = [item for visible, item in self.events if visible <= self.now and begin <= item['et_utc'] <= end]
             self.now += response_delay
-            return {'items': items}
+            return {'items': [*items, *extra_items]}
 
         api = SimpleNamespace(ApiError=ApiError, discover_devices=self.discover,
                               list_cloud_events=list_events, list_devices=AsyncMock())
@@ -176,6 +176,32 @@ class S56UbiaTests(unittest.TestCase):
         self.assertEqual(failed['before']['last_end'], failed['after']['last_end'])
         self.assertEqual(failed['after']['next_due'], BASE + FINAL + 60)
         self.assertEqual(case.classify(reference('F2', 120))[0]['status'], 'open')
+
+    def test_invalid_photo_timestamps_prevent_negative_control_until_clean_poll(self):
+        case = self.scenario
+        case.photo('valid-photo', 480, FINAL)
+        case.poll(0)
+        case.poll(EARLY_POLLS[-1])
+        code, mixed = case.poll(FINAL, extra_items=(
+            dict(uid=UID, type=1, itemid='missing-timestamp'),
+            dict(uid=UID, type=1, itemid='string-timestamp', et_utc=str(BASE + 360)),
+            dict(uid=UID, type=1, itemid='millisecond-timestamp', et_utc=(BASE + 360) * 1000),
+            dict(uid=UID, type=1, itemid='outside-window', et_utc=BASE - 1),
+            dict(uid=UID, type=2, itemid='video-without-timestamp'),
+            dict(uid='other-camera', type=1, itemid='other-camera-without-timestamp'),
+        ))
+        self.assertEqual((code, mixed['status'], mixed['counts']),
+                         (1, 'error', dict(new=1, known=0, rejected=3, pending=1)))
+        self.assertEqual(mixed['before']['last_end'], mixed['after']['last_end'])
+        self.assertFalse(successful(mixed))
+        refs = (reference('E4', 480), reference('E3', 360))
+        self.assertEqual([row['status'] for row in case.classify(*refs)], ['observed', 'open'])
+
+        case.events.clear()
+        code, reserve = case.poll(RESERVE)
+        self.assertEqual(code, 0)
+        self.assertTrue(successful(reserve))
+        self.assertEqual([row['status'] for row in case.classify(*refs)], ['observed', 'not_observed'])
 
     def test_mixed_response_preserves_positive_evidence_after_empty_reserve(self):
         case = self.scenario

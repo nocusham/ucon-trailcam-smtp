@@ -4,7 +4,7 @@ A-005 in Phase F prüft jedes unabhängig bestätigte Foto mit einer eigenen Fri
 
 ## Evidenz einer gemischten Antwort
 
-Der Intake kann akzeptierte Ereignisse speichern und zugleich den Cursor wegen zurückgewiesener Metadaten halten. Der Beleg erfasst die gespeicherten Beobachtungen dieses Laufs als Queue-Aliasse. Der Auswerter verwertet diese als positive Treffer. Ein solcher Lauf eignet sich wegen seines Fehlerstatus nicht als Negativkontrolle. Fehlen in einem älteren Log laut Zählern gespeicherte Beobachtungen, bleibt die betroffene Referenz offen.
+Der Intake kann akzeptierte Ereignisse speichern und zugleich den Cursor wegen zurückgewiesener Metadaten halten. Mit `--evidence` zählen Fotoeinträge der Testkamera mit fehlendem oder ungültigem Aufnahmezeitstempel als zurückgewiesen. Der Beleg erfasst die gespeicherten Beobachtungen dieses Laufs als Queue-Aliasse. Der Auswerter verwertet diese als positive Treffer. Ein solcher Lauf eignet sich wegen seines Fehlerstatus nicht als Negativkontrolle. Fehlen in einem älteren Log laut Zählern gespeicherte Beobachtungen, bleibt die betroffene Referenz offen.
 
 ## Ein Kandidat und eine Queue
 

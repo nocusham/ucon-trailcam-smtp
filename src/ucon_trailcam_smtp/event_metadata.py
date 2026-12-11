@@ -5,6 +5,10 @@ import os
 FIELDS = ('itemid', 'et_utc', 'battery', 'type', 'ai_result', 'user_tag')
 
 
+def valid_event_timestamp(value):
+    return type(value) is int and 0 < value <= 4102444800
+
+
 def event_metadata(item):
     if not isinstance(item, dict):
         raise ValueError('Event metadata must be an object')

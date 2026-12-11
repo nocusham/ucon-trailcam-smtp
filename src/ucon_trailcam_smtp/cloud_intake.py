@@ -9,6 +9,7 @@ import tomllib
 from contextlib import closing, ExitStack
 from pathlib import Path
 
+from ucon_trailcam_smtp.event_metadata import valid_event_timestamp
 from ucon_trailcam_smtp.health_alerts import init_health, observe
 from ucon_trailcam_smtp.safe_diagnostics import cloud_fields, error_fields
 from ucon_trailcam_smtp.camera_telemetry import REFRESH_SECONDS, init_telemetry, record_snapshot, record_history, prune_history
@@ -60,11 +61,18 @@ def window(db, uid, now, *, automatic_days=90):
     return max(start, last - OVERLAP, cutoff), min(now, max(last, cutoff) + MAX_STEP)
 
 
-def photo_items(items, uid, begin, end):
-    """Only H4 candidate photo events in the requested interval, never historical imports."""
-    return [i for i in items if isinstance(i, dict) and i.get('uid', i.get('device_uid')) == uid
-            and type(i.get('type')) is int and i['type'] == 1
-            and type(i.get('et_utc')) is int and begin <= i['et_utc'] <= end]
+def photo_items(items, uid, begin, end, *, include_invalid_timestamps=False):
+    """Select photo events for the requested interval and pass malformed candidates to evidence validation."""
+    selected = []
+    for item in items:
+        if (not isinstance(item, dict) or item.get('uid', item.get('device_uid')) != uid
+                or type(item.get('type')) is not int or item['type'] != 1):
+            continue
+        stamp = item.get('et_utc')
+        within_window = type(stamp) is int and begin <= stamp <= end
+        if within_window or (include_invalid_timestamps and not valid_event_timestamp(stamp)):
+            selected.append(item)
+    return selected
 
 
 def evidence_state(db, uid):
@@ -85,7 +93,7 @@ def evidence_events(db, uid, observed_ids):
 
 class Intake:
     def __init__(self, db, uids, *, discover, query, store, api_error, interval=60, emit=print,
-                 refresh_devices=None, on_devices=None, automatic_days=90):
+                 refresh_devices=None, on_devices=None, automatic_days=90, include_invalid_timestamps=False):
         self.db, self.uids = db, tuple(uids)
         self.discover, self.query, self.store = discover, query, store
         self.api_error, self.interval, self.emit = api_error, interval, emit
@@ -95,6 +103,7 @@ class Intake:
         self.ready_uids = set()
         capture_cutoff(0, automatic_days)
         self.automatic_days = automatic_days
+        self.include_invalid_timestamps = include_invalid_timestamps
 
     def backoff(self, now):
         failures, = self.db.execute('SELECT failures FROM cloud_runtime WHERE id=1').fetchone()
@@ -189,7 +198,8 @@ class Intake:
             self.emit('Cloud intake baseline initialized; no elapsed interval yet.')
             return False
         result = await self.query(headers, uid, begin, end)
-        items = photo_items(result['items'], uid, begin, end)
+        items = photo_items(result['items'], uid, begin, end,
+                            include_invalid_timestamps=self.include_invalid_timestamps)
         added, known, rejected, pending = self.store(uid, items)
         if rejected:
             raise self.api_error('Cloud photo metadata rejected; cursor retained', stage='cloud event list',
@@ -268,7 +278,7 @@ async def run(args):
                             discover=discover, query=query, store=store,
                             api_error=ApiError, interval=args.interval,
                             refresh_devices=lambda h: list_devices(client, h), on_devices=on_devices,
-                            automatic_days=retention.automatic_days)
+                            automatic_days=retention.automatic_days, include_invalid_timestamps=record_evidence)
             results = []
             next_history_cleanup = 0
             for i in range(args.cycles):

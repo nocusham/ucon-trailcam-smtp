@@ -1,44 +1,47 @@
-# S5.6 · UBIA-Ereignisprüfung und Originalversand der DEATTI DL04
+# S5.6 · DL04-Kurztest
 
-A-005 in Phase F prüft jedes unabhängig bestätigte Foto mit einer eigenen Frist von 15 Minuten ab Aufnahme. Für ein fehlendes Foto muss eine erfolgreiche Abfrage ab dieser Frist das vollständige Intervall aus Aufnahmezeit und Zuordnungstoleranz abdecken. Der 15-Minuten-Überlapp des Intake begrenzt das zurückreichende Abfragefenster. Er bestimmt die Beobachtungsfrist nicht. [Intake](../../src/ucon_trailcam_smtp/cloud_intake.py) · [Roadmap](../RELEASE_ROADMAP.md#phase-a-findings)
+Der Test verfolgt ein durch Bewegung ausgelöstes DL04-Original bis zum TLS-Testpostfach. Ein zweiter Start mit derselben Queue prüft, ob der Dienst das Bild erneut sendet.
 
-## Evidenz einer gemischten Antwort
+## Vorbereitung
 
-Der Intake kann akzeptierte Ereignisse speichern und zugleich den Cursor wegen zurückgewiesener Metadaten halten. Mit `--evidence` zählen Fotoeinträge der Testkamera mit fehlendem oder ungültigem Aufnahmezeitstempel als zurückgewiesen. Der Beleg erfasst die gespeicherten Beobachtungen dieses Laufs als Queue-Aliasse. Der Auswerter verwertet diese als positive Treffer. Ein solcher Lauf eignet sich wegen seines Fehlerstatus nicht als Negativkontrolle. Fehlen in einem älteren Log laut Zählern gespeicherte Beobachtungen, bleibt die betroffene Referenz offen.
+Installiere das geprüfte Entwicklungs-ZIP auf einem separaten Linux-Testsystem, vorzugsweise Ubuntu, und notiere Quell-SHA und ZIP-SHA-256. Verwende eine frische Installation mit leerer Queue. In `config/config.toml` ist genau eine DL04 im Fotomodus eingetragen. Stelle ihre SMTP-Route auf `mode = "single"`, `limit = 1`, `security = "tls"` und das freigegebene Testpostfach ein. Setze `[retention]` auf `enabled = false`. Hinterlege Ucon- und SMTP-Zugangsdaten in der privaten `config/.env`. Während des Tests läuft genau ein Worker für diese Kamera. [Installation](../../deploy/README.md#development-bundle) · [Konfiguration](../CONFIGURATION.md#camera-smtp) · [Zugangsdaten](../CREDENTIALS.md)
 
-## Ein Kandidat und eine Queue
+Lege in einer Bash-Sitzung den Installationspfad fest. `queue` zeigt Aufnahmezeit in UTC, Zustand und JPEG-Hash. `delivery` zeigt nach dem Versand Message-ID, Annahmezeit und den letzten SMTP-Versuch.
 
-Baue und prüfe das Entwicklungs-ZIP des gewählten vollständigen Quell-SHA. Fixiere ZIP-, Wheel- und Auswerter-SHA-256 in der privaten Kandidatendatei. Verwende den installierten Python mit `-I -m ucon_trailcam_smtp.cloud_intake --evidence` für die Cloud-Stufe und den installierten Konsolenbefehl für Worker und Resolver. Die kopierten Prüfwerkzeuge laufen im selben installierten Python. Werkzeuge und Auswerter stammen aus dem verifizierten Stand. Die Shell-Funktionen übergeben ausschließlich die private `config/.env` der Testinstallation als Credential-Pfad. [Bundle](../../deploy/README.md#development-bundle) · [Zugangsdaten](../CREDENTIALS.md)
+```sh
+umask 077
+cd /absoluter/pfad/zur/testinstallation || exit
+db="$PWD/data/events.sqlite3"
+worker() {
+  env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "UCON_SECRETS_FILE=$PWD/config/.env" \
+    timeout --signal=INT --kill-after=30s 5m "$PWD/.venv/bin/ucon-trailcam-smtp" \
+    --config "$PWD/config/config.toml" --queue-db "$db" \
+    --output-dir "$PWD/media" --interval 30 "$@"
+}
+queue() {
+  "$PWD/.venv/bin/python" -I -m sqlite3 "$db" "
+    SELECT datetime(e.et_utc, 'unixepoch'), e.state, d.sha256
+    FROM events e
+    LEFT JOIN downloads d USING (camera_uid, itemid)
+    ORDER BY e.et_utc;"
+}
+delivery() {
+  "$PWD/.venv/bin/python" -I -m sqlite3 "$db" \
+    'SELECT message_id, accepted_utc, (SELECT last_attempt_ns FROM smtp_pacing WHERE id = 1) FROM deliveries;'
+}
+```
 
-Die Befehle in [s56_ablauf.sh](../../tools/s56_ablauf.sh) verwenden die private Queue am Installationspfad. [s56_kontrolle.py](../../tools/s56_kontrolle.py) bindet das Protokoll jedes Cloud-Aufrufs an die Queue, die eingefrorene Cloud-Konfiguration und den Kandidaten. Der Auswerter prüft die Belege in Reihenfolge. Die Fotozuordnung verlangt genau vier zeitlich geordnete Ereignisse und übereinstimmende Queue-Aliasse. Die Queue selbst behält ihre IDs und Receipts.
+## Ein Foto prüfen
 
-| Stufe | Auswahl | Nachweis |
-| --- | --- | --- |
-| D1 und S1 | E1 als einziges heruntergeladenes Original senden | Einzel-Receipt und dekodierter JPEG-Hash aus dem Testpostfach |
-| D234 und G1 | E2–E4 als einzige offene SMTP-Auswahl | M1 enthält E2 und E3. M2 enthält E4. |
-| G2 | Genau E4 offen, M1 bestätigt und Pacing fällig | Bei bereits angenommener M2 entfällt G2 |
-| W | Alle vier bestätigt. Einmal mit Versandoption neu starten. | Gleiche Receipts, unveränderter letzter SMTP-Versuch, keine weitere Übermittlung |
+1. Führe `worker --cycles 1` aus. Löse nach der erfolgreichen Baseline eine Aufnahme aus und halte ihre Aufnahmezeit fest.
+2. Führe `worker --download --batch-limit 1 --cycles 6` aus und prüfe `queue`. Genau das ausgelöste Bild muss als `downloaded` mit JPEG-Hash vorliegen. Eine fehlende Tabelle `downloads` bedeutet, dass noch kein Download registriert wurde. Kläre einen fehlenden oder zusätzlichen Eintrag vor dem Versand.
+3. Führe `worker --send --cycles 1` aus. `queue` muss dasselbe Bild als `sent` zeigen, und `delivery` muss genau einen angenommenen Versuch mit Message-ID zeigen. Speichere den JPEG-Anhang aus dem Testpostfach und vergleiche seinen SHA-256 (`sha256sum`) mit dem Download-Receipt.
+4. Führe nach Ablauf des konfigurierten SMTP-Mindestabstands erneut `worker --send --cycles 1` aus. Die Ausgaben von `queue` und `delivery` müssen gleich bleiben. Im Testpostfach bleibt es bei der einen Nachricht.
 
-Der Einzel- und Gruppenmodus erhalten jeweils einen eigenen TLS-/EHLO-Nachweis für die freigegebene Route, das Zeitfenster und den geprüften Konfigurationsstand. Für G1 zuerst das MIME-Limit festlegen und danach die Gruppen-Vorprüfung durchführen. Die Nachprüfung erfolgt lesend anhand der Original- und SMTP-Receipts sowie der EML-Dateien. Bei unklarer Annahme wird der Versand angehalten. [Versand und Resolver](../SERVICE.md#delivery-and-retry)
+Halte Kandidat, Aufnahmezeit, Ausgang der Postfachprüfung und Ergebnis des Wiederanlaufs fest. Kläre bei einem Fehler die betroffene Stufe anhand der Ausgabe und der Queue. Bei unklarer SMTP-Annahme nutze den [Resolver](../SERVICE.md#historical-delivery-and-resolution), bevor ein erneuter Versand erwogen wird.
 
-## Zeit und Budgets
+## Offline-Nachweise
 
-Verwende getrennt freizugebende Fenster für Cloud und anschließend für Download, Versand und Wiederanlauf. Das Cloud-Fenster beginnt mit der Baseline bei B. Die Fotos liegen bei B + 02:00, 04:00, 06:00 und 08:00. Die frühen Polls beginnen bei B + 03:00, 05:00, 07:00, 09:00 und 13:00. Für offene Referenzen folgen bei geeigneter Frist und Abdeckung C bei B + 23:30 und R bei B + 32:00. Der Startspielraum beträgt zehn Sekunden. P5 kann bei 65 Sekunden plus fünf Sekunden Nachlauf bis B + 14:20 dauern. R kann bei 75 Sekunden plus fünf Sekunden Nachlauf bis B + 33:30 dauern. Der Controller verwendet zusätzlich die tatsächlich ermittelten Fristen, die Cursorgrenze und den gespeicherten Backoff.
+`tests/s56_installed_check.py` prüft diesen Ablauf mit einem synthetischen JPEG und simulierten UBIA-, Relay- und SMTP-Diensten in einer frischen Wegwerfinstallation. `tests.test_grouped_dispatch` prüft den Gruppenversand und die Aufteilung nach Nachrichtengröße. `tests.test_s56_ubia` prüft die Auswertung von Cloud-Antworten, einschließlich Fotoeinträgen mit fehlender oder ungültiger Aufnahmezeit.
 
-| Slot im zweiten Fenster | Relativ zum Start S | Veranschlagt |
-| --- | ---: | --- |
-| D1 | 00:00 | 110 + 10 Sekunden |
-| TLS/EHLO einzeln | 02:30 | bis zu 70 Sekunden |
-| S1 und EML-Abgleich | 04:00 | 210 + 30 Sekunden, danach Zeit bis D234 |
-| D234 und MIME-Plan | 10:30 | 165 + 15 Sekunden, danach Zeit bis zur Vorprüfung |
-| TLS/EHLO gruppiert | 16:00 | bis zu 70 Sekunden |
-| G1 und EML-Abgleich | 18:00 | 210 + 30 Sekunden, danach Zeit bis G2 |
-| G2 gegebenenfalls | 25:00 | 210 + 30 Sekunden und EML-Abgleich |
-| W | 33:00 | 210 + 30 Sekunden |
-| Ende | 45:00 | restliche Zeit für Abgleich |
-
-Bei vollem Reservepfad bleiben nach R im ersten 45-Minuten-Fenster höchstens 11:30 Minuten. Allein vier Versandaufrufe einschließlich des Wiederanlaufs können zusammen 16 Minuten benötigen. Jede dieser Stufen prüft ihren verbleibenden Zeitrahmen vor dem Start. Die beiden Fenster nutzen dieselbe unveränderte Queue. Höchstens 8 Cloud-Aufrufe und 6 Worker-Aufrufe ergeben 14 von 20 Cloud-Zyklen. Geplant sind separat zwei SMTP-Vorabverbindungen und drei SMTP-Versandverbindungen. Zusätzlich verbrauchte Verbindungen, zum Beispiel bei einem geänderten SMTP-SIZE, werden anhand der Test-Relay-Protokolle erfasst.
-
-## Offline-Abnahme
-
-Die gezielten Fälle stehen in `tests.test_s56_ubia`. `tests/s56_installed_check.py` führt den gemeinsamen Prozessablauf in einer frischen Wegwerf-Installation aus dem verifizierten ZIP aus. Der Test verwendet nur synthetische JPEGs, UBIA- und Relay-Attrappen für die Kamera und eine SMTP-Attrappe. Der Einstieg nimmt den Pfad mit den kopierten Prüfskripten und den Kandidaten-Pins entgegen. Die Phase-F-Live-Nachweise brauchen eigene Freigaben.
+Bei einer separaten UBIA-Diagnose erfasst `cloud_intake --evidence` je Abfrage das Zeitfenster und den Cursor. Eine Antwort mit zurückgewiesenen Metadaten kann gültige Treffer belegen. Ein Negativbefund für ein fehlendes Foto setzt eine erfolgreiche Abfrage nach dessen 15-Minuten-Frist voraus, deren Zeitfenster die Referenz samt Toleranz abdeckt.

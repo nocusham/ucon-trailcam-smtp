@@ -4,6 +4,8 @@ The November 26, 2026 review compared public sources with the DEATTI DL04 implem
 
 The owner reported video capture with no still-photo switch shown for this XG-23. UBox rejected the Ucon account login. The cause of the capture-mode limitation remains open. [XG-23 enrollment result in Ucon](#xega-xg-23-enrollment-in-ucon)
 
+The December 11 Android review documents the device-list calls used by the inspected app screens, the recording-menu conditions, PIR notification handling and the DL04 mode field. Its static findings are tied to specific APK builds. [UBox and Ucon app analysis](development/UBOX_UCON_APP_ANALYSIS.md)
+
 ## Scope and evidence
 
 - Reference camera: DEATTI DL04 (Ucon), historically called H4 in this repository. Existing SD-original, SMTP and bounded continuous service tests succeeded.
@@ -119,7 +121,7 @@ The operator found SD video and motion detection enabled and no automatic still 
 
 On the DEATTI DL04 (H4) with firmware `2167.0.13.46`, the owner confirmed both photo/video switches in Ucon and reproduced both writes through authenticated SDK sessions. The mode changes used IOCTRL `74` with reply `75`. Controlled motion produced a photo in picture mode and a clip with a retrievable JPEG preview in video mode. Ucon provided the readback and the independent SDK mode read remains open. [DL04 recording and preview evidence](development/TEST_EVIDENCE.md#deatti-dl04-recording-mode-and-preview-2026-12-05)
 
-1. **Verify DL04 readback.** Use a documented mode read and compare its response in two separately authenticated sessions after confirming each mode in Ucon.
+1. **Verify DL04 readback.** Compare the mode value from the fresh device-info login callback in two separately authenticated sessions after confirming each mode in Ucon. [App-side field and evidence](development/UBOX_UCON_APP_ANALYSIS.md#dl04-capture-mode-readback)
 2. **Compare physical SD files.** Use the known event timestamps to compare the JPEG and MP4 with independent card copies and check whether the preview has its own file.
 3. **Check the XG-23 separately.** The app exposed SD video and motion detection, and the controlled trigger produced a clip with a companion JPEG. Use the dedicated UBox test account to verify the setting and model support before a bounded, reversible trial. A regular app action, matching read-only capability evidence or firmware-specific vendor confirmation can provide that basis. Require readback and files from a new motion event. An automatic still requires a complete JPEG verified against an independent SD copy. [XG-23 capture evidence](development/XG23_UBOX_COMPATIBILITY.md#capture-mode-and-photo-acceptance)
 

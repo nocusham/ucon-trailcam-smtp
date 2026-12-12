@@ -1,12 +1,13 @@
 """Safe KCP diagnostics: no raw payloads, session IDs or addresses printed."""
 import struct
 from collections import Counter
+from collections.abc import Iterator
 
 
-def kcp_segments(data):
+def kcp_segments(data: bytes) -> Iterator[tuple[int, int, int, int, int, int, bytes]]:
     pos = 0
     while pos + 24 <= len(data):
-        conv, cmd, frg, wnd, ts, sn, una, size = struct.unpack_from('<IBBHIIII', data, pos)
+        conv, cmd, frg, wnd, _, sn, una, size = struct.unpack_from('<IBBHIIII', data, pos)
         if cmd not in (81, 82, 83, 84) or size > len(data) - pos - 24:
             return
         yield conv, cmd, frg, wnd, sn, una, data[pos + 24:pos + 24 + size]
@@ -15,7 +16,7 @@ def kcp_segments(data):
 
 class TransportTrace:
     def __init__(self):
-        self.counts = Counter()
+        self.counts: Counter[tuple[str, int]] = Counter()
         self.last = {}
         self.pushes = {}
         self.acks = {}

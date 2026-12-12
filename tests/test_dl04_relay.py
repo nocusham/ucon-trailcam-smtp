@@ -1,0 +1,331 @@
+"""Two real KCP endpoints with an in-memory DL04 relay and a controlled clock."""
+import json
+import struct
+import unittest
+from collections import deque
+from dataclasses import asdict
+from ipaddress import IPv4Address
+from unittest.mock import patch
+
+from kcp.extension import KCP
+
+from ucon_trailcam_smtp.camera import CameraError, Device, ReadSession, Reason, Stage
+from ucon_trailcam_smtp.camera import _p4p as wire
+from ucon_trailcam_smtp.camera import dl04_relay as relay
+
+UID = 'fixture-dl04'
+PASSWORD = 'fixture-relay'
+ADDRESS = '192.0.2.19'
+CONV = b'\x11\x32\x53\x87'
+
+
+def frame(kind, code, size):
+    return struct.pack('<4I', kind, 0, size, code) + bytes(size)
+
+
+MEDIA = frame(0x11, 0, 40)
+SETTINGS = frame(4, 961, 368)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 10.0
+
+    def __call__(self):
+        return self.now
+
+
+class MemoryRelay:
+    def __init__(self, clock):
+        self.clock = clock
+        self.queue = deque()
+        self.sent = []
+        self.controls = []
+        self.contacts = []
+        self.closed = 0
+        self.respond_wake = True
+        self.respond_alive = True
+        self.before = [MEDIA[:9], MEDIA[9:]]
+        self.after = [SETTINGS[:15], SETTINGS[15:]]
+        self.delayed_old_reply = False
+        self.logout = bytes(36)
+        self.fault = None
+        self.server = None
+
+    def connect(self, address):
+        self.contacts.append(address)
+
+    def getsockname(self):
+        return '192.0.2.7', 40000
+
+    def settimeout(self, seconds):
+        self.timeout = seconds
+
+    def recv(self, size):
+        if self.queue:
+            self.clock.now += 0.0001
+            return self.queue.popleft()[:size]
+        self.clock.now += self.timeout
+        raise TimeoutError
+
+    def close(self):
+        self.closed += 1
+
+    def respond(self, messages):
+        self.server.update(int(self.clock.now * 1000))
+        for message in messages:
+            self.server.enqueue(message)
+        self.server.flush()
+
+    def send(self, packet):
+        plain = wire.decode(packet)
+        kind = wire.command(plain)
+        self.sent.append(plain)
+        if kind == self.fault:
+            raise OSError('private transport detail')
+        if kind == 0x00241201 and self.respond_wake:
+            self.queue.append(wire.encode(0x00421202, bytes(4)))
+        elif kind == 0x00241205:
+            conv = plain[88:92]
+            self.queue.append(wire.encode(0x00421206, bytes(452)))
+            self.queue.append(wire.encode(0x00421406, bytes(8) + b'late' + bytes(8)))
+            if self.respond_alive:
+                body = bytes(8) + conv + bytes(8)
+                self.queue.append(wire.encode(0x00421406, body, tag=b'TG', route=b'RT'))
+        elif kind == 0x00241405 and self.server is None:
+            self.server = KCP(int.from_bytes(plain[24:28], 'little', signed=True),
+                              no_congestion_control=True)
+            self.server.include_outbound_handler(
+                lambda _, data: self.queue.append(wire.encode(0x0042140A, data)))
+            self.respond(self.before)
+            if self.delayed_old_reply:
+                # Another datagram already on the way before the client sends 960.
+                self.respond([SETTINGS])
+        elif kind == 0x00241409:
+            self.server.receive(plain[16:])
+            while request := self.server.get_received():
+                self.controls.append(request)
+                self.respond(self.after)
+        elif kind == 0x00241207 and self.logout is not None:
+            self.queue.append(wire.encode(0x00421208, self.logout))
+        return len(packet)
+
+    def sent_for(self, kind):
+        return [p for p in self.sent if wire.command(p) == kind]
+
+
+class DL04RelayTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.peer = MemoryRelay(self.clock)
+        self.udp = self.enterContext(patch.object(relay, 'socket', return_value=self.peer))
+        self.enterContext(patch.object(relay, 'monotonic', self.clock))
+        self.enterContext(patch.object(relay.secrets, 'token_bytes', return_value=CONV))
+        with patch.object(IPv4Address, 'is_global', True):
+            self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS)
+        self.device = Device(UID, lambda: self.reader)
+
+    def attempt(self, stage, reason):
+        with self.assertRaises(CameraError) as caught, ReadSession(self.device):
+            self.assertEqual(self.reader.evidence.phase, 'ready')
+            self.assertEqual(stage, Stage.CLOSE)
+        self.assertEqual((caught.exception.stage, caught.exception.reason), (stage, reason))
+        self.assertTrue(self.reader.evidence.local_closed)
+        self.assertEqual(self.peer.closed, 1)
+        return caught.exception
+
+    def test_only_read_settings_after_matching_binding_and_complete_media(self):
+        self.udp.assert_not_called()
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertEqual(self.peer.contacts, [(ADDRESS, 20001)])
+        self.assertEqual(self.peer.controls, [struct.pack('<4I4x', 3, 0, 4, 960)])
+        self.assertEqual(self.peer.server.get_outbound_packets(), 0)
+        self.assertTrue(self.reader.evidence.settings_acked)
+        self.assertEqual({wire.command(p) for p in self.peer.sent},
+                         {0x00241201, 0x00241205, 0x00241405, 0x00241409, 0x00241207})
+        request, = self.peer.sent_for(0x00241205)
+        self.assertEqual(request[40:60], UID.encode().ljust(20, b'\0'))
+        self.assertEqual(request[60:76], PASSWORD.encode().ljust(16, b'\0'))
+        self.assertEqual(request[82], 2)
+        self.assertEqual(request[88:92], CONV)
+        binding, = self.peer.sent_for(0x00241405)
+        self.assertEqual(binding[24:28], CONV)
+        self.assertEqual(binding[6:8], b'RT')
+        self.assertTrue(all(p[12:14] == b'TG' for p in self.peer.sent_for(0x00241409)))
+        logout, = self.peer.sent_for(0x00241207)
+        self.assertEqual(logout[24:28], CONV)
+        self.assertEqual(len(logout), 100)
+        self.assertEqual(self.reader.evidence.reply_bytes, 52)
+        self.assertTrue(self.reader.evidence.status_zero)
+        self.assertEqual(self.reader.evidence.close, 'reply')
+
+    def test_wake_timeout_never_submits_password(self):
+        self.peer.respond_wake = False
+        self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.assertEqual(self.reader.evidence.wakes, 8)
+        self.assertEqual(self.clock.now, 14)
+        self.assertTrue(all(wire.command(p) == 0x00241201 for p in self.peer.sent))
+        self.assertEqual(self.reader.evidence.close, 'not_bound')
+
+    def test_wrong_conversation_and_large_candidate_cannot_bind(self):
+        self.peer.respond_alive = False
+        self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.assertEqual(self.reader.evidence.requests, 8)
+        self.assertEqual(self.reader.evidence.phase, 'binding')
+        self.assertFalse(self.peer.sent_for(0x00241405))
+        self.assertFalse(self.peer.sent_for(0x00241207))
+
+    def test_incomplete_video_and_control_are_not_media_readiness(self):
+        self.peer.before = [SETTINGS, frame(0x13, 0, 240), MEDIA[:-1]]
+        self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.assertEqual(self.reader.evidence.phase, 'media')
+        self.assertEqual(self.peer.controls, [])
+        self.assertGreaterEqual(len(self.peer.sent_for(0x00241405)), 2)
+        self.assertEqual(len(self.peer.sent_for(0x00241207)), 1)
+        self.assertAlmostEqual(self.clock.now, 30, delta=0.1)
+
+    def test_media_spanning_separate_kcp_datagrams_still_arms_read(self):
+        frame_data = frame(0x11, 0, 4800)
+        self.peer.before = [frame_data[i:i + 1100] for i in range(0, len(frame_data), 1100)]
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertTrue(self.reader.evidence.settings_acked)
+        self.assertEqual(len(self.peer.controls), 1)
+
+    def test_receive_at_poll_boundary_still_counts_before_phase_deadline(self):
+        receive = self.peer.recv
+
+        def delayed(size):
+            if self.peer.queue:
+                self.clock.now += self.peer.timeout
+            return receive(size)
+
+        self.peer.recv = delayed
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertEqual(self.reader.evidence.phase, 'ready')
+        self.assertEqual(self.reader.evidence.close, 'timeout')
+
+    def test_queued_and_partially_buffered_old_responses_cannot_complete_read(self):
+        self.peer.before = [MEDIA + SETTINGS + SETTINGS[:10]]
+        self.peer.after = [SETTINGS[10:] + frame(4, 521, 368) + SETTINGS[:-1]]
+        self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.assertEqual(self.reader.evidence.phase, 'settings')
+        self.assertAlmostEqual(self.clock.now, 25, delta=0.1)
+
+    def test_unexpected_settings_length_fails_and_attempts_logout(self):
+        self.peer.after = [frame(4, 961, 352)]
+        self.attempt(Stage.OPEN, Reason.INVALID)
+        self.assertEqual(self.reader.evidence.close, 'reply')
+
+    def test_control_in_flight_before_request_ack_does_not_count(self):
+        self.peer.delayed_old_reply = True
+        self.peer.after = []
+        self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.assertEqual(self.reader.evidence.phase, 'settings')
+        self.assertEqual(len(self.peer.controls), 1)
+
+    def test_unrelated_traffic_does_not_extend_binding_deadline(self):
+        self.peer.respond_alive = False
+        receive = self.peer.recv
+
+        def noisy(size):
+            if not self.peer.queue:
+                self.clock.now += 0.01
+                return wire.encode(0x00421406, bytes(20))
+            return receive(size)
+
+        self.peer.recv = noisy
+        self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.assertAlmostEqual(self.clock.now, 18, delta=0.1)
+        self.assertEqual(self.reader.evidence.phase, 'binding')
+        self.assertLessEqual(self.reader.evidence.requests, 8)
+
+    def test_errors_during_bind_and_close_still_release_socket(self):
+        self.peer.fault = 0x00241405
+        self.peer.logout = None
+        self.attempt(Stage.OPEN, Reason.FAILED)
+        self.assertEqual(len(self.peer.sent_for(0x00241207)), 1)
+        self.assertEqual(self.reader.evidence.close, 'timeout')
+
+    def test_oversized_frame_fails_before_buffering_body(self):
+        self.peer.before = [struct.pack('<4I', 0x11, 0, 0xFFFFFFFF, 0)]
+        self.attempt(Stage.OPEN, Reason.INVALID)
+        self.assertFalse(self.peer.controls)
+
+    def test_login_does_not_make_an_unsolicited_control_sufficient(self):
+        self.peer.before = [MEDIA + SETTINGS]
+        self.peer.after = []
+        self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.assertEqual(len(self.peer.controls), 1)
+
+    def test_long_close_reply_is_not_proof_of_release(self):
+        self.peer.logout = b'\x01' + bytes(51)
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertFalse(self.reader.evidence.status_zero)
+        self.assertEqual(self.reader.evidence.reply_bytes, 68)
+
+    def test_unknown_close_reply_shape_does_not_assume_a_status(self):
+        self.peer.logout = bytes(12)
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertIsNone(self.reader.evidence.status_zero)
+        self.assertEqual(self.reader.evidence.reply_bytes, 28)
+
+    def test_timeout_on_close_retains_readiness_and_stays_bounded(self):
+        self.peer.logout = None
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertEqual(self.reader.evidence.close, 'timeout')
+        self.assertEqual(self.reader.evidence.phase, 'ready')
+        self.assertAlmostEqual(self.clock.now, 11.5, delta=0.1)
+
+    def test_primary_timeout_survives_logout_failure(self):
+        self.peer.after = []
+        self.peer.fault = 0x00241207
+        error = self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.assertEqual(error.__notes__, ['Camera stage=close reason=failed'])
+        self.assertEqual(self.reader.evidence.close, 'send_error')
+
+    def test_transport_output_failure_propagates_outside_kcp_callback(self):
+        self.peer.fault = 0x00241409
+        error = self.attempt(Stage.OPEN, Reason.FAILED)
+        self.assertFalse(self.peer.controls)
+        shown = repr((error, self.reader, self.device)) + json.dumps(asdict(self.reader.evidence))
+        for secret in (UID, ADDRESS, PASSWORD, 'private transport detail'):
+            self.assertNotIn(secret, shown)
+
+    def test_already_closed_reader_cannot_reconnect_or_send_more(self):
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        sent = len(self.peer.sent)
+        self.assertFalse(self.reader.close())
+        with self.assertRaises(CameraError) as caught:
+            self.reader.open()
+        self.assertEqual(caught.exception.reason, Reason.CLOSED)
+        self.assertEqual(len(self.peer.sent), sent)
+        self.assertEqual(self.peer.closed, 1)
+
+    def test_mismatch_and_unavailable_media_operations_never_send_controls(self):
+        self.device = Device('another', lambda: self.reader)
+        self.attempt(Stage.OPEN, Reason.IDENTITY)
+        for action in (lambda: self.reader.pages(1, 2), lambda: self.reader.original(None)):
+            with self.assertRaises(CameraError) as caught:
+                action()
+            self.assertEqual(caught.exception.reason, Reason.UNAVAILABLE)
+        self.assertEqual(len(self.peer.controls), 1)
+
+    def test_packet_length_and_segment_validation(self):
+        for packet in (bytes(15), bytes(1517), b'bad envelope' * 3, wire.wake(bytes(20))[:-1]):
+            self.assertIsNone(wire.decode(packet))
+        ack = struct.pack('<IBBHIIII', 7, 82, 0, 1, 0, 0, 0, 0)
+        self.assertTrue(wire.valid_segments(ack + ack, 7))
+        for data in (b'', ack + b'x', ack + ack[:-1], ack + b'none' + ack[4:],
+                     ack[:4] + b'Q' + ack[5:], ack[:-4] + b'\1\0\0\0x'):
+            self.assertFalse(wire.valid_segments(data, 7))
+
+    def test_invalid_peer_and_truncated_identity_rejected_before_io(self):
+        for ip in ('', 'relay.invalid', '127.0.0.1', '224.0.0.1', '10.0.0.1', '169.254.1.1'):
+            with self.assertRaises(CameraError):
+                relay.DL04Reader(UID, PASSWORD, relay=ip)
+        with patch.object(IPv4Address, 'is_global', True):
+            for uid, password in (('', 'x'), ('ü', 'x'), ('x' * 21, 'x'), (UID, ''),
+                                  (UID, 'embedded\0'), (UID, 'a' * 17)):
+                with self.assertRaises(CameraError):
+                    relay.DL04Reader(uid, password, relay=ADDRESS)
+        self.udp.assert_not_called()

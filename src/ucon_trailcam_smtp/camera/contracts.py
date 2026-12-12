@@ -16,6 +16,10 @@ class Stage(StrEnum):
 
 
 class Reason(StrEnum):
+    LOGIN_BLOCKED = 'login_blocked'
+    EXPIRED = 'expired'
+    BACKOFF = 'backoff'
+    UNAVAILABLE = 'unavailable'
     MISSING = 'missing'
     AMBIGUOUS = 'ambiguous'
     TIMEOUT = 'timeout'

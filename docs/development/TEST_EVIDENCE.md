@@ -184,6 +184,18 @@ The report observed the same certificate before and during the diagnostic send. 
 
 The owner tested implicit TLS on `smtp.revierwelt.de:5465` with Python 3.14.4 and the default trust configuration. Certificate verification failed with code 18 (`self-signed certificate`) before SMTP authentication or submission. A separate certificate capture with SNI received a certificate whose sole DNS SAN, `devextern03`, failed the hostname check for `smtp.revierwelt.de`. The initial probe did not record a fingerprint. SMTP acceptance and portal import were untested in this run. [Full verification report](REVIERWELT_PORT_5465_TEST_REPORT.md)
 
+## Revierwelt DL04 live delivery (2026-12-12)
+
+The operator ran the installed candidate `869f3a33fd2f3ccf6a6a38b815cb6e096cc4e179` with one DL04, a fresh queue and a dedicated Revierwelt test device. The bridge used the documented `smtp.revierwelt.de` port 5025 route with plain SMTP and single-image delivery. [Revierwelt setup guide](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [Acceptance issue](https://github.com/nocusham/ucon-trailcam-smtp/issues/30)
+
+| Check | Operator evidence |
+| --- | --- |
+| Cloud and SD original | The worker discovered one new photo event and verified the SD original. The capture time was 08:50:08 UTC (09:50:08 CET). The JPEG measured 5120 × 2880 pixels and 264,116 bytes. |
+| SMTP acceptance | The worker submitted one message with one JPEG. The acceptance receipt recorded 08:51:15 UTC (09:51:15 CET) and state `sent`. The cycle finished with zero failures. |
+| Portal import | The operator confirmed the image appeared in the test portal. The supplied screenshot showed a 09:51 CET entry with the matching event timestamp and JPEG metadata. |
+
+The result verifies one DL04 original from capture through the bridge to Revierwelt on port 5025. [Verification scope](../PRODUCTION_READINESS.md)
+
 ## XEGA XG-23 and UBox interim results (2026-12-04)
 
 The supplied December 2–4 tests on a dedicated UBox account verified authenticated device selection, complete SD day lists, two byte-verified MP4 downloads in separate relay sessions and one controlled new SD entry observed twice. The bounded cloud lists were empty with cloud storage disabled. The companion JPEG matched an independent SD copy in a reconstructed app transfer. [Interim analysis and SDK comparison](XG23_UBOX_EVIDENCE.md)
@@ -224,7 +236,7 @@ The operator verified single-original delivery and restart on a private installa
 | TLS delivery | The worker reported one verified image, one sent message and a successful cycle on the implicit TLS route. The operator downloaded the JPEG from the test inbox and its SHA-256 matched the stored download receipt. |
 | Restart | A separate worker invocation on the same queue recognized one known cloud event and found zero photos ready for SMTP. The cycle reported zero failures. The query returned the same single Message-ID and the same last SMTP attempt timestamp. The operator confirmed that the inbox still contained one message for the test photo. |
 
-Phase F passed for this DL04, candidate and single-image TLS route. Live grouped delivery, broader UBIA event completeness and Revierwelt acceptance remain separate checks. Phase G records the publication and production decision. [Verification scope](../PRODUCTION_READINESS.md) · [Release roadmap](../RELEASE_ROADMAP.md)
+Phase F passed for this DL04, candidate and single-image TLS route. [Revierwelt delivery](#revierwelt-dl04-live-delivery-2026-12-12) has a separate live record. Live grouped delivery and broader UBIA event completeness remain open. Phase G records the publication and production decision. [Verification scope](../PRODUCTION_READINESS.md) · [Release roadmap](../RELEASE_ROADMAP.md)
 
 ## Decisions and original sources
 

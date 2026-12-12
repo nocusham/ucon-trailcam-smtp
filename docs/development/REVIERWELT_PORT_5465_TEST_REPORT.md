@@ -2,7 +2,7 @@
 
 **Overall result · Failed**
 
-Server identity verification for `smtp.revierwelt.de:5465` failed on December 7, 2026 with `SSLCertVerificationError`, verification code **18** (`self-signed certificate`). The acceptance test stopped before SMTP authentication or message submission. A separate certificate inspection at 07:49:25 CET found that the presented certificate named only `devextern03`. SMTP acceptance and the portal import of a new synthetic JPEG were untested. The forum report prompted the port 5465 diagnostic. The pending camera-to-portal check uses the documented port 5025. [Revierwelt setup guide](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [Acceptance issue](https://github.com/nocusham/ucon-trailcam-smtp/issues/30)
+Server identity verification for `smtp.revierwelt.de:5465` failed on December 7, 2026 with `SSLCertVerificationError`, verification code **18** (`self-signed certificate`). The acceptance test stopped before SMTP authentication or message submission. A separate certificate inspection at 07:49:25 CET found that the presented certificate named only `devextern03`. SMTP acceptance and the portal import of a new synthetic JPEG were untested. The forum report prompted the port 5465 diagnostic. The later DL04 camera-to-portal check passed on the documented port 5025. [Revierwelt setup guide](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [DL04 live evidence](TEST_EVIDENCE.md#revierwelt-dl04-live-delivery-2026-12-12)
 
 ## 1. Test scope
 

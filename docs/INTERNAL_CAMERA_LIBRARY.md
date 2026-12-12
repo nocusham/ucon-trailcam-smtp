@@ -19,7 +19,7 @@ The [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) supplies a starting poi
 | 1 | Import the XG-23 offline tests. | **Complete.** [25 synthetic tests](development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) passed on Python 3.12.16 and 3.13.5 without network access or the SDK. The [import record](../research/xg23/README.md#provenance-and-privacy) covers source verification, notices and excluded private artifacts. |
 | 2 | Define the [read-only interface](#read-only-interface). | **Verified offline.** The same tests exercised two simulated readers. The [test and package checks](development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) covered the source, wheel and development ZIP. |
 | 3 | Add [SDK-independent Ucon account access](#ucon-account-discovery). | **Verified offline.** [Synthetic tests](development/TEST_EVIDENCE.md#ucon-account-discovery-2026-12-12) cover login, UID selection, expiry, backoff, account separation and private diagnostics. The SDK comparison used mocked HTTP responses. |
-| 4 | Open a read-only DL04 session. | On an authorized test camera, record readiness, timeouts, closure and reconnect after idle. Distinguish successful reads from a confirmed close. |
+| 4 | Open a [read-only DL04 session](#dl04-read-only-session). | **Hardware check pending.** [Synthetic relay tests](development/TEST_EVIDENCE.md#dl04-session-probe-2026-12-12) pass. Use the [authorized test procedure](development/DL04_READ_SESSION.md) to record readiness, timeouts, local release, remote closure and a fresh session after idle. |
 | 5 | Compare SD inventories. | Use the same fixed window in separate sessions. Reconcile counts, timestamps, types, durations and flags. Test pagination, boundary events and incomplete or changing lists. |
 | 6 | Compare the same motion-triggered original. | Match the event and camera filename. Verify complete bytes, size, JPEG dimensions, camera MD5 and SHA-256 across both paths. Retain an independent card copy for comparison where available. |
 | 7 | Measure reliability and cost. | Compare repeated reads under similar conditions. Record successes, errors, retries, latency and host traffic. Report SIM usage and battery readings separately when measured. |
@@ -55,7 +55,7 @@ The [Ucon provider](../src/ucon_trailcam_smtp/camera/ucon.py) implements `Accoun
 
 The provider uses the [bridge's Ucon protocol](UBOX_RESEARCH.md#1-rest-cloud-api-high-reuse-potential) with app context 2.0.10. It sends login and device-list requests to one fixed HTTPS origin. It ignores assigned hosts, disables redirects and keeps tokens and UUIDs local to the account. The [Android app comparison](development/UBOX_UCON_APP_ANALYSIS.md#cloud-calls-and-device-sessions) and [UBox investigation](development/XG23_UBOX_EVIDENCE.md#account-cloud-api-and-telemetry) describe other routes. There is no UBox fallback.
 
-Use `select_device(devices, uid=configured_uid)` on the returned snapshot. A reader factory receives only the selected UID and its relay password. A duplicate UID or missing relay password prevents opening that camera. Starting a new device-list refresh invalidates all older factories, even if the request fails. Without an explicit reader factory, opening a session reports `unavailable`. Step 4 will supply and test a DL04 reader.
+Use `select_device(devices, uid=configured_uid)` on the returned snapshot. A reader factory receives only the selected UID and its relay password. A duplicate UID or missing relay password prevents opening that camera. Starting a new device-list refresh invalidates all older factories, even if the request fails. Without an explicit reader factory, opening a session reports `unavailable`. The [checkout probe](../tools/dl04_session.py) supplies the DL04 reader explicitly.
 
 | Observation | Next call on the same account |
 | --- | --- |
@@ -65,6 +65,24 @@ Use `select_device(devices, uid=configured_uid)` on the returned snapshot. A rea
 | Other request failure | Defer requests for 120, 240, 480 and then 900 seconds on successive failures. A successful discovery resets the delay. |
 
 The provider serializes discovery and bounds login plus device lookup to 30 seconds. It never schedules a retry. `retry_after` reports the remaining seconds on a monotonic clock or `None` when blocked. These checks are in memory. The running service retains its [persistent retry and login controls](../src/ucon_trailcam_smtp/cloud_intake.py).
+
+### DL04 read-only session
+
+The [DL04 reader](../src/ucon_trailcam_smtp/camera/dl04_relay.py) opens one connected UDP socket to an operator-verified relay. It uses the selected Ucon UID and device password without truncation. Each attempt proposes a fresh four-byte KCP conversation. The UID returned by `open()` identifies the authenticated account selection. The compact binding echoes the conversation. It provides no independent UID or model attestation.
+
+| Phase | Deadline | Required observation |
+| --- | ---: | --- |
+| Wake | 4 s | Wake acknowledgement from the pinned peer. Send at most eight wake requests, 500 ms apart. |
+| Binding | 8 s | [Compact 36-byte alive response](development/DEVELOPMENT_HISTORY.md#download-tests-op-and-compact-relay-binding) with the requested conversation. Ignore the larger relay candidate and mismatched conversations. |
+| Media | 20 s | A complete unsolicited video frame on the bound KCP conversation. Discard its content. |
+| Settings | 15 s | Transport acknowledgement of the single read command `960` and a complete [native reply `961` with 368 body bytes](development/DEVELOPMENT_HISTORY.md#h4-live-validation-and-staged-sd-request-2026-11-25). |
+| Logout | 1.5 s | Record reply or timeout independently of the read result. Always release the local socket, including after a failed open. |
+
+The reader drains queued KCP data and reassembles frames across messages. It ignores settings replies already buffered before acknowledgement. It sends no recording, mode, playback, SD-list, download or deletion commands. SD pages and original retrieval report `unavailable` until the later comparison steps.
+
+The current DL04 evidence does not establish a session-correlated positive close. The reader returns `False` on close, preserving `close/unconfirmed` separately from readiness. A primary read error remains primary. The [XG-23 results](development/XG23_UBOX_FOLLOWUP.md#relay-readiness-and-reconnects) motivate recording reply size and raw status separately. They do not establish DL04 close semantics.
+
+The [wire codec](../src/ucon_trailcam_smtp/camera/_p4p.py) adapts the [MIT-licensed upstream protocol code](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/p4p_crypto.py) with its notice and disclaimer included. It applies the DL04 tail permutations, Ucon request byte 82 value 2 and full outbound envelope encoding. The [reference comparison](../tests/test_sdk_relay_reference.py) uses the SDK only in tests. Native `kcp==0.1.6` is now a direct dependency at the existing [reference version](../deploy/requirements-reference.txt). The reader imports no XG-23 research modules.
 
 ### SD inventory and DL04 originals
 

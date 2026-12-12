@@ -282,6 +282,25 @@ The [account tests](../../tests/test_ucon_account.py) cover missing and duplicat
 
 No live Ucon login, camera connection or SMTP submission took place. Live token lifetime, portal compatibility and DL04 relay readiness still need evidence. The service continues to use SDK 0.1.16.
 
+## DL04 session probe (2026-12-12)
+
+The offline portion of step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) was checked at [`c81ecbca3597`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c81ecbca35971d7b328a28b4e82494698a139987) on Debian 13.7 x86-64. The [reader](../INTERNAL_CAMERA_LIBRARY.md#dl04-read-only-session) and [checkout probe](DL04_READ_SESSION.md) used synthetic inputs. [Test instructions](../../tests/README.md#camera-interface-without-the-sdk)
+
+| Suite | CPython 3.12.16 | CPython 3.13.5 | Scope |
+| --- | ---: | ---: | --- |
+| Camera interface and account without KCP or SDK | 69/69 | 69/69 | Internet sockets blocked. |
+| Camera and checkout probe without the SDK | 99/99 | 99/99 | The 69 above, 22 relay tests and 8 probe tests with KCP 0.1.6. Internet sockets blocked. |
+| Application with reference dependencies | 643/643 | 643/643 | Includes the 99 above and two additional relay reference checks. External services mocked. UDP loopback allowed for local traffic tests. |
+| Separate XG-23 suite | 25/25 | 25/25 | No SDK. Socket creation blocked. |
+
+Two [in-memory KCP peers](../../tests/test_dl04_relay.py) exercised matching and stale bindings, fragmented and queued RDT frames, acknowledgements, unexpected replies, deadlines and cleanup. An additional regression caught an initial media frame being discarded across datagrams. The corrected reader handles this case while still ignoring replies begun before the read acknowledgement. The [probe tests](../../tests/test_dl04_session_probe.py) checked private preflight, exact UID selection and a fresh socket, conversation and device password after a simulated 300-second idle interval.
+
+The [synthetic comparison](../../tests/test_sdk_relay_reference.py) covered 1,501 datagram lengths from 16 through 1,516 bytes. Wake, Ucon session request, bind, settings read, outbound KCP and logout bytes matched the SDK-backed service path with its DL04 corrections. A separate local UDP check used a simulated relay on loopback with two sessions one second apart on each interpreter. Both reads reached readiness and released their local sockets. Both remote closes remained unconfirmed.
+
+Both wheels matched all 56 runtime Python files and passed 91 SDK-free camera tests outside the checkout. The eight additional probe tests use checkout-only code. Both development ZIPs passed the 12-file payload and manifest checks. The ZIPs and wheels exclude research and checkout tools. A fresh Python 3.12.16 environment passed `deploy/check-package.sh`, including dependency checks, installed imports, CLI help and all 643 application tests.
+
+No live Ucon login, camera wake or SMTP submission occurred. The actual DL04 relay, firmware replies, close correlation, battery cost and reconnect after real idle remain unverified. Keep step 4 open for the [authorized hardware check](DL04_READ_SESSION.md).
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

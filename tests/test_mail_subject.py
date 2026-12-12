@@ -22,6 +22,11 @@ class SubjectTests(unittest.TestCase):
         self.assertTrue(first.endswith('02:30:00 MESZ'))
         self.assertTrue(second.endswith('02:30:00 MEZ'))
 
+    def test_configured_timezone_distinguishes_repeated_local_hour(self):
+        stamps = [stamp('2026-11-01T05:30:00+00:00'), stamp('2026-11-01T06:30:00+00:00')]
+        self.assertEqual(camera_subject('testkamera', stamps, grouped=True, timezone='America/New_York'),
+                         'UCON testkamera - 2 Originalbilder - 01.11.2026 01:30:00 EDT bis 01.11.2026 01:30:00 EST')
+
     def test_grouped_sorted_range_and_name_validation(self):
         self.assertEqual(camera_subject('testkamera', [200, 100], grouped=True),
                          'UCON testkamera - 2 Originalbilder - 01.01.1970 01:01:40 MEZ bis 01.01.1970 01:03:20 MEZ')

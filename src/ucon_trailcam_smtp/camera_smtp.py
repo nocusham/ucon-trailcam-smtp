@@ -8,10 +8,11 @@ import tomllib
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ucon_trailcam_smtp.queue_smtp import DeliveryError, ready_rows, process, validate_destination
 from ucon_trailcam_smtp.local_credentials import read_secret_values
+from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 from ucon_trailcam_smtp.service_download import DEFAULT_BATCH_LIMIT, parse_batch_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval, validate_interval
@@ -41,6 +42,7 @@ class Camera:
     inactivity_days: int = 7
     download_batch_limit: int = DEFAULT_BATCH_LIMIT
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES
+    timezone: str = DEFAULT_TIMEZONE
 
     def route(self):
         return {key: getattr(self, key) for key in
@@ -65,10 +67,16 @@ def mailbox(value):
 def load_profiles(path):
     with Path(path).open('rb') as source:
         data = tomllib.load(source)
-    if set(data) - {'cameras', 'alerts', 'download_retry', 'retention', 'download', 'smtp_pacing', 'logging'}:
+    if set(data) - {'timezone', 'cameras', 'alerts', 'download_retry', 'retention', 'download',
+                    'smtp_pacing', 'logging'}:
         raise DeliveryError('Unknown top-level configuration option')
     if not isinstance(data.get('cameras'), list) or not data['cameras']:
         raise DeliveryError('Expected a nonempty [[cameras]] list')
+    timezone = data.get('timezone', DEFAULT_TIMEZONE)
+    try:
+        ZoneInfo(timezone)
+    except (TypeError, ValueError, ZoneInfoNotFoundError):
+        raise ValueError('timezone must be a valid IANA name such as Europe/Berlin') from None
     from ucon_trailcam_smtp.local_logging import parse_logging
     parse_logging(data.get('logging'))
     from ucon_trailcam_smtp.health_alerts import parse_alerts
@@ -134,7 +142,7 @@ def load_profiles(path):
             rw.add(recipient.lower())
         profiles.append(Camera(name, uid, enabled, host, port, security, sender, recipient,
                                username, password_env, mode, limit, password, inactivity_warning, inactivity_days,
-                               download_limit, max_message_bytes))
+                               download_limit, max_message_bytes, timezone))
     return profiles
 
 
@@ -146,7 +154,8 @@ def warn_plaintext(profiles, *, emit=print):
 
 
 def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=False,
-                load_image, build_message, send_message, environ=None, emit=print, pacer=None):
+                load_image, build_message, send_message, environ=None, emit=print, pacer=None,
+                observations=None):
     if preview_sent and send_enabled:
         raise DeliveryError('Sent preview cannot send')
     if send_enabled and pacer is not None and not pacer.due():
@@ -202,7 +211,8 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
             code = process(db, items, load_image=load_image, build_message=build_message,
                            sender=p.sender, recipient=p.recipient, mode=p.mode,
                            send=send if send_enabled else None, route=p.route(), emit=emit, pacer=pacer,
-                           max_message_bytes=p.max_message_bytes)
+                           max_message_bytes=p.max_message_bytes, timezone=p.timezone,
+                           observation=observations.get(p.uid) if observations else None)
         except Exception as exc:
             emit(f'Camera {p.name}: failed; stage=delivery_prepare_or_commit {error_fields(exc)}')
             failed = True

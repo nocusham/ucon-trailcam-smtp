@@ -1,6 +1,9 @@
 import sqlite3
 import unittest
-from ucon_trailcam_smtp.camera_telemetry import init_telemetry, record_snapshot, fresh_scopes, record_history, prune_history
+from ucon_trailcam_smtp.camera_telemetry import (
+    CameraObservation, camera_observation, fresh_scopes, init_telemetry,
+    latest_camera_observation, prune_history, record_history, record_snapshot,
+)
 from ucon_trailcam_smtp.health_alerts import AlertSettings, due_notices, build_alert
 
 
@@ -104,6 +107,23 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT latest_active_utc,battery,signal,online_state,charging,low_power '
                                         'FROM camera_telemetry_history').fetchone(),(None,)*6)
         self.assertEqual(self.db.execute('SELECT battery FROM camera_telemetry').fetchone(),(100,))
+
+    def test_mail_observation_preserves_name_and_uses_latest_signal_for_own_camera(self):
+        devices = [
+            {'device_uid': 'a', 'device_name': 'Wiese', 'dynamic_info': {'signal': 0}},
+            {'device_uid': 'b', 'dynamic_info': {'signal': 4}},
+        ]
+        current = camera_observation(devices[0], self.now)
+        self.assertEqual(current, CameraObservation('Wiese', 0, self.now))
+        self.snap(info={'signal': 2}, now=self.now - 1)
+        self.assertEqual(latest_camera_observation(self.db, 'a'), CameraObservation(None, 2, self.now - 1))
+        record_history(self.db, ['a', 'b'], devices, self.now)
+        self.assertEqual(latest_camera_observation(self.db, 'a'), CameraObservation(None, 0, self.now))
+        devices[0]['dynamic_info'] = {'device_uid': 'b', 'signal': 4}
+        self.assertIsNone(camera_observation(devices[0], self.now + 1).signal)
+        record_history(self.db, ['a', 'b'], devices, self.now + 1)
+        self.assertEqual(latest_camera_observation(self.db, 'a', current),
+                         CameraObservation('Wiese', None, self.now + 1))
 
     def test_history_camera_scope_and_atomic_validation(self):
         devices = [{'device_uid':'a'}, {'device_uid':'b'}]

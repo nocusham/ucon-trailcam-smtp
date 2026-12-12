@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock
 from PIL import Image
 from ucon_trailcam_smtp.camera_smtp import Camera
+from ucon_trailcam_smtp.camera_telemetry import record_history
 from ucon_trailcam_smtp.history_send import send_export,preflight,eligible
 from ucon_trailcam_smtp.history_receipts import camera_uncertain
 from ucon_trailcam_smtp.smtp_pacing import Pacer,NANOSECONDS
@@ -62,12 +63,23 @@ class HistorySendTests(unittest.TestCase):
                            sleep=self.sleep,now=lambda:self.now,emit=emit,**kw)
 
     def test_order_and_shared_pacing(self):
+        from dataclasses import replace
+        self.profile = replace(self.profile, timezone='UTC')
         self.add('b',200)
         self.add('a',100)
+        record_history(self.db, ['a'], [{'device_uid': 'a', 'dynamic_info': {'signal': 0}}], self.now)
         self.assertTrue(self.pacer.reserve())
         self.assertEqual(self.run_send(),0)
         self.assertEqual(self.sleeps,60)
         self.assertEqual(self.send.call_count,2)
+        for item, when, call in zip(('a', 'b'), ('00:01:40', '00:03:20'), self.send.call_args_list):
+            message = call.args[0]
+            body = message.get_body(preferencelist=('plain',)).get_content()
+            self.assertEqual(message['Subject'], f'UCON fixture - 01.01.1970 {when} UTC')
+            self.assertIn('Kameraprofil: fixture\n', body)
+            self.assertIn(f'Aufnahme (UBIA): 01.01.1970, {when} UTC\n', body)
+            self.assertIn('Empfang: UBIA-Signalwert 0 · Stand 01.01.1970, 00:16:40 UTC\n', body)
+            self.assertIn(f'UBIA-Bild-ID: {item}\n', body)
         self.assertEqual(self.db.execute('SELECT itemid,accepted_utc FROM historical_deliveries ORDER BY accepted_utc').fetchall(),
                          [('a',1030),('b',1060)])
         self.assertEqual(self.db.execute('SELECT count(*) FROM deliveries').fetchone(),(0,))
@@ -123,7 +135,7 @@ class HistorySendTests(unittest.TestCase):
 
     def test_historical_size_hold_continues_and_retains_export(self):
         from dataclasses import replace
-        self.profile=replace(self.profile,mode='grouped',max_message_bytes=1800)
+        self.profile=replace(self.profile,mode='grouped',max_message_bytes=2300)
         held=self.add('a',100,'smtp_oversize',padding=5000)
         self.add('b',200)
         self.assertEqual(self.run_send(),1)

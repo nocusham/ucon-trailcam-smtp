@@ -5,6 +5,9 @@
 # Store private passwords in .env, not in this file.
 # Create a separate [[cameras]] section for each camera.
 
+# IANA time zone for capture and signal observation times in photo emails.
+timezone = "Europe/Berlin"
+
 [logging]
 # Only opt-in local --log-file; systemd journal retention is independent.
 # Maximum size per new/actively written log file (1–100 MiB).

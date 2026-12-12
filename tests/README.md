@@ -10,9 +10,22 @@ python -m unittest discover -s tests -t . -v
 | What to verify | Where |
 | --- | --- |
 | Runtime, receipt transitions, retry and retention | The `tests/test_*.py` suite. Network boundaries use stubs or mock transports, and the socket traffic test uses UDP loopback. |
+| Internal camera interface | [Run the same contract against two simulated readers](#camera-interface-without-the-sdk). These tests also run in the full application suite. |
 | Source layout and SDK boundaries | `tests.test_package_layout`, `tests.test_runtime_boundaries`, `tests.test_sdk_boundaries` and `tests.test_cli_help`. |
 | XG-23 SD reads, KCP and simulated sessions | Run the [separate offline suite](../research/xg23/README.md) with `python3 -B -m unittest discover -s research/xg23/tests -t . -v`. It needs a C compiler and runs without the camera SDK. |
 | Packaging and disposable maintenance | The development scripts in [deployment](../deploy/README.md). |
 | Disposable Proxmox LXC and systemd probes | [Debian LXC](../docs/LXC.md). |
 
 The tests cover rendered units and mocked SMTP. The test count alone does not establish live delivery, inbox acceptance, shared-queue behavior under arbitrary writers or crash recovery. See the [readiness matrix](../docs/PRODUCTION_READINESS.md) and the [historical test evidence](../docs/development/TEST_EVIDENCE.md) for version-specific results and removed prototype tests.
+
+## Camera interface without the SDK
+
+Use a fresh virtual environment from the repository root. The [interface](../docs/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) imports with the standard library alone. The transfer tests generate JPEGs with Pillow and reuse the application's image validator, which imports HTTPX.
+
+```sh
+python -m pip install -c deploy/requirements-reference.txt Pillow httpx
+python -c "from importlib.util import find_spec; assert find_spec('p4p_camera_sdk') is None"
+python -B -m unittest -v tests.test_camera_interface
+```
+
+The [simulations](test_camera_interface.py) use single and repeated pages, whole and split transfers, and injected failures. They require no account, camera, research modules or SMTP access.

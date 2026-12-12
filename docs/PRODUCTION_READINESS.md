@@ -21,6 +21,7 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | Revierwelt · owner-reported DL04 live delivery | Private Linux test installation, candidate `869f3a33fd2f` | One original JPEG reached the Revierwelt portal through the bridge over plain SMTP on port 5025. The accepted receipt matched the portal entry by capture time and JPEG metadata. [Live delivery evidence](development/TEST_EVIDENCE.md#revierwelt-dl04-live-delivery-2026-12-12) |
 | Photo email · PR #40 | Python 3.12, `07b146eac623` | 541/541 application tests passed offline. The installed wheel preserved attachment bytes and displayed the configured time zone in a synthetic message. [Regression evidence](development/TEST_EVIDENCE.md#photo-email-regression-2026-12-12) |
 | XEGA XG-23 · separate offline suite | Debian 13 x86-64, CPython 3.12.16 and 3.13.5, `519da015361d` | 25/25 synthetic tests passed on each interpreter without network access or the SDK. No live camera or SMTP session was involved. [Offline evidence](development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) |
+| Internal camera interface · step 2 of #41 | Debian 13 x86-64, CPython 3.12.16 and 3.13.5, `8abb62e377bf` | 51/51 tests passed without the SDK, including two simulated readers. The full 592-test application suite passed with the pinned SDK. Real account access and camera sessions remain open. [Offline evidence](development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) |
 
 [Detailed verification milestones and source links](development/TEST_EVIDENCE.md)
 

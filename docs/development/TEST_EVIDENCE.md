@@ -252,6 +252,20 @@ The suite adapts the 21 follow-up tests and adds four synthetic checks for packe
 
 The wheel check verified 49 runtime Python files and the development bundle check verified 12 payload files. Both excluded the research code. The tests used synthetic data. Automatic XG-23 still capture, continuous event intake and an SDK-independent DL04 session still require live evidence.
 
+## Internal camera interface (2026-12-12)
+
+Step 2 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) was checked at [`8abb62e377bf`](https://github.com/nocusham/ucon-trailcam-smtp/commit/8abb62e377bff50cc9ff124e0c1a4a6e6b290ac3) on Debian 13.7 x86-64 with GCC 14.2.0. Each run used synthetic fixtures and isolated environments. [Interface and responsibilities](../INTERNAL_CAMERA_LIBRARY.md#read-only-interface) · [Test commands](../../tests/README.md)
+
+| Suite | CPython 3.12.16 | CPython 3.13.5 | Scope |
+| --- | ---: | ---: | --- |
+| Camera interface | 51/51 | 51/51 | 25 cases per simulated reader and one isolated source import check. Both readers also passed against each wheel. The SDK was absent and Internet sockets were blocked. |
+| Application | 592/592 | 592/592 | Includes the 51 interface tests. Reference dependencies including SDK 0.1.16, mocked external services and local UDP loopback. |
+| Separate XG-23 suite | 25/25 | 25/25 | No SDK. Socket creation blocked. |
+
+Both wheel checks matched 53 runtime Python files to source. Both development ZIPs passed the 12-file payload and manifest checks. The archives excluded the research code and retained the SDK requirement. Dependency checks passed in both application environments.
+
+The simulations covered UID selection, session cleanup, complete inventories, exclusive photo matching and original integrity. They cannot establish real Ucon login, relay readiness, remote closure or DL04 media equivalence. There was no live account, camera or SMTP session. The [earlier DL04 acceptance](#s56-dl04-live-acceptance-2026-12-12) applies to the SDK candidate.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

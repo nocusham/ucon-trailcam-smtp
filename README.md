@@ -1,6 +1,6 @@
 # Ucon Trailcam SMTP
 
-> **Offline development only.** Live operation requires successful S5.6 validation and explicit production approval. Both are pending. [Release roadmap](docs/RELEASE_ROADMAP.md)
+> **Development use.** The S5.6 single-original live check passed for the recorded DL04 candidate. Production activation requires explicit approval. [Release roadmap](docs/RELEASE_ROADMAP.md)
 
 Ucon Trailcam SMTP is an experimental, self-hosted bridge that sends original SD-card photos from Ucon 4G trail cameras by email. It polls the Ucon/UBIA cloud for events, matches photo events to SD-card entries, downloads the original JPEG through a relay, and submits it to the configured SMTP server. SQLite tracks events, retries and delivery receipts. Ucon/UBIA remains required for account authentication, event discovery and relay connectivity.
 

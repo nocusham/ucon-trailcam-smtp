@@ -214,6 +214,18 @@ The JPEG preview and MP4 refer to the same activity. Independent physical SD cop
 
 The supplied mode probe uses an operator-confirmed picture baseline, checks a 368-byte settings response before the video write, and attempts a picture-mode write in a separate session after a handled interruption or completed trial. Ucon supplies the final mode readback. The supplied preview probe selects one specific event by time, activity type and duration and delegates the file transfer to the project SD reader. Offline stubs confirmed the normal write sequence, interruption and unexpected-reply paths, refusal on an invalid settings response and rejection of an ambiguous preview match. The live results are from the operator report.
 
+## S5.6 DL04 live acceptance (2026-12-12)
+
+The operator verified single-original delivery and restart on a private installation of candidate `869f3a33fd2f3ccf6a6a38b815cb6e096cc4e179`. The development ZIP SHA-256 was `d277192bf39a78ce681d88b57a346a3bb7144b7fffa2281e73b897005e2b0f12`. The measured run used a fresh queue after an earlier attempt with two captures. [Candidate PR](https://github.com/nocusham/ucon-trailcam-smtp/pull/27) · [Acceptance issue](https://github.com/nocusham/ucon-trailcam-smtp/issues/29)
+
+| Check | Operator evidence |
+| --- | --- |
+| DL04 original | The worker retrieved one 5120 × 2880 JPEG of 250,843 bytes for the photo captured at 08:03:29 UTC (09:03:29 CET). |
+| TLS delivery | The worker reported one verified image, one sent message and a successful cycle on the implicit TLS route. The operator downloaded the JPEG from the test inbox and its SHA-256 matched the stored download receipt. |
+| Restart | A separate worker invocation on the same queue recognized one known cloud event and found zero photos ready for SMTP. The cycle reported zero failures. The query returned the same single Message-ID and the same last SMTP attempt timestamp. The operator confirmed that the inbox still contained one message for the test photo. |
+
+Phase F passed for this DL04, candidate and single-image TLS route. Live grouped delivery, broader UBIA event completeness and Revierwelt acceptance remain separate checks. Phase G records the publication and production decision. [Verification scope](../PRODUCTION_READINESS.md) · [Release roadmap](../RELEASE_ROADMAP.md)
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

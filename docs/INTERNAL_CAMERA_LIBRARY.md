@@ -16,7 +16,7 @@ The [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) supplies a starting poi
 
 | Step | Work | Evidence to advance |
 | --- | --- | --- |
-| 1 | Import the XG-23 offline tests. | Verify the source inventory and upstream notices. Run the synthetic tests without network access or the SDK. Keep all private artifacts outside Git. |
+| 1 | Import the XG-23 offline tests. | **Complete.** [25 synthetic tests](development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) passed on Python 3.12.16 and 3.13.5 without network access or the SDK. The [import record](../research/xg23/README.md#provenance-and-privacy) covers source verification, notices and excluded private artifacts. |
 | 2 | Define the internal camera interface. | The same tests exercise session open/close, complete SD listings, original retrieval and failure reporting using simulated providers. Keep research modules outside the wheel. |
 | 3 | Add SDK-independent Ucon account access. | Test login, device selection by stable ID, expiry, backoff and missing or ambiguous devices. Keep Ucon and UBox credentials separate. Verify that errors and logs omit secrets. |
 | 4 | Open a read-only DL04 session. | On an authorized test camera, record readiness, timeouts, closure and reconnect after idle. Distinguish successful reads from a confirmed close. |

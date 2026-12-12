@@ -11,6 +11,7 @@
 
 ### Changed
 
+- Photo emails now start with the running version and show readable capture times, camera and image details, attachment MD5, event battery level and the last available signal observation. Set the top-level `timezone` to change the default `Europe/Berlin` in the subject and body. [Photo email configuration](docs/CONFIGURATION.md#photo-email-time-zone)
 - Deployment uses a single owner-selected, unprivileged Linux installation. Current configuration and credential paths are documented separately from checkout paths.
 - Automatic processing and local retention use distinct evidence and age rules. Historical acceptance has its own delivery receipts.
 - Automatic, historical and standalone queue image delivery default to a 10 MiB (10,485,760-byte) limit for the complete serialized SMTP message. Camera routes and the standalone queue sender accept explicit overrides. A smaller advertised SMTP `SIZE` also applies. [SMTP size policy](docs/RELEASE_ROADMAP.md#default-smtp-message-size)
@@ -33,10 +34,14 @@
 ### Documentation
 
 - Established phases A–G in the release roadmap and consolidated the configuration, service and deployment references in the approved Phase B documentation. Archived the prior decisions and verification scope.
+- Documented the [ten-step plan for an internal camera library](docs/INTERNAL_CAMERA_LIBRARY.md) for private DL04 use. The service still requires SDK 0.1.16.
 
 ### Tests
 
 - Owner evidence records S1–S5.5 acceptance. The independent Phase A regression ran 484 tests on Python 3.13.5 and 3.14.4. The scopes and provenance of the results are in [verification and production readiness](docs/PRODUCTION_READINESS.md).
 - The Phase A corrections merged in PR #2 passed 516/516 tests on each interpreter, along with package, disposable installation and controlled recovery checks. [Phase A evidence](docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)
-- Phase C verified the startup interlock and recovery in a Debian 13 LXC User systemd manager. The standalone Revierwelt probe confirmed SMTP acceptance and portal import for test JPEGs. Server identity verification on port 5465 remains open. [Phase C evidence](docs/development/TEST_EVIDENCE.md#debian-lxc-user-systemd) · [SMTP import evidence](docs/development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
+- Phase C verified the startup interlock and recovery in a Debian 13 LXC User systemd manager. The standalone Revierwelt probe confirmed SMTP acceptance and portal import for test JPEGs. The [December 7 test on port 5465](docs/development/TEST_EVIDENCE.md#revierwelt-smtp-certificate-verification-2026-12-07) failed certificate verification before authentication. [Phase C evidence](docs/development/TEST_EVIDENCE.md#debian-lxc-user-systemd) · [SMTP import evidence](docs/development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
 - Offline SMTP tests cover the exact serialized 10 MiB boundary, route and CLI overrides, a smaller advertised server limit, size holds and grouped and historical sending. [Offline verification](docs/RELEASE_ROADMAP.md#default-smtp-message-size)
+- The owner [closed L3](docs/development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04) on December 4 with one outstanding original and the recorded evidence limitations.
+- On December 12, candidate `869f3a33fd2f` delivered one DL04 original to a [TLS inbox](docs/development/TEST_EVIDENCE.md#s56-dl04-live-acceptance-2026-12-12) without a duplicate after restart. A separate DL04 original reached the [Revierwelt portal](docs/development/TEST_EVIDENCE.md#revierwelt-dl04-live-delivery-2026-12-12) over plain SMTP on port 5025.
+- The [photo email changes](docs/development/TEST_EVIDENCE.md#photo-email-regression-2026-12-12) passed 541 application tests on Python 3.12. The [separate XG-23 suite](docs/development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) passed 25 synthetic tests on both Python 3.12.16 and 3.13.5 without the SDK or network access.

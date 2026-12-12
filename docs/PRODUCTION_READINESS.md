@@ -17,6 +17,7 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | Phase C · owner-reported target check | Disposable Debian 13 x86-64 Proxmox LXC, CPython 3.13.5, User systemd 257.13 | Fresh install and unit verification passed. A local probe was blocked with either maintenance marker and after a controlled interruption during program replacement. After recovery the probe started again, SQLite and media digests matched, and the temporary unit was removed. [Target evidence](development/TEST_EVIDENCE.md#debian-lxc-user-systemd) |
 | Revierwelt · standalone SMTP import | Isolated Linux test LXC, Python 3.13 | Both synthetic JPEGs reached the test device in the portal. Port 5025 used plain SMTP. The diagnostic send on port 5465 used implicit TLS 1.3 with certificate and hostname verification disabled. [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) |
 | XEGA XG-23 · standalone read probe | Owner's XG-23-T-EU4G with firmware 2447.0.19.24, dedicated UBox account, UBox Android 1.1.372 | Complete SD lists, byte-verified MP4 and companion-JPEG reads, two controlled SD events and successful reconnects at the tested gaps. Automatic still capture, a reliable minimum reconnect interval and continuous event intake remain open. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) |
+| Phase F · owner-reported DL04 live check | Private Linux test installation, candidate `869f3a33fd2f` | One original JPEG arrived at the TLS test inbox with a matching SHA-256. Restart on the same queue produced zero new SMTP attempts and zero duplicate messages. [S5.6 live evidence](development/TEST_EVIDENCE.md#s56-dl04-live-acceptance-2026-12-12) |
 
 [Detailed verification milestones and source links](development/TEST_EVIDENCE.md)
 
@@ -25,9 +26,9 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | Status | Scope |
 | --- | --- |
 | Implemented and verified offline | Per-camera queue and failure isolation, automatic and historical SMTP resolution by Message-ID, the 10 MiB SMTP message default, TLS modes, alarm handling, retry and pacing, retention, installation, backup, update, interrupted-program recovery, code rollback, rotation, uninstall and unit rendering. [SMTP size policy](RELEASE_ROADMAP.md#default-smtp-message-size) |
-| Implemented with representative live evidence | Selected DEATTI DL04 event discovery, matching, SD originals and single-recipient SMTP on historical reference runs. The validation concerns documented earlier builds and test periods. |
+| Implemented with representative live evidence | Selected DEATTI DL04 event discovery, matching, SD originals and single-recipient SMTP on historical reference runs and the S5.6 single-original candidate. The validation applies to the recorded builds, test periods and routes. |
 | Implemented with open behavior or scope | UBIA event completeness, live relay interoperability, grouped live SMTP, certificate-verified TLS on Revierwelt port 5465 and maintenance recovery after physical power loss. [Phase A findings](RELEASE_ROADMAP.md#phase-a-findings) |
-| Planned or deferred | S5.6, camera-to-Revierwelt acceptance, XG-23 integration, validation of additional models and the optional image footer. |
+| Planned or deferred | Camera-to-Revierwelt acceptance, XG-23 integration, validation of additional models and the optional image footer. |
 | Superseded | Fixed-path privileged deployment and release switching from the [earlier prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e). The current architecture uses one private installation per user-selected target. |
 
 The evidence for normal maintenance does not imply a recovery guarantee after power loss. Acceptance by an SMTP server also does not establish inbox delivery. A production decision requires completion of the documented live, licensing and release gates.

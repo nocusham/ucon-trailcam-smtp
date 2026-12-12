@@ -1,6 +1,6 @@
 # Ucon Trailcam SMTP development bundle
 
-> **Offline development only.** S5.6 and production approval remain open.
+> **Development use.** The release roadmap records the tested S5.6 candidate and production approval status.
 
 This ZIP packages an experimental Linux application for disposable development use. It contains the project wheel, public config and credential templates, selected offline check helpers, pinned reference versions, the project license and a payload manifest. Dependencies are installed separately. SDK terms and publication approval are open.
 

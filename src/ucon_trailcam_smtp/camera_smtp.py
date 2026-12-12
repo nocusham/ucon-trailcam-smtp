@@ -185,8 +185,8 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
             require_secure_authentication(p.security, p.host, p.username, password, [p.recipient])
         jobs.append((p, items, password))
     if send_enabled and pacer is not None:
-        # At most one message per dispatch, globally oldest eligible first.
-        # Grouped messages remain camera-local and are ordered by first image.
+        # Consider camera batches in order of oldest eligible original.
+        # Grouped batches can split into several messages, each paced separately.
         jobs.sort(key=lambda job: (job[1][0][2], job[1][0][0], job[1][0][1]) if job[1] else (float('inf'), '', ''))
     failed = any(items is None for _, items, _ in jobs)
     for p, items, password in jobs:

@@ -1,0 +1,207 @@
+"""Run the DL04 short test with stubs in a fresh disposable installation."""
+import hashlib
+import os
+import shutil
+import smtplib
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import time
+import unittest
+import zipfile
+from contextlib import closing, nullcontext
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
+from types import SimpleNamespace
+
+
+INSTALL = Path(sys.prefix).resolve().parent
+FIXTURE = INSTALL / '.s56-fixture'
+CLOCK = FIXTURE / 'clock'
+ORIGINAL = FIXTURE / 'original.jpg'
+OUTBOX = FIXTURE / 'message.eml'
+CONNECTIONS = FIXTURE / 'smtp-connections'
+SECRET = INSTALL / 'config/.env'
+CONFIG = INSTALL / 'config/config.toml'
+QUEUE = INSTALL / 'data/events.sqlite3'
+WORKER = INSTALL / '.venv/bin/ucon-trailcam-smtp'
+UID = 'synthetic-dl04'
+BASE = 1796893200
+CAPTURED = BASE + 120
+SETTINGS = '''[retention]
+enabled = false
+[[cameras]]
+name = "dl04"
+uid = "synthetic-dl04"
+[cameras.smtp]
+host = "test.example.invalid"
+port = 465
+security = "tls"
+from = "a@example.invalid"
+to = "b@example.invalid"
+username = "synthetic-smtp"
+password_env = "TEST_SMTP_PASSWORD"
+mode = "single"
+limit = 1
+'''
+
+
+def install_offline_hook():
+    if os.environ.get('UCON_SECRETS_FILE') != str(SECRET) or not FIXTURE.is_dir():
+        return
+
+    def blocked(*_args, **_kwargs):
+        raise AssertionError('Network forbidden in S5.6 fixture')
+
+    socket.socket.connect = socket.socket.connect_ex = socket.create_connection = socket.getaddrinfo = blocked
+    socket.socket.sendto = blocked
+    from ucon_trailcam_smtp import cloud_api, h4_download, h4_events, sdk_relay
+
+    time.time = lambda: int(CLOCK.read_text())
+    time.time_ns = lambda: time.time() * 1_000_000_000
+
+    async def discover(_client, account, password):
+        assert (account, password) == ('synthetic-account', 'synthetic-ubia-key')
+        return {}, [{'device_uid': UID, 'device_pwd': 'synthetic-relay'}]
+
+    async def events(_client, _headers, uid, begin, end):
+        assert uid == UID
+        return {'items': [dict(uid=uid, itemid='photo', type=1, et_utc=CAPTURED)]
+                if begin <= CAPTURED <= end else []}
+
+    class Relay:
+        def __init__(self, uid, password):
+            assert (uid, password) == (UID, 'synthetic-relay')
+            self.stage_notes = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def list_sd(_session, begin, end, *, flow):
+        assert flow == 'app' and begin <= CAPTURED <= end
+        return [SimpleNamespace(start_time=CAPTURED, event_type=4, length=65535)]
+
+    def download(_session, event, _channel, path, *, preserve_filename, require_native_filename):
+        assert event.start_time == CAPTURED and preserve_filename and require_native_filename
+        shutil.copyfile(ORIGINAL, path)
+        return path
+
+    class SMTP:
+        def __init__(self, host, port, *, timeout, context):
+            assert (host, port, timeout) == ('test.example.invalid', 465, 30)
+            assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+            self.esmtp_features = {'size': '100000'}
+            with CONNECTIONS.open('a') as stream:
+                stream.write('connected\n')
+
+        def ehlo_or_helo_if_needed(self):
+            pass
+
+        def login(self, username, password):
+            assert (username, password) == ('synthetic-smtp', 'synthetic-smtp-key')
+
+        def send_message(self, message):
+            with OUTBOX.open('xb') as stream:
+                stream.write(message.as_bytes(policy=policy.SMTP))
+            return {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    cloud_api.discover_devices, cloud_api.list_cloud_events = discover, events
+    sdk_relay.DiagnosticRelay, sdk_relay.relay_compat = Relay, nullcontext
+    h4_events.list_events_staged, h4_download.download_photo = list_sd, download
+    smtplib.SMTP_SSL = SMTP
+
+
+def read_queue(query):
+    with closing(sqlite3.connect(QUEUE.as_uri() + '?mode=ro', uri=True)) as db:
+        return db.execute(query).fetchall()
+
+
+def originals():
+    return read_queue('''
+        SELECT e.et_utc, e.state, d.sha256
+        FROM events e JOIN downloads d USING (camera_uid, itemid)
+    ''')
+
+
+def delivery_evidence():
+    return read_queue('''
+        SELECT message_id, accepted_utc, (SELECT last_attempt_ns FROM smtp_pacing WHERE id=1)
+        FROM deliveries
+    ''')
+
+
+class InstalledSmokeTest(unittest.TestCase):
+    def worker(self, stamp, *options):
+        CLOCK.write_text(str(stamp))
+        result = subprocess.run(
+            [str(WORKER), '--config', str(CONFIG), '--queue-db', str(QUEUE),
+             '--output-dir', str(INSTALL / 'media'), '--cycles', '1', '--interval', '30', *options],
+            cwd=INSTALL, env={'PATH': os.defpath, 'LANG': 'C.UTF-8', 'UCON_SECRETS_FILE': str(SECRET)},
+            text=True, capture_output=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_one_original_then_restart(self):
+        from PIL import Image
+
+        CONFIG.write_text(SETTINGS)
+        SECRET.write_text('UCON_ACCOUNT=synthetic-account\nUCON_PASSWORD=synthetic-ubia-key\n'
+                          'TEST_SMTP_PASSWORD=synthetic-smtp-key\n')
+        Image.new('RGB', (32, 24), '#205040').save(ORIGINAL, 'JPEG')
+        digest = hashlib.sha256(ORIGINAL.read_bytes()).hexdigest()
+
+        self.worker(BASE)
+        self.assertEqual(read_queue('SELECT et_utc FROM events'), [])
+        self.worker(CAPTURED + 10, '--download', '--batch-limit', '1')
+        self.assertEqual(originals(), [(CAPTURED, 'downloaded', digest)])
+        self.assertFalse(CONNECTIONS.exists())
+
+        self.worker(CAPTURED + 20, '--send')
+        message = BytesParser(policy=policy.default).parsebytes(OUTBOX.read_bytes())
+        attachment, = message.iter_attachments()
+        self.assertEqual(hashlib.sha256(attachment.get_payload(decode=True)).hexdigest(), digest)
+        self.assertEqual(originals(), [(CAPTURED, 'sent', digest)])
+        sent = delivery_evidence()
+        self.assertEqual(sent, [(str(message['Message-ID']), CAPTURED + 20, (CAPTURED + 20) * 1_000_000_000)])
+
+        self.worker(CAPTURED + 60, '--send')
+        self.assertEqual(originals(), [(CAPTURED, 'sent', digest)])
+        self.assertEqual(delivery_evidence(), sent)
+        self.assertEqual(CONNECTIONS.read_text().splitlines(), ['connected'])
+
+
+if __name__ == '__main__':
+    import ucon_trailcam_smtp
+
+    site = Path(ucon_trailcam_smtp.__file__).resolve().parents[1]
+    bundle_path = INSTALL / 'artifacts/current.zip'
+    if (sys.prefix == sys.base_prefix or not site.is_relative_to(Path(sys.prefix).resolve())
+            or not bundle_path.is_file() or any((INSTALL / 'data').iterdir())):
+        raise SystemExit('A fresh disposable S5.6 installation is required')
+    with zipfile.ZipFile(bundle_path) as bundle:
+        if (CONFIG.read_bytes() != bundle.read('config/config.example.toml')
+                or SECRET.read_bytes() != bundle.read('config/.env.example')):
+            raise SystemExit('Use an unconfigured test installation')
+    os.umask(0o077)
+    FIXTURE.mkdir()
+    hook = site / 's56_installed_fixture.py'
+    path_file = site / 's56-installed-fixture.pth'
+    try:
+        shutil.copyfile(__file__, hook)
+        path_file.write_text('import s56_installed_fixture; s56_installed_fixture.install_offline_hook()\n')
+        unittest.main(verbosity=2)
+    finally:
+        path_file.unlink(missing_ok=True)
+        hook.unlink(missing_ok=True)

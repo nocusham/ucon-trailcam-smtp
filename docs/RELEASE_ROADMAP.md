@@ -1,6 +1,6 @@
 # Release roadmap
 
-**Status as of 2026-12-11.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
+**Status as of 2026-12-12.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
 
 ## Baselines and phases
 
@@ -11,7 +11,7 @@
 | C · Operator documentation | Completed | Local installation, maintenance, recovery and foreground checks passed. On the disposable Debian 13 LXC, User systemd blocked the probe with either maintenance marker and during interrupted maintenance. The probe started again after verified recovery. [Local evidence](development/TEST_EVIDENCE.md#phase-c-operator-verification) · [Target evidence](development/TEST_EVIDENCE.md#debian-lxc-user-systemd) |
 | D · SDK and dependencies | Open | Confirm SDK provenance and rights, dependency security status and distribution scope. |
 | E · L3 closure | Completed on 2026-12-04 | The owner approved closure with the documented original-download incident and evidence limitations. [Post-minimum evidence](development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04) |
-| F · S5.6 isolated live candidate | Single-original live check pending | Pin one candidate and verify one DL04 original, delivery to a TLS test inbox and restart without duplicate submission. |
+| F · S5.6 isolated live candidate | Single-original live check passed on 2026-12-12 | The operator verified one DL04 original in a TLS test inbox and a restart without duplicate submission on candidate `869f3a33fd2f`. [Live evidence](development/TEST_EVIDENCE.md#s56-dl04-live-acceptance-2026-12-12) |
 | G · Release and production decision | Blocked | Resolve release blockers, finish B–F as applicable and obtain explicit owner approval for publication and production activation. |
 
 S1–S5.5 technical acceptance is recorded at `e29b269514fc10cd7880d9269076250daadc5ea4`. PR #1 merged the repository layout to `main` at `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. PR #2 merged the offline-verified Phase A corrections at `c8ac17c374e3f99025fc7742da9851374a01ec8a`. The L3 evidence refers to checkout `163f46ba2e355654a477a62073441dd61bbecb5a`. Candidate validation uses independent state. [Historical acceptance](https://github.com/nocusham/ucon-trailcam-smtp/commit/e29b269514fc10cd7880d9269076250daadc5ea4) · [Layout merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/1) · [Phase A merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/2)
@@ -24,7 +24,7 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 
 | Work | Tracking |
 | --- | --- |
-| DL04 single-original live acceptance | [#29](https://github.com/nocusham/ucon-trailcam-smtp/issues/29) · [Candidate PR #27](https://github.com/nocusham/ucon-trailcam-smtp/pull/27) |
+| Review and integrate the S5.6 candidate | [Candidate PR #27](https://github.com/nocusham/ucon-trailcam-smtp/pull/27) · [Completed live check #29](https://github.com/nocusham/ucon-trailcam-smtp/issues/29) · [DL04 short test](development/S56_DL04_UBIA.md) |
 | Revierwelt TLS and camera-to-portal delivery | [#30](https://github.com/nocusham/ucon-trailcam-smtp/issues/30) |
 | SDK licensing and dependency verification | [#31](https://github.com/nocusham/ucon-trailcam-smtp/issues/31) |
 | XG-23 and WT08 still capture and event intake | [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32) |
@@ -62,5 +62,7 @@ Synthetic fixtures verified that messages of 10,485,759 and 10,485,760 bytes fit
 ## L3 and S5.6 evidence
 
 L3's minimum observation period elapsed on **2026-12-04 at 16:11:34 UTC (17:11:34 CET)**. The post-minimum capture at 17:41:22 UTC (18:41:22 CET) shows 10,158 complete cycles and reconciled SMTP and queue counters. The owner approved Phase E closure on December 4 with the limitations recorded in that evidence. Use independent state and avoid a second live worker on the same stream for S5.6. Establish the authorized camera, account, SMTP recipient, test scope and stop/recovery criteria before starting. [Post-minimum evidence and closure decision](development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04)
+
+On December 12, the operator matched the test inbox JPEG to the DL04 download receipt by SHA-256. A restart on the same queue left the delivery receipt and last SMTP attempt unchanged. The inbox contained one message for the photo. [S5.6 live evidence](development/TEST_EVIDENCE.md#s56-dl04-live-acceptance-2026-12-12)
 
 Separate post-L3 tests verified the DL04 photo/video changes through Ucon and authenticated SDK writes, with motion recordings in both modes. Standalone SDK mode readback and XG-23 compatibility remain open in the UBox research track. [DL04 evidence](development/TEST_EVIDENCE.md#deatti-dl04-recording-mode-and-preview-2026-12-05) · [Post-L3 capture mode comparison](UBOX_RESEARCH.md#post-l3-capture-mode-comparison)

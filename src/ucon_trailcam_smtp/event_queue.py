@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from ucon_trailcam_smtp.event_metadata import event_metadata
+from ucon_trailcam_smtp.event_metadata import event_metadata, valid_event_timestamp
 
 
 class QueueError(Exception):
@@ -38,9 +38,10 @@ def open_queue(path):
         raise
 
 
-def ingest_events(path, uid, items):
-    """Store only matching, valid events; never reset existing state."""
+def ingest_events(path, uid, items, *, observed_ids=None):
+    """Store matching events and optionally collect committed observations."""
     added = known = rejected = 0
+    observed = [] if observed_ids is not None else None
     with closing(open_queue(path)) as db, db:
         # Serialize writers before checking identity.
         db.execute('BEGIN IMMEDIATE')
@@ -50,7 +51,7 @@ def ingest_events(path, uid, items):
                 continue
             ident, stamp = item.get('itemid'), item.get('et_utc')
             if (not isinstance(ident, str) or not ident.strip() or len(ident) > 512
-                    or type(stamp) is not int or not 0 < stamp <= 4102444800):
+                    or not valid_event_timestamp(stamp)):
                 rejected += 1
                 continue
             try:
@@ -67,12 +68,16 @@ def ingest_events(path, uid, items):
                 if previous[0] != stamp:
                     raise QueueError('Event ID reused with a different timestamp; batch rolled back')
                 known += 1
-                continue
-            db.execute('INSERT INTO events (camera_uid,itemid,et_utc,metadata_json) VALUES (?,?,?,?)',
-                       (uid, ident, stamp, metadata))
-            added += 1
+            else:
+                db.execute('INSERT INTO events (camera_uid,itemid,et_utc,metadata_json) VALUES (?,?,?,?)',
+                           (uid, ident, stamp, metadata))
+                added += 1
+            if observed is not None:
+                observed.append(ident)
         pending = db.execute("SELECT count(*) FROM events WHERE camera_uid=? AND state='pending'",
                              (uid,)).fetchone()[0]
+    if observed is not None:
+        observed_ids.extend(observed)
     return added, known, rejected, pending
 
 

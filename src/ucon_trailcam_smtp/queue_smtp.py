@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from ucon_trailcam_smtp.automatic_receipts import mark_accepted
 from ucon_trailcam_smtp.camera_telemetry import latest_camera_observation
 from ucon_trailcam_smtp.mail_message import mail_heading
-from ucon_trailcam_smtp.mail_subject import camera_subject
+from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE, camera_subject
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, release_unsent, clear_retry, table_exists
@@ -50,7 +50,8 @@ def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None):
                       (*params, limit)).fetchall()
 
 
-def prepare(row, load_image, build_message, sender, recipient, *, camera_name=None, observation=None):
+def prepare(row, load_image, build_message, sender, recipient, *, camera_name=None,
+            observation=None, timezone=DEFAULT_TIMEZONE):
     uid, ident, stamp, raw, sd, path, digest, size, width, height = row
     event = json.loads(raw)
     if (not isinstance(event, dict) or event.get('itemid') != ident
@@ -64,14 +65,14 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
             != (digest, size, width, height)):
         raise DeliveryError('Original failed receipt verification')
     msg = build_message(sender, recipient, image, event, camera_name=camera_name,
-                        observation=observation, sd_original=True)
+                        observation=observation, sd_original=True, timezone=timezone)
     attachments = list(msg.iter_attachments())
     if (len(attachments) != 1 or attachments[0].get_content_type() != 'image/jpeg'
             or attachments[0].get_filename() != filename
             or attachments[0].get_payload(decode=True) != data):
         raise DeliveryError('MIME attachment differs from verified original')
     when = dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat()
-    subject = (camera_subject(camera_name, [stamp]) if camera_name is not None
+    subject = (camera_subject(camera_name, [stamp], timezone=timezone) if camera_name is not None
                else f'Ucon Wildkamera - {filename} - {when}')
     msg.replace_header('Subject', subject)
     return msg
@@ -83,7 +84,7 @@ def validate_destination(mode, host, recipient):
         raise DeliveryError('Revierwelt requires SMTP_MODE=single')
 
 
-def grouped_message(prepared, camera_name):
+def grouped_message(prepared, camera_name, *, timezone=DEFAULT_TIMEZONE):
     msg = deepcopy(prepared[0][1])
     heading = mail_heading()
     sections = [heading]
@@ -98,7 +99,7 @@ def grouped_message(prepared, camera_name):
             msg.attach(attachment)
     msg.get_body(preferencelist=('plain',)).set_content('\n\n'.join(sections), cte='quoted-printable')
     rows = [row for row, _ in prepared]
-    subject = (camera_subject(camera_name, [row[2] for row in rows], grouped=True)
+    subject = (camera_subject(camera_name, [row[2] for row in rows], grouped=True, timezone=timezone)
                if camera_name is not None else f'Ucon Wildkamera - {len(rows)} Originalbilder')
     msg.replace_header('Subject', subject)
     if len(list(msg.iter_attachments())) != len(rows):
@@ -106,7 +107,8 @@ def grouped_message(prepared, camera_name):
     return msg
 
 
-def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSAGE_BYTES):
+def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSAGE_BYTES,
+                    timezone=DEFAULT_TIMEZONE):
     """Split chronologically by serialized MIME size and report individual holds."""
     if mode not in ('single', 'grouped'):
         raise DeliveryError('Invalid SMTP mode')
@@ -121,7 +123,7 @@ def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSA
             else:
                 batches.append(([row], individual))
             continue
-        candidate = grouped_message(group + [item], camera_name)
+        candidate = grouped_message(group + [item], camera_name, timezone=timezone)
         size = message_bytes(candidate)
         if size <= limit:
             group.append(item)
@@ -130,7 +132,7 @@ def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSA
         if group:
             batches.append(([r for r, _ in group], message))
             group, message = [], None
-            candidate = grouped_message([item], camera_name)
+            candidate = grouped_message([item], camera_name, timezone=timezone)
             size = message_bytes(candidate)
         if size > limit:
             oversize.append((row, size))
@@ -196,7 +198,7 @@ def finish_delivery(db, rows):
 
 def process(db, rows, *, load_image, build_message, sender, recipient, send=None, emit=print,
             mode='single', route=None, pacer=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES,
-            observation=None):
+            observation=None, timezone=DEFAULT_TIMEZONE):
     if len({row[0] for row in rows}) > 1:
         raise DeliveryError('Mixed-camera SMTP batch refused; select a camera profile')
     if send is not None and rows and (camera_uncertain(db, rows[0][0]) or
@@ -210,12 +212,14 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
     if rows:
         observation = latest_camera_observation(db, rows[0][0], observation)
     prepared = [(row, prepare(row, load_image, build_message, sender, recipient,
-                              camera_name=camera_name, observation=observation)) for row in rows]
+                              camera_name=camera_name, observation=observation,
+                              timezone=timezone)) for row in rows]
     for row, _ in prepared:
         stamp = dt.datetime.fromtimestamp(row[2], dt.timezone.utc).isoformat()
         emit(f'Original verified: {stamp} | {row[8]}x{row[9]} | {row[7]} bytes')
     limit = effective_limit(db, rows[0][0], route, max_message_bytes) if rows else max_message_bytes
-    batches, oversize = message_batches(prepared, mode, camera_name=camera_name, limit=limit)
+    batches, oversize = message_batches(prepared, mode, camera_name=camera_name, limit=limit,
+                                        timezone=timezone)
     hold_oversize(db, oversize, limit, apply=send is not None, emit=emit)
     completed = messages = 0
     emit(f'SMTP plan: mode={mode}, messages={len(batches)}, images={len(prepared)}')
@@ -245,7 +249,7 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
             remember_limit(db, uid, route, limit)
             pending_ids = {row[1] for batch, _ in batches for row in batch} | {row[1] for row in group}
             batches, oversize = message_batches((item for item in prepared if item[0][1] in pending_ids),
-                                                mode, camera_name=camera_name, limit=limit)
+                                                mode, camera_name=camera_name, limit=limit, timezone=timezone)
             hold_oversize(db, oversize, limit, apply=True, emit=emit)
         except SafeSMTPFailure as exc:
             delay = rollback_unsent(db, group, str(msg['Message-ID']), int(time.time()))

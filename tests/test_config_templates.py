@@ -28,6 +28,7 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(profile.security, 'starttls')
         self.assertEqual(profile.mode, 'single')
         self.assertEqual(profile.download_batch_limit, 3)
+        self.assertEqual(profile.timezone, 'Europe/Berlin')
         with path.open('rb') as source:
             raw = tomllib.load(source)
         self.assertFalse(parse_alerts(raw['alerts']).enabled)
@@ -39,6 +40,22 @@ class ConfigTemplateTests(unittest.TestCase):
         from ucon_trailcam_smtp.smtp_pacing import parse_interval
         self.assertEqual(parse_interval(raw['smtp_pacing']), 30)
         self.assertEqual(parse_logging(raw['logging']), parse_logging(None))
+
+    def test_photo_email_timezone_defaults_and_validates_iana_name(self):
+        template = (CONFIG / 'config.example.toml').read_text(encoding='utf-8')
+        setting = 'timezone = "Europe/Berlin"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'config.toml'
+            for entry, expected in (('', 'Europe/Berlin'),
+                                    ('timezone = "America/New_York"\n', 'America/New_York'),
+                                    ('timezone = "UTC"\n', 'UTC')):
+                with self.subTest(entry=entry):
+                    path.write_text(template.replace(setting, entry), encoding='utf-8')
+                    self.assertEqual(load_profiles(path)[0].timezone, expected)
+            for value in ('""', '"Unknown/Zone"', '"../UTC"', '0', 'true'):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'valid IANA name'):
+                    path.write_text(template.replace(setting, f'timezone = {value}\n'), encoding='utf-8')
+                    load_profiles(path)
 
     def test_shared_profile_parser_validates_logging_and_unknown_sections(self):
         entry = ('[[cameras]]\nname = "one"\nuid = "fixture"\n'

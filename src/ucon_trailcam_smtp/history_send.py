@@ -78,7 +78,7 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
     def prepared(rec):
         r=row(rec)
         return r,prepare(r,safe_load,build_message,profile.sender,profile.recipient,
-                         camera_name=profile.name,observation=observation)
+                         camera_name=profile.name,observation=observation,timezone=profile.timezone)
     for rec in records:
         prepared(rec)
     if profile.security=='none':
@@ -90,7 +90,8 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
     skipped = 0
     def plan(messages):
         nonlocal skipped
-        batches, oversize = message_batches(messages, profile.mode, camera_name=profile.name, limit=limit)
+        batches, oversize = message_batches(messages, profile.mode, camera_name=profile.name, limit=limit,
+                                            timezone=profile.timezone)
         skipped += len(oversize)
         for item, size in oversize:
             emit(f'Historical SMTP size hold: capture_utc={item[2]}; message_bytes={size}; '

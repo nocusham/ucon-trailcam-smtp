@@ -11,7 +11,7 @@ from ucon_trailcam_smtp.cloud_image import (
     ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES, validate_image, validate_original,
 )
 from ucon_trailcam_smtp.event_metadata import valid_event_timestamp
-from ucon_trailcam_smtp.mail_subject import capture_time
+from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE, capture_time
 from ucon_trailcam_smtp.smtp_transport import transmit
 
 PROJECT = 'ucon-trailcam-smtp'
@@ -53,10 +53,10 @@ def one_line(value):
     return ' '.join(value.split()) if isinstance(value, str) else ''
 
 
-def readable_time(stamp):
+def readable_time(stamp, timezone):
     if not valid_event_timestamp(stamp):
         return 'unbekannt'
-    return capture_time(stamp).replace(' ', ', ', 1)
+    return capture_time(stamp, timezone=timezone).replace(' ', ', ', 1)
 
 
 def tag_text(value):
@@ -76,7 +76,7 @@ def tag_text(value):
     return one_line(value)
 
 
-def photo_details(image, event, camera_name, observation, sd_original):
+def photo_details(image, event, camera_name, observation, sd_original, timezone):
     data, _, width, height, filename = image
     size = f'{len(data):,}'.replace(',', '.') + ' Bytes'
     if len(data) >= 1024:
@@ -89,7 +89,7 @@ def photo_details(image, event, camera_name, observation, sd_original):
             lines.append(f'Kameraprofil: {one_line(camera_name)}')
         else:
             lines.append(f'Kamera (UBIA): {ubia_name or "unbekannt"}')
-        lines.append(f'Aufnahme (UBIA): {readable_time(event.get("et_utc"))}')
+        lines.append(f'Aufnahme (UBIA): {readable_time(event.get("et_utc"), timezone)}')
         kind = event.get('type')
         if type(kind) is int:
             lines.append('Ereignis: Foto' if kind == 1 else f'Ereignis: Typ {kind}')
@@ -102,7 +102,8 @@ def photo_details(image, event, camera_name, observation, sd_original):
         charge = f'{battery} %' if type(battery) is int and 0 <= battery <= 100 else 'unbekannt'
         reception = 'unbekannt'
         if observation and observation.signal is not None:
-            reception = f'UBIA-Signalwert {observation.signal} · Stand {readable_time(observation.observed_utc)}'
+            observed = readable_time(observation.observed_utc, timezone)
+            reception = f'UBIA-Signalwert {observation.signal} · Stand {observed}'
         ident = one_line(event.get('itemid')) or 'unbekannt'
         lines.extend(('', f'Akku bei Aufnahme: {charge}', f'Empfang: {reception}',
                       '', f'UBIA-Bild-ID: {ident}'))
@@ -116,7 +117,7 @@ def photo_details(image, event, camera_name, observation, sd_original):
 
 
 def build_message(sender, recipient, image, event=None, *, camera_name=None,
-                  observation=None, sd_original=False):
+                  observation=None, sd_original=False, timezone=DEFAULT_TIMEZONE):
     data, ext, _, _, filename = image
     msg = EmailMessage()
     msg['From'] = sender
@@ -124,7 +125,7 @@ def build_message(sender, recipient, image, event=None, *, camera_name=None,
     msg['Subject'] = 'Ucon Wildkamera - SMTP-Test'
     msg['Date'] = formatdate(usegmt=True)
     msg['Message-ID'] = make_msgid()
-    details = photo_details(image, event, camera_name, observation, sd_original)
+    details = photo_details(image, event, camera_name, observation, sd_original, timezone)
     msg.set_content(f'{mail_heading()}\n\n{details}', cte='quoted-printable')
     msg.add_attachment(data, maintype='image', subtype=MIME_SUBTYPE[ext],
                        filename=filename)

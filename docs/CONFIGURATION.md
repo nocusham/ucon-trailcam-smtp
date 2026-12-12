@@ -4,6 +4,14 @@ The installed development bundle creates private `config/config.toml` and `confi
 
 The tables list parser defaults. The public TOML may explicitly repeat a default or provide a placeholder. The shared parser rejects unknown keys and requires at least one camera table. The service and offline installed-config check require at least one enabled camera.
 
+## Photo email time zone
+
+Set `timezone` at the top level, before the first table in the configuration file. It accepts an IANA time zone such as `America/New_York` or `UTC` and defaults to `Europe/Berlin`. The setting applies to capture times in photo email subjects and bodies and to the signal observation time in the body. The time zone database supplies the applicable daylight saving rules.
+
+```toml
+timezone = "Europe/Berlin"
+```
+
 ## Camera profiles
 
 | Table and key | Type | Default or requirement | Values and effect |

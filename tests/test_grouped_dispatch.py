@@ -32,6 +32,7 @@ from ucon_trailcam_smtp.smtp_size import effective_limit, message_bytes
 
 
 START = 1_796_889_600
+TIMEZONE = 'America/New_York'
 UID = 'synthetic-dl04'
 DEVICE = {'device_uid': UID, 'device_name': 'Wiese Süd', 'dynamic_info': {'signal': 3}}
 ITEMS = ('E2', 'E3', 'E4')
@@ -75,6 +76,7 @@ class GroupedDispatchTests(unittest.TestCase):
             self.assertEqual(tuple(row[1] for row in rows), ITEMS)
             self.prepared = [(row, prepare(row, load_original, self.build, profile.sender,
                                            profile.recipient, camera_name=profile.name,
+                                           timezone=profile.timezone,
                                            observation=camera_observation(DEVICE, START))) for row in rows]
         self.single_sizes = tuple(self.group_size([item]) for item in self.prepared)
         self.pair_size = self.group_size(self.prepared[:2])
@@ -86,7 +88,7 @@ class GroupedDispatchTests(unittest.TestCase):
         self.assertEqual(self.plan(self.cap), GROUPS)
 
     def write_config(self, limit=None):
-        self.config.write_text('''[retention]
+        self.config.write_text(f'timezone = "{TIMEZONE}"\n' + '''[retention]
 enabled = false
 [smtp_pacing]
 interval_seconds = 30
@@ -114,13 +116,14 @@ limit = 3
         return msg
 
     def group_size(self, items):
-        msg = grouped_message(items, 'dl04')
+        msg = grouped_message(items, 'dl04', timezone=TIMEZONE)
         wire = msg.as_bytes(policy=policy.SMTP)
         self.assertEqual(message_bytes(msg), len(wire))
         return len(wire)
 
     def plan(self, limit):
-        batches, oversize = message_batches(self.prepared, 'grouped', camera_name='dl04', limit=limit)
+        batches, oversize = message_batches(self.prepared, 'grouped', camera_name='dl04', limit=limit,
+                                            timezone=TIMEZONE)
         self.assertEqual(oversize, [])
         return tuple(tuple(row[1] for row in rows) for rows, _ in batches)
 
@@ -187,7 +190,14 @@ limit = 3
         self.assertEqual(body[0], mail_heading())
         self.assertEqual(body.count(mail_heading()), 1)
         self.assertEqual(body.count('Kamera (UBIA): Wiese Süd'), len(items))
-        self.assertEqual(sum(line.startswith('Empfang: UBIA-Signalwert 3 · Stand ') for line in body), len(items))
+        capture_times = [f'10.12.2026 02:58:{30 + ITEMS.index(item) * 10:02d} EST' for item in items]
+        self.assertEqual([line for line in body if line.startswith('Aufnahme (UBIA): ')],
+                         ['Aufnahme (UBIA): ' + when.replace(' ', ', ', 1) for when in capture_times])
+        subject_times = ' bis '.join(capture_times) if len(items) > 1 else capture_times[0]
+        self.assertTrue(message['Subject'].endswith(subject_times))
+        signal_lines = [line for line in body if line.startswith('Empfang: UBIA-Signalwert 3 · Stand ')]
+        self.assertEqual(len(signal_lines), len(items))
+        self.assertTrue(all(line.endswith(' EST') for line in signal_lines))
         self.assertEqual([line for line in body if line.startswith('UBIA-Bild-ID: ')],
                          [f'UBIA-Bild-ID: {item}' for item in items])
         return str(message['Message-ID'])

@@ -63,6 +63,8 @@ class HistorySendTests(unittest.TestCase):
                            sleep=self.sleep,now=lambda:self.now,emit=emit,**kw)
 
     def test_order_and_shared_pacing(self):
+        from dataclasses import replace
+        self.profile = replace(self.profile, timezone='UTC')
         self.add('b',200)
         self.add('a',100)
         record_history(self.db, ['a'], [{'device_uid': 'a', 'dynamic_info': {'signal': 0}}], self.now)
@@ -70,10 +72,13 @@ class HistorySendTests(unittest.TestCase):
         self.assertEqual(self.run_send(),0)
         self.assertEqual(self.sleeps,60)
         self.assertEqual(self.send.call_count,2)
-        for item, call in zip(('a', 'b'), self.send.call_args_list):
-            body = call.args[0].get_body(preferencelist=('plain',)).get_content()
+        for item, when, call in zip(('a', 'b'), ('00:01:40', '00:03:20'), self.send.call_args_list):
+            message = call.args[0]
+            body = message.get_body(preferencelist=('plain',)).get_content()
+            self.assertEqual(message['Subject'], f'UCON fixture - 01.01.1970 {when} UTC')
             self.assertIn('Kameraprofil: fixture\n', body)
-            self.assertIn('Empfang: UBIA-Signalwert 0 · Stand 01.01.1970, 01:16:40 MEZ\n', body)
+            self.assertIn(f'Aufnahme (UBIA): 01.01.1970, {when} UTC\n', body)
+            self.assertIn('Empfang: UBIA-Signalwert 0 · Stand 01.01.1970, 00:16:40 UTC\n', body)
             self.assertIn(f'UBIA-Bild-ID: {item}\n', body)
         self.assertEqual(self.db.execute('SELECT itemid,accepted_utc FROM historical_deliveries ORDER BY accepted_utc').fetchall(),
                          [('a',1030),('b',1060)])

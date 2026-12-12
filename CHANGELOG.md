@@ -4,6 +4,7 @@
 
 ### Added
 
+- An [internal read-only camera interface](docs/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) with [offline tests](docs/development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) for two simulated readers. The service continues to use SDK 0.1.16.
 - A namespaced runtime wheel, a development bundle and an installed `ucon-trailcam-smtp` entry point. Existing checkout wrappers keep their CLI roles.
 - Private installation layout, User systemd and system service rendering, verified state and program backups, prepare/apply update, code rollback, managed rotation and both uninstall modes.
 - Configurable SMTP pacing, original retries, telemetry, optional alerts, retention and an explicit historical export and delivery workflow.

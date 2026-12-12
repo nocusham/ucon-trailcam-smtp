@@ -2,7 +2,7 @@
 
 **Decision · 2026-12-12**
 
-The owner selected option A. Keep the camera library in this repository under the planned package `src/ucon_trailcam_smtp/camera/`. The first goal is reliable private use with the DEATTI DL04. A public release can follow the dependency and release reviews. Consider a prebuilt installation only after stable operation.
+The owner selected option A. The [camera package](../src/ucon_trailcam_smtp/camera/) lives in this repository. The first goal is reliable private use with the DEATTI DL04. A public release can follow the dependency and release reviews. Consider a prebuilt installation only after stable operation.
 
 [Track the ten steps in #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) · [Release decisions](RELEASE_ROADMAP.md) · [XG-23 offline tests](../research/xg23/README.md)
 
@@ -17,7 +17,7 @@ The [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) supplies a starting poi
 | Step | Work | Evidence to advance |
 | --- | --- | --- |
 | 1 | Import the XG-23 offline tests. | **Complete.** [25 synthetic tests](development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) passed on Python 3.12.16 and 3.13.5 without network access or the SDK. The [import record](../research/xg23/README.md#provenance-and-privacy) covers source verification, notices and excluded private artifacts. |
-| 2 | Define the internal camera interface. | The same tests exercise session open/close, complete SD listings, original retrieval and failure reporting using simulated providers. Keep research modules outside the wheel. |
+| 2 | Define the [read-only interface](#read-only-interface). | **Verified offline.** The same tests exercised two simulated readers. The [test and package checks](development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) covered the source, wheel and development ZIP. |
 | 3 | Add SDK-independent Ucon account access. | Test login, device selection by stable ID, expiry, backoff and missing or ambiguous devices. Keep Ucon and UBox credentials separate. Verify that errors and logs omit secrets. |
 | 4 | Open a read-only DL04 session. | On an authorized test camera, record readiness, timeouts, closure and reconnect after idle. Distinguish successful reads from a confirmed close. |
 | 5 | Compare SD inventories. | Use the same fixed window in separate sessions. Reconcile counts, timestamps, types, durations and flags. Test pagination, boundary events and incomplete or changing lists. |
@@ -26,6 +26,36 @@ The [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) supplies a starting poi
 | 8 | Integrate the library into the service. | Choose one backend explicitly for automatic and historical downloads. Test rollback, grouped and single messages, restarts, retries and uncertain SMTP outcomes without duplicate submissions. |
 | 9 | Run a bounded endurance test. | Agree on the window and stop conditions before starting. Reconcile cloud events, verified originals, delivery receipts, inbox messages and alarms. Investigate gaps and record owner acceptance. |
 | 10 | Retire the SDK after acceptance. | Remove imports, runtime version checks, pins and SDK-only diagnostics or adapt them. Verify clean installation, upgrades, rollback and the full suite without the SDK. Update notices, build inputs and the roadmap. |
+
+## Read-only interface
+
+The [provider contracts](../src/ucon_trailcam_smtp/camera/contracts.py) use Python protocols and immutable data classes. The [session](../src/ucon_trailcam_smtp/camera/session.py) checks provider results before exposing an inventory or an original. Step 2 supplies simulated providers in [tests](../tests/test_camera_interface.py) only. Automatic and historical downloads still use the SDK.
+
+```python
+from ucon_trailcam_smtp.camera import ReadSession, discover, select_device
+
+
+async def read_photo(account, uid, capture_utc, other_captures):
+    devices = await discover(account)
+    device = select_device(devices, uid=uid)
+    with ReadSession(device) as session:
+        session.list_events(max(0, capture_utc - 2), capture_utc + 3)
+        return session.dl04_original(capture_utc, other_captures=other_captures)
+```
+
+### Account and session
+
+As in [cloud intake](../src/ucon_trailcam_smtp/cloud_intake.py), asynchronous discovery returns one snapshot that callers can reuse across cameras. The provider keeps credentials and tokens private. Each `Device` binds a reader factory to that account and device. Preserve duplicates so selection can reject missing or ambiguous UIDs. Display names and list positions cannot select a camera.
+
+The reader runs sequentially like the [automatic](../src/ucon_trailcam_smtp/trailcam_service.py) and [historical](../src/ucon_trailcam_smtp/history_download.py) download paths. Allocate resources in `open()`, confirm the selected UID at readiness and enforce transport deadlines in the provider. The context calls `close()` even if opening fails. Release local resources in all cases. Return `True` only for confirmed remote closure. An unconfirmed close after a verified read raises a separate close error. If a primary error already exists, it survives with a note about the close failure.
+
+### SD inventory and DL04 originals
+
+- Use integer UTC seconds and half-open windows to match [batch planning](../src/ucon_trailcam_smtp/service_download.py). Each `SDPage` carries the total before filtering. The [existing SD reader](../src/ucon_trailcam_smtp/h4_events.py) identifies records by start time, length and the two source bytes. Repeated identical records count once. The provider must check page coverage. The session rejects absent responses, mismatched counts, changing totals and conflicting records. An empty inventory requires an explicit zero total. A new request invalidates the previous inventory.
+- Only the latest complete list can supply a [DL04 photo](../src/ucon_trailcam_smtp/camera/dl04.py). Cover the full two-second tolerance on both sides. Pass the timestamps of **all other nearby cloud identities**, including those outside the batch or at the same second. Two cloud events up to four seconds apart can claim the same SD entry. The existing matcher requires one exclusive type-4 entry with length 65535. Several originals can share one listing.
+- The provider must verify block identity and offsets and report the observed file type. A [type-2 preview](development/TEST_EVIDENCE.md#deatti-dl04-recording-mode-and-preview-2026-12-05) can pass JPEG and MD5 checks. The DL04 reader requires type 3, the same recording, a safe native JPEG basename, an exact positive size up to 16 MiB, a matching camera MD5 and a [full JPEG decode](../src/ucon_trailcam_smtp/cloud_image.py). `Original` carries unchanged bytes, dimensions, MD5 and local SHA-256. The application owns durable file creation and receipts.
+
+Use the fixed `CameraError.stage` and `reason` fields for diagnostics. A timeout, an incomplete inventory and a confirmed missing match are distinct outcomes. Cloud polling, queue selection, retry scheduling, retention and SMTP remain application decisions. The [offline checks](../tests/README.md#camera-interface-without-the-sdk) cannot establish wire-level identity, list completeness on a live camera or byte equality with a physical card.
 
 ## Test discipline and release decisions
 

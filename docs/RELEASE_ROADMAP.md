@@ -34,7 +34,9 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 
 ## Phase D implementation decision
 
-On 2026-12-12 the owner chose **option A**, an [internal camera library](INTERNAL_CAMERA_LIBRARY.md) for private DL04 use first. Step 1 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) added the separate [XG-23 suite](development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12). Step 2 defines the [read-only interface](INTERNAL_CAMERA_LIBRARY.md#read-only-interface) and [verifies it offline](development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) with two simulated readers. Step 3 covers SDK-independent Ucon account access and device selection.
+On 2026-12-12 the owner chose **option A**, an [internal camera library](INTERNAL_CAMERA_LIBRARY.md) for private DL04 use first. Step 1 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) added the separate [XG-23 suite](development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12). Step 2 introduced the [read-only interface](INTERNAL_CAMERA_LIBRARY.md#read-only-interface) and [tested it offline](development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) with two simulated readers.
+
+Step 3 adds [Ucon account discovery and UID selection](INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) without the SDK. The [offline comparison](development/TEST_EVIDENCE.md#ucon-account-discovery-2026-12-12) covers synthetic HTTP requests. Step 4 requires an authorized read-only DL04 session.
 
 The service still requires `p4p-camera-sdk==0.1.16`. Keep it as the reference until the replacement passes DL04 comparisons, service regression and endurance testing. Phase D remains open under [#31](https://github.com/nocusham/ucon-trailcam-smtp/issues/31). Reassess the dependencies and notices for the actual release artifacts after SDK removal. Publication and a prebuilt installation remain separate decisions.
 

@@ -266,6 +266,22 @@ Both wheel checks matched 53 runtime Python files to source. Both development ZI
 
 The simulations covered UID selection, session cleanup, complete inventories, exclusive photo matching and original integrity. They cannot establish real Ucon login, relay readiness, remote closure or DL04 media equivalence. There was no live account, camera or SMTP session. The [earlier DL04 acceptance](#s56-dl04-live-acceptance-2026-12-12) applies to the SDK candidate.
 
+## Ucon account discovery (2026-12-12)
+
+Step 3 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) was verified at [`abca0c8a2502`](https://github.com/nocusham/ucon-trailcam-smtp/commit/abca0c8a2502de7d24ce7a6fb493907b424a386c) on Debian 13.7 x86-64 with GCC 14.2.0. The [Ucon account provider](../INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) uses HTTPX and the standard library. The tests used synthetic data and temporary directories. [Test instructions](../../tests/README.md#camera-interface-without-the-sdk)
+
+| Suite | CPython 3.12.16 | CPython 3.13.5 | Scope |
+| --- | ---: | ---: | --- |
+| Camera package without the SDK | 69/69 | 69/69 | 51 interface tests plus 18 Ucon account tests. Internet sockets were blocked. |
+| Application with reference dependencies | 611/611 | 611/611 | Includes the 69 tests above and a separate comparison against the SDK-backed service path. External services were mocked. The traffic test used local UDP loopback. |
+| Separate XG-23 suite | 25/25 | 25/25 | No SDK. Socket creation blocked. |
+
+The [reference comparison](../../tests/test_sdk_account_reference.py) used a fixed synthetic UUID and two password fixtures, including non-ASCII text and surrounding spaces. Both paths produced matching HTTP methods, URLs, headers and JSON bodies for login and device discovery. Both selected the same configured UID from the second list position.
+
+The [account tests](../../tests/test_ucon_account.py) cover missing and duplicate UIDs, account isolation, stale relay credentials, session expiry, bounded backoff, login blocking, redirects, malformed responses and secret-free diagnostics. The wheel checks matched 54 runtime Python files to source. Both builds passed the account and interface checks without the SDK. Both development ZIPs passed the 12-file payload and manifest checks. The research code remained outside both artifacts. Dependency checks passed.
+
+No live Ucon login, camera connection or SMTP submission took place. Live token lifetime, portal compatibility and DL04 relay readiness still need evidence. The service continues to use SDK 0.1.16.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

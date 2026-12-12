@@ -10,7 +10,7 @@ python -m unittest discover -s tests -t . -v
 | What to verify | Where |
 | --- | --- |
 | Runtime, receipt transitions, retry and retention | The `tests/test_*.py` suite. Network boundaries use stubs or mock transports, and the socket traffic test uses UDP loopback. |
-| Internal camera interface | [Run the same contract against two simulated readers](#camera-interface-without-the-sdk). These tests also run in the full application suite. |
+| Internal camera interface and Ucon account | [Run the reader and account tests without the SDK](#camera-interface-without-the-sdk). The full suite also [compares both account paths](test_sdk_account_reference.py) with SDK 0.1.16 installed. |
 | Source layout and SDK boundaries | `tests.test_package_layout`, `tests.test_runtime_boundaries`, `tests.test_sdk_boundaries` and `tests.test_cli_help`. |
 | XG-23 SD reads, KCP and simulated sessions | Run the [separate offline suite](../research/xg23/README.md) with `python3 -B -m unittest discover -s research/xg23/tests -t . -v`. It needs a C compiler and runs without the camera SDK. |
 | Packaging and disposable maintenance | The development scripts in [deployment](../deploy/README.md). |
@@ -20,12 +20,12 @@ The tests cover rendered units and mocked SMTP. The test count alone does not es
 
 ## Camera interface without the SDK
 
-Use a fresh virtual environment from the repository root. The [interface](../docs/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) imports with the standard library alone. The transfer tests generate JPEGs with Pillow and reuse the application's image validator, which imports HTTPX.
+Use a fresh virtual environment from the repository root. The [interface](../docs/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) imports with the standard library alone. The [Ucon provider](../docs/INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) uses HTTPX. The transfer tests generate JPEGs with Pillow and reuse the application's image validator.
 
 ```sh
 python -m pip install -c deploy/requirements-reference.txt Pillow httpx
 python -c "from importlib.util import find_spec; assert find_spec('p4p_camera_sdk') is None"
-python -B -m unittest -v tests.test_camera_interface
+python -B -m unittest -v tests.test_camera_interface tests.test_ucon_account
 ```
 
-The [simulations](test_camera_interface.py) use single and repeated pages, whole and split transfers, and injected failures. They require no account, camera, research modules or SMTP access.
+The [simulations](test_camera_interface.py) use single and repeated pages, whole and split transfers, and injected failures. The [account tests](test_ucon_account.py) use HTTPX mock transports, synthetic credentials and a controlled clock. Neither suite needs a real account, camera, research modules or SMTP access.

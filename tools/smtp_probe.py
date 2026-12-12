@@ -14,7 +14,7 @@ def main():
     parser.add_argument('image', type=Path)
     parser.add_argument('--send', action='store_true', help='Actually send one email')
     parser.add_argument('--event-json', type=Path,
-                        help='Attach six cloud event fields as plain-text email body')
+                        help='Include cloud event metadata in the plain-text email body')
     args = parser.parse_args()
     try:
         image = load_image(args.image)

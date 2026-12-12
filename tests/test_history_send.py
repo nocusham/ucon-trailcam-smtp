@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock
 from PIL import Image
 from ucon_trailcam_smtp.camera_smtp import Camera
+from ucon_trailcam_smtp.camera_telemetry import record_history
 from ucon_trailcam_smtp.history_send import send_export,preflight,eligible
 from ucon_trailcam_smtp.history_receipts import camera_uncertain
 from ucon_trailcam_smtp.smtp_pacing import Pacer,NANOSECONDS
@@ -64,10 +65,16 @@ class HistorySendTests(unittest.TestCase):
     def test_order_and_shared_pacing(self):
         self.add('b',200)
         self.add('a',100)
+        record_history(self.db, ['a'], [{'device_uid': 'a', 'dynamic_info': {'signal': 0}}], self.now)
         self.assertTrue(self.pacer.reserve())
         self.assertEqual(self.run_send(),0)
         self.assertEqual(self.sleeps,60)
         self.assertEqual(self.send.call_count,2)
+        for item, call in zip(('a', 'b'), self.send.call_args_list):
+            body = call.args[0].get_body(preferencelist=('plain',)).get_content()
+            self.assertIn('Kameraprofil: fixture\n', body)
+            self.assertIn('Empfang: UBIA-Signalwert 0 · Stand 01.01.1970, 01:16:40 MEZ\n', body)
+            self.assertIn(f'UBIA-Bild-ID: {item}\n', body)
         self.assertEqual(self.db.execute('SELECT itemid,accepted_utc FROM historical_deliveries ORDER BY accepted_utc').fetchall(),
                          [('a',1030),('b',1060)])
         self.assertEqual(self.db.execute('SELECT count(*) FROM deliveries').fetchone(),(0,))
@@ -123,7 +130,7 @@ class HistorySendTests(unittest.TestCase):
 
     def test_historical_size_hold_continues_and_retains_export(self):
         from dataclasses import replace
-        self.profile=replace(self.profile,mode='grouped',max_message_bytes=1800)
+        self.profile=replace(self.profile,mode='grouped',max_message_bytes=2300)
         held=self.add('a',100,'smtp_oversize',padding=5000)
         self.add('b',200)
         self.assertEqual(self.run_send(),1)

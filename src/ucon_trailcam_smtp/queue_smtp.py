@@ -12,6 +12,8 @@ from email.utils import getaddresses
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from ucon_trailcam_smtp.automatic_receipts import mark_accepted
+from ucon_trailcam_smtp.camera_telemetry import latest_camera_observation
+from ucon_trailcam_smtp.mail_message import mail_heading
 from ucon_trailcam_smtp.mail_subject import camera_subject
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
@@ -48,7 +50,7 @@ def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None):
                       (*params, limit)).fetchall()
 
 
-def prepare(row, load_image, build_message, sender, recipient, *, camera_name=None):
+def prepare(row, load_image, build_message, sender, recipient, *, camera_name=None, observation=None):
     uid, ident, stamp, raw, sd, path, digest, size, width, height = row
     event = json.loads(raw)
     if (not isinstance(event, dict) or event.get('itemid') != ident
@@ -61,7 +63,8 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
     if (ext != 'jpg' or (hashlib.sha256(data).hexdigest(), len(data), w, h)
             != (digest, size, width, height)):
         raise DeliveryError('Original failed receipt verification')
-    msg = build_message(sender, recipient, image, event)
+    msg = build_message(sender, recipient, image, event, camera_name=camera_name,
+                        observation=observation, sd_original=True)
     attachments = list(msg.iter_attachments())
     if (len(attachments) != 1 or attachments[0].get_content_type() != 'image/jpeg'
             or attachments[0].get_filename() != filename
@@ -82,16 +85,18 @@ def validate_destination(mode, host, recipient):
 
 def grouped_message(prepared, camera_name):
     msg = deepcopy(prepared[0][1])
-    sections = []
+    heading = mail_heading()
+    sections = [heading]
     for i, (_, individual) in enumerate(prepared, 1):
         attachment, = individual.iter_attachments()
         body = individual.get_body(preferencelist=('plain',))
         if body is None:
             raise DeliveryError('Missing plain-text event metadata')
-        sections.append(f'Bild {i}: {attachment.get_filename()}\n{body.get_content()}')
+        details = body.get_content().removeprefix(heading + '\n\n').rstrip('\n')
+        sections.append(f'Bild {i}\n{details}')
         if i > 1:
             msg.attach(attachment)
-    msg.get_body(preferencelist=('plain',)).set_content('\n'.join(sections))
+    msg.get_body(preferencelist=('plain',)).set_content('\n\n'.join(sections), cte='quoted-printable')
     rows = [row for row, _ in prepared]
     subject = (camera_subject(camera_name, [row[2] for row in rows], grouped=True)
                if camera_name is not None else f'Ucon Wildkamera - {len(rows)} Originalbilder')
@@ -190,7 +195,8 @@ def finish_delivery(db, rows):
 
 
 def process(db, rows, *, load_image, build_message, sender, recipient, send=None, emit=print,
-            mode='single', route=None, pacer=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES):
+            mode='single', route=None, pacer=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES,
+            observation=None):
     if len({row[0] for row in rows}) > 1:
         raise DeliveryError('Mixed-camera SMTP batch refused; select a camera profile')
     if send is not None and rows and (camera_uncertain(db, rows[0][0]) or
@@ -201,8 +207,10 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
         return 1
     # Verify the exact bytes attached to the message before any SMTP operation.
     camera_name = route.get('name') if route is not None else None
+    if rows:
+        observation = latest_camera_observation(db, rows[0][0], observation)
     prepared = [(row, prepare(row, load_image, build_message, sender, recipient,
-                              camera_name=camera_name)) for row in rows]
+                              camera_name=camera_name, observation=observation)) for row in rows]
     for row, _ in prepared:
         stamp = dt.datetime.fromtimestamp(row[2], dt.timezone.utc).isoformat()
         emit(f'Original verified: {stamp} | {row[8]}x{row[9]} | {row[7]} bytes')

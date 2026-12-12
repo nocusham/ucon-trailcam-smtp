@@ -146,7 +146,8 @@ def warn_plaintext(profiles, *, emit=print):
 
 
 def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=False,
-                load_image, build_message, send_message, environ=None, emit=print, pacer=None):
+                load_image, build_message, send_message, environ=None, emit=print, pacer=None,
+                observations=None):
     if preview_sent and send_enabled:
         raise DeliveryError('Sent preview cannot send')
     if send_enabled and pacer is not None and not pacer.due():
@@ -202,7 +203,8 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
             code = process(db, items, load_image=load_image, build_message=build_message,
                            sender=p.sender, recipient=p.recipient, mode=p.mode,
                            send=send if send_enabled else None, route=p.route(), emit=emit, pacer=pacer,
-                           max_message_bytes=p.max_message_bytes)
+                           max_message_bytes=p.max_message_bytes,
+                           observation=observations.get(p.uid) if observations else None)
         except Exception as exc:
             emit(f'Camera {p.name}: failed; stage=delivery_prepare_or_commit {error_fields(exc)}')
             failed = True

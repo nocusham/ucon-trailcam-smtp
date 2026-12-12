@@ -30,8 +30,8 @@ class CameraRoutingTests(unittest.TestCase):
         self.b = Camera('two', 'second', True, 'smtp.two.invalid', 465, 'tls',
                         's@two.invalid', 'r@two.invalid', 'user2', 'PASS2', 'grouped', 3)
 
-    def build(self, sender, recipient, image, event):
-        msg = self.fixture.build(sender, recipient, image, event)
+    def build(self, sender, recipient, image, event, **kwargs):
+        msg = self.fixture.build(sender, recipient, image, event, **kwargs)
         msg['From'] = sender
         msg['To'] = recipient
         return msg

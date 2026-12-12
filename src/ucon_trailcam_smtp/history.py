@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from ucon_trailcam_smtp.camera_selection import profile_uid, select_device
 from ucon_trailcam_smtp.camera_smtp import load_profiles
+from ucon_trailcam_smtp.camera_telemetry import camera_observation
 from ucon_trailcam_smtp.cloud_intake import MAX_STEP, login_blocked
 from ucon_trailcam_smtp.queue_download import batch_lock
 from ucon_trailcam_smtp.event_metadata import event_metadata
@@ -141,6 +142,7 @@ async def run(args):
         async with httpx.AsyncClient(timeout=30,follow_redirects=False) as client:
             headers,devices = await discover_devices(client,account,password)
             device = select_device(devices,uid=uid)
+            observation = camera_observation(device, int(time.time())) if args.send else None
             result = await collect_preview(db,uid,begin,end,
                 lambda u,b,e: list_cloud_events(client,headers,u,b,e), include_events=args.download)
         if args.download:
@@ -157,7 +159,8 @@ async def run(args):
                     on_complete=lambda root: send_export(db,profile,root,pacer,
                         lambda msg: send_message(msg,profile.host,profile.port,profile.security,
                                                  profile.username or None,smtp_password),
-                        resend=args.resend,allow_unknown=args.allow_unknown_history))
+                        resend=args.resend,allow_unknown=args.allow_unknown_history,
+                        observation=observation))
             return export_history(db, uid, local, remote, args.output_dir, limit,
                                   partial(relay_batch, device))
         counts = result

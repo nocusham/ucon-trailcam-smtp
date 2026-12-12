@@ -19,10 +19,11 @@ from PIL import Image
 
 from ucon_trailcam_smtp import trailcam_service
 from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch
+from ucon_trailcam_smtp.camera_telemetry import camera_observation
 from ucon_trailcam_smtp.cloud_image import validate_original
 from ucon_trailcam_smtp.cloud_intake import init_intake
 from ucon_trailcam_smtp.event_queue import ingest_events, open_queue
-from ucon_trailcam_smtp.mail_message import build_message, load_original
+from ucon_trailcam_smtp.mail_message import build_message, load_original, mail_heading
 from ucon_trailcam_smtp.queue_download import digest_file, record_download
 from ucon_trailcam_smtp.queue_smtp import grouped_message, message_batches, prepare, ready_rows
 from ucon_trailcam_smtp.smtp_pacing import NANOSECONDS, Pacer
@@ -32,6 +33,7 @@ from ucon_trailcam_smtp.smtp_size import effective_limit, message_bytes
 
 START = 1_796_889_600
 UID = 'synthetic-dl04'
+DEVICE = {'device_uid': UID, 'device_name': 'Wiese Süd', 'dynamic_info': {'signal': 3}}
 ITEMS = ('E2', 'E3', 'E4')
 GROUPS = (ITEMS[:2], ITEMS[2:])
 
@@ -72,7 +74,8 @@ class GroupedDispatchTests(unittest.TestCase):
             rows = ready_rows(db, START - 120, START + 1, 4, camera_uid=UID)
             self.assertEqual(tuple(row[1] for row in rows), ITEMS)
             self.prepared = [(row, prepare(row, load_original, self.build, profile.sender,
-                                           profile.recipient, camera_name=profile.name)) for row in rows]
+                                           profile.recipient, camera_name=profile.name,
+                                           observation=camera_observation(DEVICE, START))) for row in rows]
         self.single_sizes = tuple(self.group_size([item]) for item in self.prepared)
         self.pair_size = self.group_size(self.prepared[:2])
         self.triple_size = self.group_size(self.prepared)
@@ -102,8 +105,8 @@ limit = 3
     def read_queue(self):
         return sqlite3.connect(self.queue.as_uri() + '?mode=ro', uri=True)
 
-    def build(self, sender, recipient, image, event):
-        msg = build_message(sender, recipient, image, event)
+    def build(self, sender, recipient, image, event, **kwargs):
+        msg = build_message(sender, recipient, image, event, **kwargs)
         serial = next(self.serial)
         msg.replace_header('Date', 'Thu, 10 Dec 2026 08:00:00 GMT')
         msg.replace_header('Message-ID', f'<offline-{serial:04d}@example.invalid>')
@@ -155,7 +158,7 @@ limit = 3
         with (redirect_stdout(stdout),
               patch('time.time', lambda: self.now),
               patch.object(trailcam_service, 'Pacer', partial(Pacer, clock=lambda: self.now * NANOSECONDS)),
-              patch('ucon_trailcam_smtp.cloud_api.discover_devices', return_value=({}, [{'device_uid': UID}])),
+              patch('ucon_trailcam_smtp.cloud_api.discover_devices', return_value=({}, [DEVICE])),
               patch('ucon_trailcam_smtp.cloud_api.list_cloud_events', side_effect=list_events),
               patch('ucon_trailcam_smtp.ucon_auth.read_credentials', return_value=('fixture', 'fixture')),
               patch('ucon_trailcam_smtp.camera_smtp.read_secret_values', return_value={}),
@@ -180,6 +183,13 @@ limit = 3
                            hashlib.sha256(part.get_payload(decode=True)).hexdigest())
                           for part in message.iter_attachments()],
                          [('image/jpeg', f'{item}.jpg', self.digests[item]) for item in items])
+        body = message.get_body(preferencelist=('plain',)).get_content().splitlines()
+        self.assertEqual(body[0], mail_heading())
+        self.assertEqual(body.count(mail_heading()), 1)
+        self.assertEqual(body.count('Kamera (UBIA): Wiese Süd'), len(items))
+        self.assertEqual(sum(line.startswith('Empfang: UBIA-Signalwert 3 · Stand ') for line in body), len(items))
+        self.assertEqual([line for line in body if line.startswith('UBIA-Bild-ID: ')],
+                         [f'UBIA-Bild-ID: {item}' for item in items])
         return str(message['Message-ID'])
 
     def assert_acceptances(self, groups):

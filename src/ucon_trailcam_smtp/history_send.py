@@ -3,6 +3,7 @@ import json
 import time
 from pathlib import Path
 
+from ucon_trailcam_smtp.camera_telemetry import latest_camera_observation
 from ucon_trailcam_smtp.history_download import read_original
 from ucon_trailcam_smtp.history_receipts import camera_uncertain, reserve, finish, rollback_unsent
 from ucon_trailcam_smtp.queue_smtp import prepare, message_batches, validate_destination
@@ -65,8 +66,9 @@ def safe_load(path):
 
 
 def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
-                sleep=time.sleep,now=lambda:int(time.time()),emit=print):
+                sleep=time.sleep,now=lambda:int(time.time()),emit=print,observation=None):
     records=records_from_export(root,profile.uid,resend=resend,allow_unknown=allow_unknown)
+    observation = latest_camera_observation(db, profile.uid, observation)
     # Verify the full requested export before the first attempt. Reverify
     # each actual message at preparation, retaining only one group in memory.
     def row(rec):
@@ -75,7 +77,8 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
                 rec['sd_time'],rec['path'],rec['sha256'],rec['size'],rec['width'],rec['height'])
     def prepared(rec):
         r=row(rec)
-        return r,prepare(r,safe_load,build_message,profile.sender,profile.recipient,camera_name=profile.name)
+        return r,prepare(r,safe_load,build_message,profile.sender,profile.recipient,
+                         camera_name=profile.name,observation=observation)
     for rec in records:
         prepared(rec)
     if profile.security=='none':

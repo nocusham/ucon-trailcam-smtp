@@ -42,7 +42,7 @@ class QueueSMTPTests(unittest.TestCase):
             im.load()
             return data, im.format.lower().replace('jpeg', 'jpg'), *im.size, path.name
 
-    def build(self, sender, recipient, image, event):
+    def build(self, sender, recipient, image, event, **_):
         msg = EmailMessage()
         msg['Subject'] = 'test'
         msg['Message-ID'] = f'<{event["itemid"]}@example.invalid>'
@@ -74,7 +74,7 @@ class QueueSMTPTests(unittest.TestCase):
                                 (data, 'jpg', 12, 8, self.path.name))
         message.set_boundary('smtp-size-fixture')
         body = message.get_body(preferencelist=('plain',))
-        text = body.get_content().rstrip('\n')
+        text = 'Photo fixture'
         body.set_content(text, cte='7bit')
         default = 10_485_760
         # Adjust the 7-bit body by individual bytes while keeping the JPEG fixed.
@@ -285,8 +285,8 @@ class QueueSMTPTests(unittest.TestCase):
             self.assertEqual(part.get_filename(), 'native.jpg')
             self.assertEqual(part.get_payload(decode=True), self.path.read_bytes())
         body = msg.get_body(preferencelist=('plain',)).get_content()
-        self.assertIn('Bild 1: native.jpg', body)
-        self.assertIn('Bild 2: native.jpg', body)
+        self.assertIn('Bild 1\n', body)
+        self.assertIn('Bild 2\n', body)
         self.assertIn('"itemid": "a"', body)
         self.assertIn('"itemid": "b"', body)
         self.assertEqual(self.states(), ['sent', 'sent', 'pending'])

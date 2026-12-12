@@ -1,5 +1,8 @@
 """Allowlisted passive cloud telemetry and optional inactivity observations."""
+from dataclasses import dataclass
+
 from ucon_trailcam_smtp.health_alerts import init_health, observe
+from ucon_trailcam_smtp.smtp_retry import table_exists
 
 REFRESH_SECONDS = 900
 FRESH_SECONDS = 1800
@@ -25,6 +28,40 @@ def flag(value):
     return int(value) if type(value) is bool else None
 
 
+def device_info(device, uid):
+    info = device.get('dynamic_info')
+    if isinstance(info, dict) and info.get('device_uid', uid) == uid:
+        return info
+    return None
+
+
+@dataclass(frozen=True)
+class CameraObservation:
+    device_name: str | None
+    signal: int | None
+    observed_utc: int
+
+
+def camera_observation(device, now):
+    name = device.get('device_name')
+    info = device_info(device, device['device_uid']) or {}
+    return CameraObservation(name if isinstance(name, str) else None,
+                             integer(info.get('signal'), 0, 255), now)
+
+
+def latest_camera_observation(db, uid, current=None):
+    """Use the latest signal observation and the name available in this run."""
+    latest = current
+    for table in ('camera_telemetry_history', 'camera_telemetry'):
+        if not table_exists(db, table):
+            continue
+        row = db.execute(f'SELECT signal,observed_utc FROM {table} WHERE camera_uid=? '
+                         'ORDER BY observed_utc DESC LIMIT 1', (uid,)).fetchone()
+        if row and (latest is None or row[1] > latest.observed_utc):
+            latest = CameraObservation(current.device_name if current else None, *row)
+    return latest
+
+
 def record_history(db, uids, devices, now):
     """Record only the values in a fresh, validated device-list response.
 
@@ -38,9 +75,7 @@ def record_history(db, uids, devices, now):
         matches = [d for d in devices if isinstance(d, dict) and d.get('device_uid') == uid]
         if len(matches) != 1:
             raise ValueError('Missing or ambiguous history camera')
-        info = matches[0].get('dynamic_info')
-        if not isinstance(info, dict) or info.get('device_uid', uid) != uid:
-            info = {}
+        info = device_info(matches[0], uid) or {}
         online = info.get('online_state')
         online = online if isinstance(online, str) and len(online) <= 3 and online.isascii() and online.isdigit() else None
         rows.append((uid, now, integer(info.get('latest_active_utc'), 1, min(now, 4102444800)),
@@ -86,9 +121,9 @@ def record_snapshot(db, uid, device, now, *, enabled=False, days=7,
                           'FROM camera_telemetry WHERE camera_uid=?', (uid,)).fetchone()
     if previous is not None and now <= previous[0]:
         return 'unchanged'
-    info = device.get('dynamic_info')
-    valid_info = isinstance(info, dict) and info.get('device_uid', uid) == uid
-    info = info if valid_info else {}
+    info = device_info(device, uid)
+    valid_info = info is not None
+    info = info or {}
     seen = bool(previous and previous[2]) or 'latest_active_utc' in info
     old_active = previous[1] if previous else None
     stamp = integer(info.get('latest_active_utc'), 1, min(now, 4102444800))

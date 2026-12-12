@@ -10,7 +10,9 @@ from importlib.metadata import version
 from pathlib import Path
 
 from ucon_trailcam_smtp.cloud_intake import Intake, init_intake, resume_login
-from ucon_trailcam_smtp.camera_telemetry import init_telemetry, record_snapshot, fresh_scopes, prune_history
+from ucon_trailcam_smtp.camera_telemetry import (
+    camera_observation, fresh_scopes, init_telemetry, prune_history, record_snapshot,
+)
 from ucon_trailcam_smtp.download_retry import init_retry, parse_retry, reserve, record_failure, sync_download_health
 from ucon_trailcam_smtp.health_alerts import load_alerts, dispatch_due, due_notices, smtp_sender
 from ucon_trailcam_smtp.service_cycle import run_cycle
@@ -109,8 +111,11 @@ async def run(args):
         if args.resume_login:
             resume_login(db)
         cameras = {p.uid: p.name for p in profiles}
+        observations = {}
         def on_devices(devices, now, covered):
             selected = {device['device_uid']: device for device in devices}
+            observations.clear()
+            observations.update((uid, camera_observation(device, now)) for uid, device in selected.items())
             for p in profiles:
                 device = selected.get(p.uid)
                 if device is None:
@@ -131,7 +136,7 @@ async def run(args):
             return route_batch(db, selected, capture_cutoff(now, retention.automatic_days), now + 1,
                                send_enabled=args.send,
                                load_image=load_original, build_message=build_message, send_message=send_message,
-                               pacer=pacer if args.send else None)
+                               pacer=pacer if args.send else None, observations=observations)
         def alarms(status):
             nonlocal priority_pending
             priority_pending = False

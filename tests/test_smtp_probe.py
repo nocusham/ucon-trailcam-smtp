@@ -1,11 +1,13 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
 from email.message import EmailMessage
 from unittest.mock import patch
 from PIL import Image
+from ucon_trailcam_smtp.camera_telemetry import CameraObservation
 from ucon_trailcam_smtp.cloud_image import ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES
-from ucon_trailcam_smtp.mail_message import load_image, load_original, build_message, send_message
+from ucon_trailcam_smtp.mail_message import load_image, load_original, build_message, mail_heading, send_message
 
 
 class SmtpProbeTests(unittest.TestCase):
@@ -113,19 +115,39 @@ class SmtpProbeTests(unittest.TestCase):
             client.login.assert_called_once_with('cam@revierwelt.de', 'mail')
             client.send_message.assert_called_once()
 
-    def test_plain_text_event_fields_and_filename(self):
-        event = {'itemid': 'sample', 'et_utc': 123, 'battery': 87, 'type': 4,
-                 'ai_result': {'animal': 'Reh'}, 'user_tag': {},
+    def test_readable_event_text_and_exact_original(self):
+        event = {'itemid': 'sample', 'et_utc': 1_767_225_600, 'battery': 87, 'type': 1,
+                 'ai_result': {'animal': 'Reh'}, 'user_tag': ['Waldrand', 'Nacht'],
                  'img_url': 'https://example.invalid/secret'}
-        image = (b'fixture', 'jpg', 12, 8, 'Original Foto.jpg')
-        msg = build_message('sender@example.invalid', 'recipient@example.invalid', image, event)
+        observation = CameraObservation('Wiese Süd', 3, event['et_utc'] + 120)
+        data = b'fixture'.ljust(264_116, b'\0')
+        image = (data, 'jpg', 5120, 2880, 'Original Foto.jpg')
+        msg = build_message('sender@example.invalid', 'recipient@example.invalid', image, event,
+                            camera_name='wiese', observation=observation, sd_original=True)
         body = msg.get_body(preferencelist=('plain',))
         self.assertEqual(body.get_content_type(), 'text/plain')
-        text = body.get_content()
-        for line in ('itemid: "sample"', 'et_utc: 123', 'battery: 87', 'type: 4',
-                     'ai_result: {"animal": "Reh"}', 'user_tag: {}'):
-            self.assertIn(line, text)
-        self.assertNotIn('secret', text)
+        self.assertEqual(body['Content-Transfer-Encoding'], 'quoted-printable')
+        self.assertEqual(body.get_content().splitlines(), [
+            mail_heading(), '', 'Kamera (UBIA): Wiese Süd',
+            'Aufnahme (UBIA): 01.01.2026, 01:00:00 MEZ', 'Ereignis: Foto',
+            'Bild: 5120 × 2880 Pixel', 'Dateigröße: 264.116 Bytes (258 KiB)',
+            'Dateiname: Original Foto.jpg', 'Bildquelle: SD-Original', '',
+            'Akku bei Aufnahme: 87 %', 'Empfang: UBIA-Signalwert 3 · Stand 01.01.2026, 01:02:00 MEZ',
+            '', 'UBIA-Bild-ID: sample', f'MD5 des Anhangs: {hashlib.md5(data, usedforsecurity=False).hexdigest()}',
+            'KI-Ergebnis: animal: Reh', 'Markierungen: Waldrand, Nacht',
+        ])
         attachment, = msg.iter_attachments()
         self.assertEqual(attachment.get_filename(), 'Original Foto.jpg')
-        self.assertEqual(attachment.get_payload(decode=True), b'fixture')
+        self.assertEqual(attachment.get_payload(decode=True), data)
+
+    def test_missing_values_use_profile_and_omit_empty_tags(self):
+        event = {'itemid': 'sample', 'et_utc': 1_751_328_000, 'battery': True,
+                 'type': 4, 'ai_result': {}, 'user_tag': []}
+        image = (b'fixture', 'jpg', 12, 8, 'foto.jpg')
+        msg = build_message('sender@example.invalid', 'recipient@example.invalid', image, event,
+                            camera_name='wiese')
+        body = msg.get_body(preferencelist=('plain',)).get_content().splitlines()
+        for line in ('Kameraprofil: wiese', 'Aufnahme (UBIA): 01.07.2025, 02:00:00 MESZ',
+                     'Ereignis: Typ 4', 'Akku bei Aufnahme: unbekannt', 'Empfang: unbekannt'):
+            self.assertIn(line, body)
+        self.assertFalse(any(line.startswith(('KI-Ergebnis:', 'Markierungen:', 'Bildquelle:')) for line in body))

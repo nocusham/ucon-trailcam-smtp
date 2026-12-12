@@ -21,14 +21,16 @@ All six authenticated relay attempts in the follow-up completed their requested 
 | Live evidence | Result | Integrity comparison |
 | --- | --- | --- |
 | Independent reference JPEG, December 4 | From the complete December 2 day list, the probe selected the reference recording and saved its 640 × 360 JPEG, 13,443 bytes in 12 blocks. | The offer name and size matched the independent card copy. The device MD5, parsed format, dimensions, complete bytes and independent SHA-256 agreed. |
-| Generic JPEG selection, December 4 | Explicit UTC bounds covering the full local day returned five entries. The exact start of 06:28:47 UTC (07:28:47 CET) selected one recording. The probe saved its 640 × 360 JPEG, 12,648 bytes in 11 blocks, at the requested destination. | Device MD5 and media checks passed. An independent card-copy comparison for this second JPEG remains open. |
+| Generic JPEG selection, December 4 | Explicit UTC bounds covering the full local day returned five entries. The exact start of 06:28:47 UTC (07:28:47 CET) selected one recording. The probe saved its 640 × 360 JPEG, 12,648 bytes in 11 blocks, at the requested destination. | Device MD5 and media checks passed. The card comparison was pending at this checkpoint. The [later comparison](XG23_UBOX_COMPATIBILITY.md#capture-mode-and-photo-acceptance) matched the second JPEG to an independent SD copy by size and SHA-256. |
 | Historical reference MP4, XG23-29–30 | Two separate v2 sessions retrieved the same 720,896-byte MP4. | Both matched the device MD5 and the independent card copy's SHA-256. [Interim file evidence](XG23_UBOX_EVIDENCE.md#sd-inventory-event-matching-and-file-integrity) |
 
 The follow-up also rechecked four JPEG transfers from the earlier app capture offline. All matched their native SD entries and reported MD5. The 13,443-byte reference had an independent card comparison.
 
 The follow-up interface accepts a day with an IANA time zone or explicit UTC bounds, with an inclusive start and an exclusive end. It selects a unique native entry by its exact UTC start second and supports JPEG and MP4 at a caller-selected local destination. The probe checks the offer's media identity, size limit and MD5, then checks block offsets and complete coverage and validates the resulting file before publication. An independent reference adds full-byte and SHA-256 comparison. Final publication uses an atomic hard link in the destination directory and requires a new target path.
 
-Live use of the follow-up covered local-day and explicit day-aligned UTC bounds, exact-start selection and JPEG output. Intraday ranges, camera-generated multi-page lists and other filename layouts remain open. Generic MP4 selection has offline coverage and a historical live transfer baseline.
+Live use of the follow-up covered local-day and explicit day-aligned UTC bounds, exact-start selection and JPEG output. At this checkpoint, generic MP4 selection had offline coverage and a historical live transfer baseline.
+
+The subsequent compatibility review verified [one intraday query](XG23_UBOX_COMPATIBILITY.md#intraday-list-and-relay-evidence) against the full day after client filtering. It also verified [generic MP4 selection](XG23_UBOX_COMPATIBILITY.md#generic-mp4-selection-and-sd-copy-comparison) against an independent card copy. The MP4 transfer completed before the close reply timed out. Camera-generated multi-page lists and other filename layouts remain open.
 
 ## Event identity, clock and source
 
@@ -38,7 +40,7 @@ The earlier controlled motion at 06:28:47 UTC on December 4 increased the full d
 | --- | --- |
 | Native SD list | The new entry had a ten-second duration field and raw entry bytes `4` and `1`, consistent with the earlier reads. Their event type and status meanings remain open. |
 | App TF list | The operator saw 09:13 CET at minute precision. App event label, displayed duration and notification delivery remain unrecorded. |
-| Local card inventory | The operator found a co-named 10,913-byte JPEG under `snaps` and 983,040-byte MP4 under `video`. Their filenames give a common start of 08:13:42.263 UTC (09:13:42.263 CET) and duration field of ten seconds. Dimensions and a byte comparison for this particular pair remain open. |
+| Local card inventory | The operator found a co-named 10,913-byte JPEG under `snaps` and 983,040-byte MP4 under `video`. Their filenames give a common start of 08:13:42.263 UTC (09:13:42.263 CET) and duration field of ten seconds. At this checkpoint the pair's dimensions and bytes had yet to be checked. The [later MP4 comparison](XG23_UBOX_COMPATIBILITY.md#generic-mp4-selection-and-sd-copy-comparison) verified the clip. The 10,913-byte JPEG is a separate file from the 12,648-byte companion above. |
 
 The tested automatic motion produced a clip with a companion JPEG. The independently verified reference companion is 640 × 360. The app showed SD video enabled and cloud video storage disabled. An automatic still mode remains unverified for this setup. The earlier manual live snapshot is a separate app operation.
 
@@ -54,4 +56,4 @@ The follow-up extends the independent v2 probe. Its package includes the MIT-lic
 
 The evidence supports continuing the standalone SD reader for the tested XG-23. The two controlled motion tests support SD event correlation, and the downloads support access to recorded clips and their companion JPEGs. Continuous intake still requires evidence on polling cost, close and reconnect behavior, token renewal, and completeness over the intended range and page sizes.
 
-For the original-photo SMTP service, the next compatibility check is whether this firmware offers an automatic still mode. If one is available, a controlled motion test can verify the resulting image against the card and associate it with the event. An approved event source and separate service acceptance remain integration criteria. [UBox research plan](../UBOX_RESEARCH.md#xega-xg-23-ubox--standalone-validation) · [Release roadmap](../RELEASE_ROADMAP.md)
+The later [UBox and Ucon menu checks](XG23_UBOX_COMPATIBILITY.md#ucon-enrollment-and-capture-settings) found no automatic still option on the tested setup. If one becomes available, a controlled motion test can verify the resulting image against the card and associate it with the event. An approved event source and separate service acceptance remain integration criteria. [UBox research plan](../UBOX_RESEARCH.md#xega-xg-23-ubox--standalone-validation) · [Release roadmap](../RELEASE_ROADMAP.md)

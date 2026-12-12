@@ -7,16 +7,17 @@ Ucon Trailcam SMTP is an experimental, self-hosted bridge that sends original SD
 ## Capabilities
 
 - Camera-specific SMTP routing with single-image or grouped delivery. Grouped delivery is implemented and has offline coverage. Live grouped acceptance remains open.
+- Photo emails show the running version, camera name, capture time, image details and available battery and signal readings. Use the [time zone setting](docs/CONFIGURATION.md#photo-email-time-zone) to change the default `Europe/Berlin`.
 - Persistent retries, camera telemetry and optional alerts, a configurable retention policy, and explicit export or delivery of historical photos.
 - Manual operation or a generated User systemd or system service. The development installation supports backup, update, software rollback and uninstall as the installation owner.
 
-The reference camera is **DEATTI DL04**. The historical label **H4** refers to the same test camera. Standalone XEGA XG-23 research verified UBox SD listing, MP4 retrieval and companion-JPEG retrieval. Automatic still capture and SMTP integration remain open for the XG-23. Known limits include cloud event completeness, relay interoperability and provider-specific SMTP behavior. [XG-23 follow-up](docs/development/XG23_UBOX_FOLLOWUP.md) · [Architecture and implementation limits](docs/ARCHITECTURE.md)
+The reference camera is **DEATTI DL04**. The historical label **H4** refers to the same test camera. Standalone XEGA XG-23 research verified UBox SD listing, MP4 retrieval and companion-JPEG retrieval. Automatic still capture and SMTP integration remain open for the XG-23. Known limits include cloud event completeness, relay interoperability and provider-specific SMTP behavior. [XG-23 compatibility review](docs/development/XG23_UBOX_COMPATIBILITY.md) · [Architecture and implementation limits](docs/ARCHITECTURE.md)
 
 ## Requirements and status
 
 Linux, an unprivileged account and Python 3.12 or later are required. The historical S1–S5.5 acceptance covers Ubuntu with Python 3.14.4 and an unprivileged Debian 13 x86-64 Proxmox LXC with Python 3.13.5. The application can also be installed as a normal user on Linux. Native KCP may need build tools where a compatible wheel is unavailable. [Validation evidence](docs/PRODUCTION_READINESS.md)
 
-**Development status.** The merged Phase A corrections passed 516 tests on both Python 3.13.5 and 3.14.4 on Debian 13. Phase C passed on a disposable Debian 13 LXC with User systemd. The owner closed L3 on December 4 with the documented limitations. [Readiness and verification scope](docs/PRODUCTION_READINESS.md) · [L3 closure evidence](docs/development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04)
+**Development status.** The service still uses `p4p-camera-sdk==0.1.16`. The [replacement plan](docs/RELEASE_ROADMAP.md#phase-d-implementation-decision) starts with private DL04 use. The [photo email regression](docs/development/TEST_EVIDENCE.md#photo-email-regression-2026-12-12) passed 541 application tests on Python 3.12. The [separate XG-23 suite](docs/development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) passed 25 synthetic tests on both Python 3.12.16 and 3.13.5. See the [earlier verification results](docs/PRODUCTION_READINESS.md#verification-scope) and [L3 closure record](docs/development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04) for the scope of each run.
 
 **SMTP status.** A live DL04 test confirmed delivery from the camera through the bridge to the Revierwelt portal over plain SMTP on the documented port 5025. The forum-reported TLS endpoint on port 5465 failed certificate verification. The default limit for a complete SMTP message is **10 MiB (10,485,760 bytes)**. Set `[cameras.smtp].max_message_bytes` or the standalone queue sender's `--max-message-bytes` to override it. A smaller server-advertised `SIZE` also applies. [Revierwelt live test](docs/development/TEST_EVIDENCE.md#revierwelt-dl04-live-delivery-2026-12-12) · [SMTP size policy](docs/RELEASE_ROADMAP.md#default-smtp-message-size)
 
@@ -28,6 +29,7 @@ Linux, an unprivileged account and Python 3.12 or later are required. The histor
 | Configure cameras, credentials, SMTP, logging and retention | [Configuration](docs/CONFIGURATION.md) · [Credentials](docs/CREDENTIALS.md) |
 | Understand the worker, historical delivery, alerts and systemd behavior | [Service](docs/SERVICE.md) · [Alerts](docs/ALERTS.md) · [Debian LXC](docs/LXC.md) |
 | Review source boundaries, SQLite state and development tests | [Architecture](docs/ARCHITECTURE.md) · [Repository layout](docs/REPOSITORY_LAYOUT.md) · [Tests](tests/README.md) |
+| Follow the staged SDK replacement | [Internal camera library plan](docs/INTERNAL_CAMERA_LIBRARY.md) · [XG-23 offline tests and third-party notices](research/xg23/README.md) |
 | Review project progress and evidence | [Release roadmap](docs/RELEASE_ROADMAP.md) · [Readiness](docs/PRODUCTION_READINESS.md) · [Verification evidence](docs/development/TEST_EVIDENCE.md) |
 
 Use private configuration and backup locations and certificate-verified SMTP. An SMTP acceptance receipt records the server accepting a message. Confirmed inbox delivery needs separate evidence. Preserve in-flight receipts when investigating failures. [Credentials and data handling](docs/CREDENTIALS.md) · [Delivery and interruption limits](docs/SERVICE.md)

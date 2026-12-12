@@ -238,6 +238,20 @@ The operator verified single-original delivery and restart on a private installa
 
 Phase F passed for this DL04, candidate and single-image TLS route. [Revierwelt delivery](#revierwelt-dl04-live-delivery-2026-12-12) has a separate live record. Live grouped delivery and broader UBIA event completeness remain open. Phase G records the publication and production decision. [Verification scope](../PRODUCTION_READINESS.md) · [Release roadmap](../RELEASE_ROADMAP.md)
 
+## Photo email regression (2026-12-12)
+
+[PR #40](https://github.com/nocusham/ucon-trailcam-smtp/pull/40) reports **541/541 application tests** passing on Python 3.12 at [`07b146eac623`](https://github.com/nocusham/ucon-trailcam-smtp/commit/07b146eac623bbc1c4fb3ac808d5ac1c33dd30be). The run covered default and custom time zones, daylight saving transitions, grouped messages and historical delivery. A synthetic MIME check with the installed wheel verified the German text, unchanged attachment bytes and a half-hour time zone in the subject and both body timestamps. [Photo email settings](../CONFIGURATION.md#photo-email-time-zone)
+
+The DL04 live runs above used the earlier candidate `869f3a33fd2f`. The updated email format has offline coverage. Live grouped delivery remains open.
+
+## XG-23 offline suite (2026-12-12)
+
+[PR #42](https://github.com/nocusham/ucon-trailcam-smtp/pull/42) imported the [sanitized reader tests](https://github.com/nocusham/ucon-trailcam-smtp/tree/519da015361d451403d2ce0e26f25603798a2805/research/xg23) at `519da015361d` for step 1 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). On Debian 13 x86-64 with GCC 14.2.0, **all 25 tests passed** on both CPython 3.12.16 and 3.13.5. Socket creation was blocked and the camera SDK was absent.
+
+The suite adapts the 21 follow-up tests and adds four synthetic checks for packet lengths, buffered frames, intraday filtering and rejection of a companion JPEG during an original transfer. These four checks differ from the [supplemental checks in the December 4 review](XG23_UBOX_COMPATIBILITY.md#standalone-reader-checks). Run this suite separately from the application tests. [Command and coverage](../../research/xg23/README.md#run-from-the-repository-root) · [Sources and privacy](../../research/xg23/README.md#provenance-and-privacy)
+
+The wheel check verified 49 runtime Python files and the development bundle check verified 12 payload files. Both excluded the research code. The tests used synthetic data. Automatic XG-23 still capture, continuous event intake and an SDK-independent DL04 session still require live evidence.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

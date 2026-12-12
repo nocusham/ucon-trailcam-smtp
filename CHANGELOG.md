@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Ucon account discovery](docs/INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) in the internal camera package, with account-specific authorization, explicit UID selection and [offline request comparisons](docs/development/TEST_EVIDENCE.md#ucon-account-discovery-2026-12-12).
 - An [internal read-only camera interface](docs/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) with [offline tests](docs/development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) for two simulated readers. The service continues to use SDK 0.1.16.
 - A namespaced runtime wheel, a development bundle and an installed `ucon-trailcam-smtp` entry point. Existing checkout wrappers keep their CLI roles.
 - Private installation layout, User systemd and system service rendering, verified state and program backups, prepare/apply update, code rollback, managed rotation and both uninstall modes.

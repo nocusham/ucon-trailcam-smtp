@@ -12,7 +12,7 @@ Start with the [service guide](SERVICE.md) for entry points and the [configurati
 
 The worker uses UTC epoch seconds for persistent event and retry timestamps. `smtp_pacing` stores the most recent attempt in epoch nanoseconds. The loop and relay timing use monotonic deadlines for work in progress. Historical date ranges use local calendar dates in `--tz`, then the application internally uses a half-open UTC interval. Photo emails from configured cameras format timestamps using the configured time zone. Clock regressions can defer persisted work and an intake cursor refuses to move backwards. [Photo email time zone](CONFIGURATION.md#photo-email-time-zone)
 
-The [internal camera interface](INTERNAL_CAMERA_LIBRARY.md#read-only-interface) has offline coverage with simulated providers. Automatic and historical downloads still use the SDK adapters above. The application retains cloud event intake, queue state, retries, media storage, retention, SMTP and delivery receipts.
+The [internal camera interface](INTERNAL_CAMERA_LIBRARY.md#read-only-interface) now includes an [SDK-independent Ucon account provider](INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) tested with simulated HTTP responses. The service still uses `cloud_api` and the SDK adapters above for automatic and historical downloads. The application retains cloud event intake, queue state, retries, media storage, retention, SMTP and delivery receipts.
 
 ## Queue state and tables
 

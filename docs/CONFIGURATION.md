@@ -43,7 +43,7 @@ max_message_bytes = 8388608
 
 The standalone checkout sender uses the same default and accepts its own `--max-message-bytes` override. The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. [Size holds and sending](SERVICE.md#delivery-and-retry)
 
-An enabled unencrypted camera route produces a warning at worker startup. A standalone JPEG probe confirmed SMTP acceptance and Revierwelt portal import on the documented port 5025. The probe on port 5465 completed with implicit TLS 1.3 and certificate and hostname verification disabled for the diagnostic send. Certificate-verified TLS on port 5465 remains open. Both ports advertised a 10 MiB limit for the full SMTP message during the test. [Revierwelt instructions](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
+An enabled unencrypted camera route produces a warning at worker startup. A standalone JPEG probe confirmed SMTP acceptance and Revierwelt portal import over plain SMTP on the documented port 5025. The forum-reported port 5465 was investigated as a TLS diagnostic. The December 7 probe on that port failed certificate verification before authentication. Both ports advertised a 10 MiB limit for the full SMTP message during the test. [Revierwelt instructions](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
 
 ## Alarms and telemetry
 

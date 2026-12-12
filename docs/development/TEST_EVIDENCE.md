@@ -178,7 +178,7 @@ Both ports returned `EHLO 250` and advertised `SIZE 10485760` (10 MiB). The 5025
 | STARTTLS | The client timed out waiting for the SMTP greeting. |
 | Implicit TLS with the presented certificate added to local trust | Hostname verification failed with code 62 because the certificate identity differed from `smtp.revierwelt.de`. |
 
-The report observed the same certificate before and during the diagnostic send. That invocation established encrypted transport and JPEG import while certificate and hostname verification were disabled. Delivery on port 5465 with server identity verified remains open. The bridge's TLS transport uses Python's default verification context. [Bridge transport](../../src/ucon_trailcam_smtp/smtp_transport.py) · [Python TLS context](https://docs.python.org/3.13/library/ssl.html#ssl.create_default_context) · [Forum report on port 5465](https://forum.wildundhund.de/posts/5562371/)
+The report observed the same certificate before and during the diagnostic send. The forum-reported port 5465 carried the diagnostic JPEG over TLS with certificate and hostname verification disabled. The later probe on that port failed with verification enabled. The project tracks camera-to-portal acceptance on the documented port 5025. The bridge's TLS transport uses Python's default verification context. [Bridge transport](../../src/ucon_trailcam_smtp/smtp_transport.py) · [Python TLS context](https://docs.python.org/3.13/library/ssl.html#ssl.create_default_context) · [Forum report on port 5465](https://forum.wildundhund.de/posts/5562371/)
 
 ## Revierwelt SMTP certificate verification (2026-12-07)
 

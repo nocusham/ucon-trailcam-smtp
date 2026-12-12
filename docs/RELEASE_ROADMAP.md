@@ -16,7 +16,7 @@
 
 S1–S5.5 technical acceptance is recorded at `e29b269514fc10cd7880d9269076250daadc5ea4`. PR #1 merged the repository layout to `main` at `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. PR #2 merged the offline-verified Phase A corrections at `c8ac17c374e3f99025fc7742da9851374a01ec8a`. The L3 evidence refers to checkout `163f46ba2e355654a477a62073441dd61bbecb5a`. Candidate validation uses independent state. [Historical acceptance](https://github.com/nocusham/ucon-trailcam-smtp/commit/e29b269514fc10cd7880d9269076250daadc5ea4) · [Layout merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/1) · [Phase A merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/2)
 
-Standalone Revierwelt JPEG import was confirmed on December 2. The December 7 certificate verification on port 5465 failed before SMTP authentication. Certificate-verified delivery and camera-to-Revierwelt acceptance remain open. [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Port 5465 verification report](development/REVIERWELT_PORT_5465_TEST_REPORT.md)
+Revierwelt's setup guide specifies `smtp.revierwelt.de` on port 5025. The December 2 standalone test confirmed JPEG import over plain SMTP on that port. Issue #30 tracks delivery of one DL04 original through the bridge to the portal on the documented route. The forum-reported TLS endpoint on port 5465 failed certificate verification before authentication on December 7. [Revierwelt setup guide](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Port 5465 diagnostic report](development/REVIERWELT_PORT_5465_TEST_REPORT.md)
 
 Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPEG retrieval, and controlled SD event detection. The December 4 follow-up also verified successful reads at two measured reconnect gaps. Integration into the original-photo workflow remains deferred pending automatic original-still evidence, a supported event source and separate service acceptance. The DEATTI DL04 is the service reference camera, with H4 as its historical label. The optional image footer remains planned. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) · [Image footer](IMAGE_FOOTER.md)
 
@@ -25,7 +25,7 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 | Work | Tracking |
 | --- | --- |
 | Review and integrate the S5.6 candidate | [Candidate PR #27](https://github.com/nocusham/ucon-trailcam-smtp/pull/27) · [Completed live check #29](https://github.com/nocusham/ucon-trailcam-smtp/issues/29) · [DL04 short test](development/S56_DL04_UBIA.md) |
-| Revierwelt TLS and camera-to-portal delivery | [#30](https://github.com/nocusham/ucon-trailcam-smtp/issues/30) |
+| Camera-to-portal delivery on the documented Revierwelt route | [#30](https://github.com/nocusham/ucon-trailcam-smtp/issues/30) |
 | SDK licensing and dependency verification | [#31](https://github.com/nocusham/ucon-trailcam-smtp/issues/31) |
 | XG-23 and WT08 still capture and event intake | [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32) |
 | Revierwelt video-to-JPEG fallback | [#33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33) |

@@ -2,7 +2,7 @@
 
 **Overall result · Failed**
 
-Server identity verification for `smtp.revierwelt.de:5465` failed on December 7, 2026 with `SSLCertVerificationError`, verification code **18** (`self-signed certificate`). The acceptance test stopped before SMTP authentication or message submission. A separate certificate inspection at 07:49:25 CET found that the presented certificate named only `devextern03`. SMTP acceptance and the portal import of a new synthetic JPEG were untested. The release roadmap still requires acceptance of this mail route with server identity verified.
+Server identity verification for `smtp.revierwelt.de:5465` failed on December 7, 2026 with `SSLCertVerificationError`, verification code **18** (`self-signed certificate`). The acceptance test stopped before SMTP authentication or message submission. A separate certificate inspection at 07:49:25 CET found that the presented certificate named only `devextern03`. SMTP acceptance and the portal import of a new synthetic JPEG were untested. The forum report prompted the port 5465 diagnostic. The pending camera-to-portal check uses the documented port 5025. [Revierwelt setup guide](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [Acceptance issue](https://github.com/nocusham/ucon-trailcam-smtp/issues/30)
 
 ## 1. Test scope
 
@@ -57,7 +57,7 @@ The operator ran the probe on the designated Linux test system. The virtualizati
 
 ### 2.2 Source review and acceptance status
 
-The static review used the recorded commit. Its README and release roadmap list certificate-verified TLS on port 5465 as open. The earlier JPEG import was documented separately because its diagnostic SMTP send ran with server identity verification disabled.
+The static review used the recorded commit. The README and release roadmap at that commit listed certificate-verified TLS on port 5465 as open. The earlier JPEG import was documented separately because its diagnostic SMTP send ran with server identity verification disabled.
 
 | File | Finding |
 | --- | --- |

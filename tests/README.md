@@ -11,6 +11,7 @@ python -m unittest discover -s tests -t . -v
 | --- | --- |
 | Runtime, receipt transitions, retry and retention | The `tests/test_*.py` suite. Network boundaries use stubs or mock transports, and the socket traffic test uses UDP loopback. |
 | Source layout and SDK boundaries | `tests.test_package_layout`, `tests.test_runtime_boundaries`, `tests.test_sdk_boundaries` and `tests.test_cli_help`. |
+| XG-23 SD reads, KCP and simulated sessions | Run the [separate offline suite](../research/xg23/README.md) with `python3 -B -m unittest discover -s research/xg23/tests -t . -v`. It needs a C compiler and runs without the camera SDK. |
 | Packaging and disposable maintenance | The development scripts in [deployment](../deploy/README.md). |
 | Disposable Proxmox LXC and systemd probes | [Debian LXC](../docs/LXC.md). |
 

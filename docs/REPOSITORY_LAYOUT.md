@@ -6,6 +6,7 @@
 | `tools/` and diagnostic root wrappers | Checkout-only camera, cloud and SMTP diagnostics. [Tool entry points](../tools/README.md) |
 | `deploy/`, `install.sh`, `update.sh`, `uninstall.sh` | Build, package, offline maintenance and unit rendering. These commands use the matching source checkout. [Deployment](../deploy/README.md) |
 | `tests/` | Isolated unittest coverage for runtime, packaging, guards and maintenance. [Test entry points](../tests/README.md) |
+| `research/xg23/` | Standalone [XG-23 offline tests](../research/xg23/README.md), synthetic fixtures and test-only sources for the [internal camera library plan](INTERNAL_CAMERA_LIBRARY.md). |
 | `config/` | Public configuration and credentials templates. Local runtime configuration belongs in the installation or private checkout. [Reference](CONFIGURATION.md) |
 | `docs/` | Current design, operation, planning and release evidence. |
 | `docs/development/` | Historical development and acceptance evidence, plus internal assignments. [Evidence index](development/TEST_EVIDENCE.md) |

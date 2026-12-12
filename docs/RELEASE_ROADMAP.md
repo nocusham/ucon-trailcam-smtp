@@ -25,11 +25,16 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 | Work | Tracking |
 | --- | --- |
 | SDK licensing and dependency verification | [#31](https://github.com/nocusham/ucon-trailcam-smtp/issues/31) |
+| [Internal camera library and staged SDK replacement](INTERNAL_CAMERA_LIBRARY.md) | [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) |
 | XG-23 and WT08 still capture and event intake | [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32) |
 | Revierwelt video-to-JPEG fallback | [#33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33) |
 | DL04 capture-mode readback | [#34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34) |
 | Optional image footer | [#35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35) |
 | Release and production decision | [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36) |
+
+## Phase D implementation decision
+
+On 2026-12-12 the owner chose an [internal camera library](INTERNAL_CAMERA_LIBRARY.md) for private DL04 use first. The [sanitized XG-23 tests](../research/xg23/README.md) run separately from the service. Keep the pinned SDK as the reference until the independent path passes DL04 comparisons, service regression and endurance testing. Phase D remains open. Any public release or bundled installation needs a separate scope and dependency decision.
 
 ## Phase A findings
 

@@ -1,9 +1,8 @@
-"""One read-only DL04 readiness check against an explicitly trusted relay."""
+"""One read-only DL04 readiness check with relay selection before binding."""
 import secrets
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass
-from ipaddress import IPv4Address
 from socket import AF_INET, SOCK_DGRAM, socket
 from time import monotonic
 
@@ -12,6 +11,7 @@ from kcp.extension import KCP
 from ..h4_compat import matches_requested_conv
 from . import _p4p as wire
 from .contracts import CameraError, Reason, Recording, SDPage, Stage, Transfer
+from .dl04_discovery import relay_address
 
 _MAX_FRAME = 2 * 1024 * 1024
 _READ_SETTINGS = struct.pack('<4I4x', 3, 0, 4, 960)
@@ -22,6 +22,7 @@ class SessionEvidence:
     """Only coarse milestones and counters. No device or session identifiers."""
     phase: str = 'initial'
     wakes: int = 0
+    relay_rank: int | None = None
     requests: int = 0
     udp_sent_bytes: int = 0
     udp_received_bytes: int = 0
@@ -37,18 +38,8 @@ class SessionEvidence:
     status_zero: bool | None = None
     close_ms: int | None = None
     conversation_echo: bool | None = None
+    binding_echo: bool | None = None
     local_closed: bool = False
-
-
-def relay_address(value: str) -> IPv4Address:
-    """Pin one operator-verified destination. Never follow UDP redirection."""
-    try:
-        ip = IPv4Address(value)
-    except ValueError:
-        raise CameraError(Stage.OPEN, Reason.INVALID) from None
-    if not ip.is_global or ip.is_multicast or ip.is_reserved:
-        raise CameraError(Stage.OPEN, Reason.INVALID)
-    return ip
 
 
 def _frames(buffer: bytearray, message: bytearray) -> Iterator[tuple[int, int, int]]:
@@ -67,8 +58,11 @@ def _frames(buffer: bytearray, message: bytearray) -> Iterator[tuple[int, int, i
 class DL04Reader:
     """Single-use Reader. Construction performs no I/O. Use through ReadSession."""
 
-    def __init__(self, uid: str, password: str, *, relay: str):
+    def __init__(self, uid: str, password: str, *, relay: str, alternatives: tuple[str, ...] = ()):
+        if len(alternatives) > 3 or len({relay, *alternatives}) != 1 + len(alternatives):
+            raise CameraError(Stage.OPEN, Reason.INVALID)
         self._peer = (str(relay_address(relay)), 20001)
+        self._alternatives = tuple((str(relay_address(ip)), 20001) for ip in alternatives)
         self._uid = wire.field(uid, 20)
         self._password = wire.field(password, 16)
         self._udp: socket | None = None
@@ -99,25 +93,42 @@ class DL04Reader:
             self.evidence.oversized_datagrams += 1
         return wire.decode(packet) if monotonic() < deadline else None
 
-    def _bind(self, conv: bytes) -> bytes:
-        assert self._udp is not None
+    def _wake(self) -> None:
         self.evidence.phase = 'wake'
         wake = wire.wake(self._uid)
         deadline = monotonic() + 4
-        acknowledged = False
-        while monotonic() < deadline and not acknowledged:
-            self._send(wake)
-            self.evidence.wakes += 1
-            until = min(deadline, monotonic() + 0.5)
-            while monotonic() < until:
-                reply = self._receive(deadline, poll_until=until)
-                if reply and wire.command(reply) == wire.WAKE_REPLY:
-                    self.evidence.wake_ack_ms = round((monotonic() - self._start) * 1000)
-                    acknowledged = True
-                    break
-        if not acknowledged:
-            raise TimeoutError
+        peers = (self._peer, *self._alternatives)
+        for rank, peer in enumerate(peers, 1):
+            if monotonic() >= deadline:
+                break
+            if self._udp is not None:
+                self._udp.close()
+                self._udp = None
+            # A fresh connected socket also discards queued replies from earlier peers.
+            self._udp = socket(AF_INET, SOCK_DGRAM)
+            self._udp.settimeout(1)
+            try:
+                self._udp.connect(peer)
+                for _ in range(8 // len(peers)):
+                    if monotonic() >= deadline:
+                        break
+                    self._send(wake)
+                    self.evidence.wakes += 1
+                    until = min(deadline, monotonic() + 0.5)
+                    while monotonic() < until:
+                        reply = self._receive(deadline, poll_until=until)
+                        if (reply and len(reply) == 68 and wire.command(reply) == wire.WAKE_REPLY
+                                and reply[36:56] == self._uid):
+                            self.evidence.wake_ack_ms = round((monotonic() - self._start) * 1000)
+                            self.evidence.relay_rank = rank
+                            return
+            except OSError:
+                if rank == len(peers):
+                    raise
+        raise TimeoutError
 
+    def _bind(self, conv: bytes) -> bytes:
+        assert self._udp is not None
         self.evidence.phase = 'binding'
         request = wire.request(self._uid, self._password, conv, self._udp.getsockname())
         deadline = monotonic() + 8
@@ -206,9 +217,7 @@ class DL04Reader:
             raise CameraError(Stage.OPEN, Reason.CLOSED)
         self._used = True
         self._start = monotonic()
-        self._udp = socket(AF_INET, SOCK_DGRAM)
-        self._udp.settimeout(1)
-        self._udp.connect(self._peer)  # Kernel filters inbound datagrams to this peer.
+        self._wake()
         self._alive = self._bind(secrets.token_bytes(4))
         self._read_settings(self._alive)
         return self._uid.rstrip(b'\0').decode('ascii')
@@ -230,7 +239,9 @@ class DL04Reader:
                 self.evidence.reply_bytes = len(reply)
                 # Record only a comparison, never the identifier or raw reply.
                 self.evidence.conversation_echo = alive[24:28] in reply[16:]
-                if len(reply) in (52, 68):
+                if len(reply) == 212:
+                    self.evidence.binding_echo = reply[60:68] == alive[20:28]
+                if len(reply) in (52, 68, 212):
                     self.evidence.status_zero = reply[16:20] == bytes(4)
                 self.evidence.close = 'reply'
                 return
@@ -249,5 +260,5 @@ class DL04Reader:
                 udp.close()
                 self.evidence.local_closed = True
                 self.evidence.close_ms = round((monotonic() - closing) * 1000)
-        # No DL04 capture establishes a session-correlated positive close yet.
+        # A correlated reply by itself does not establish server-side release.
         return False

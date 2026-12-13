@@ -1,0 +1,131 @@
+"""Synthetic directory exchange. No vendor DNS, live UID, packet capture or SDK."""
+import asyncio
+import hashlib
+import unittest
+from dataclasses import asdict
+from ipaddress import IPv4Address
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from ucon_trailcam_smtp.camera import CameraError
+from ucon_trailcam_smtp.camera import _p4p as wire
+from ucon_trailcam_smtp.camera import dl04_discovery as directory
+
+UID = 'test-device'
+FIELD = wire.field(UID, 20)
+MASTERS = tuple(f'198.51.100.{n}' for n in range(1, 7))
+RELAYS = tuple(f'192.0.2.{n}' for n in range(1, 5))
+
+
+def reply(ips=RELAYS, uid=FIELD, command=wire.DIRECTORY_REPLY):
+    body = bytearray(136)
+    body[4:24] = uid
+    for i, ip in enumerate(ips):
+        body[56 + i * 4:60 + i * 4] = IPv4Address(ip).packed
+    return wire.encode(command, bytes(body))
+
+
+class DirectoryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.report = directory.DirectoryEvidence()
+        self.sock = self.enterContext(patch.object(directory, 'socket', side_effect=lambda *_: MagicMock()))
+        self.sockets = []
+
+    async def asyncSetUp(self):
+        self.loop = asyncio.get_running_loop()
+        self.dns = self.enterContext(patch.object(self.loop, 'getaddrinfo', side_effect=self.addresses))
+        self.connect = self.enterContext(patch.object(self.loop, 'sock_connect', side_effect=self.contact))
+        self.send = self.enterContext(patch.object(self.loop, 'sock_sendall', new_callable=AsyncMock))
+        self.recv = self.enterContext(patch.object(self.loop, 'sock_recv', return_value=reply()))
+        pins = tuple(hashlib.sha256(IPv4Address(ip).packed).hexdigest() for ip in MASTERS)
+        self.enterContext(patch.object(directory, '_MASTER_PINS', pins))
+        # Allow only the test networks here. Other addresses still use the real checks.
+        self.enterContext(patch.object(IPv4Address, 'is_global',
+                                       property(lambda ip: str(ip) in MASTERS + RELAYS)))
+
+    @staticmethod
+    def addresses(name, port, **kwargs):
+        index = int(name[1]) - 1
+        return [(directory.AF_INET, directory.SOCK_DGRAM, 17, '', (MASTERS[index], 0))]
+
+    def contact(self, sock, address):
+        self.sockets.append((sock, address))
+
+    def test_strict_envelope_uid_and_order(self):
+        packet = reply()
+        plain = wire.decode(packet)
+        self.assertEqual(directory.candidates(packet, FIELD), RELAYS)
+        self.assertEqual(directory.candidates(plain, FIELD), RELAYS)
+        self.assertEqual(directory.candidates(reply([RELAYS[1], RELAYS[1], RELAYS[0]]), FIELD),
+                         (RELAYS[1], RELAYS[0]))
+        for bad in (b'', packet[:-1], packet + bytes(1), plain[:4] + bytes(2) + plain[6:],
+                    reply(uid=b'x' * 20), reply(command=wire.WAKE_REPLY), reply([]),
+                    reply([RELAYS[0], '127.0.0.1']), reply(['10.0.0.1']), reply(['224.1.1.1'])):
+            self.assertEqual(directory.candidates(bad, FIELD), ())
+
+    async def test_six_connected_queries_one_vote_per_peer_and_no_disclosure(self):
+        self.assertEqual(await directory.discover_relays(UID, self.report, reference=RELAYS[0]), RELAYS)
+        self.assertEqual([x[1] for x in self.sockets], [(host, 10240) for host in MASTERS])
+        self.assertEqual(self.send.await_count, 6)
+        for call in self.send.await_args_list:
+            packet = wire.decode(call.args[1])
+            self.assertEqual(len(packet), 60)
+            self.assertEqual(wire.command(packet), 0x00281051)
+            self.assertEqual(packet[16:], bytes(4) + FIELD + bytes(20))
+        self.assertEqual((self.report.agreeing, self.report.candidates, self.report.reference_rank), (6, 4, 1))
+        for value in (UID, *MASTERS, *RELAYS):
+            self.assertNotIn(value, str(asdict(self.report)))
+
+    async def test_unreviewed_dns_changes_never_receive_a_uid(self):
+        self.dns.side_effect = lambda *a, **k: self.addresses('m1', None)
+        self.assertEqual(await directory.discover_relays(UID, self.report), ())
+        self.assertEqual(self.report.masters, 1)
+        self.sock.assert_not_called()
+
+    async def test_failed_dns_does_not_use_static_relays(self):
+        self.dns.side_effect = OSError('private resolver text')
+        self.assertEqual(await directory.discover_relays(UID, self.report), ())
+        self.assertEqual(self.report.masters, 0)
+        self.sock.assert_not_called()
+
+    async def test_invalid_uid_stops_before_dns(self):
+        with self.assertRaises(CameraError):
+            await directory.discover_relays('x' * 21, self.report)
+        self.dns.assert_not_called()
+
+    async def test_bad_reply_before_current_one_and_context_cleanup(self):
+        ctx = MagicMock()
+        self.sock.side_effect = None
+        self.sock.return_value = ctx
+        self.recv.side_effect = [reply(command=0x00828006), reply(uid=bytes(20)), reply()]
+        self.assertEqual(await directory._query(MASTERS[0], b'query', FIELD, self.report), RELAYS)
+        self.assertEqual(self.report.rejected, 2)
+        ctx.__exit__.assert_called_once()
+
+    async def test_noise_and_silence_remain_bounded(self):
+        self.recv.return_value = b'bad'
+        self.assertEqual(await directory._query(MASTERS[0], b'query', FIELD, self.report), ())
+        self.assertEqual(self.recv.await_count, 4)
+        self.recv.side_effect = TimeoutError
+        self.assertEqual(await directory.discover_relays(UID, self.report), ())
+        self.assertEqual(self.report.replies, 0)
+
+    async def test_directory_error_does_not_remove_other_votes(self):
+        self.recv.side_effect = [OSError(), TimeoutError(), reply(), reply(), reply(), reply()]
+        self.assertEqual(await directory.discover_relays(UID, self.report), RELAYS)
+        self.assertEqual(self.report.agreeing, 4)
+
+    def test_no_quorum_or_split_order_cannot_select_a_peer(self):
+        other = tuple(reversed(RELAYS))
+        for replies in ([], [RELAYS] * 2, [RELAYS, other] * 3, [RELAYS] * 2 + [other] + [()] * 3):
+            report = directory.DirectoryEvidence()
+            self.assertEqual(directory.agree(replies, report, reference=RELAYS[0]), ())
+            self.assertEqual(report.eligible, 0)
+            self.assertIsNone(report.reference_rank)
+
+    def test_reference_cannot_change_the_selected_order(self):
+        minority = ('192.0.2.20',)
+        replies = [minority, RELAYS, RELAYS, RELAYS, minority]
+        self.assertEqual(directory.agree(replies, self.report, reference=minority[0]), RELAYS)
+        self.assertEqual(self.report.agreeing, 3)
+        self.assertTrue(self.report.reference_seen)
+        self.assertIsNone(self.report.reference_rank)

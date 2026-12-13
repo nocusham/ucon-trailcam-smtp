@@ -124,6 +124,36 @@ class FieldTests(unittest.TestCase):
         self.assertEqual(self.run_dir.stat().st_mode & 0o777, 0o700)
         self.assertTrue(all(f.stat().st_mode & 0o777 == 0o600 for f in self.run_dir.iterdir()))
 
+    def test_comparison_requires_first_choice_and_cannot_redirect_even_on_reconnect(self):
+        self.options.append('--compare-relays')
+
+        async def directory(uid, report, *, reference):
+            self.assertEqual((uid, reference), (UID, PRIVATE['DL04_RELAY_IPV4']))
+            report.replies = report.agreeing = 3
+            report.eligible = 2
+            report.reference_rank = 1 if self.udp.call_count == 0 else 2
+            pair = reference, '192.0.2.88'
+            return pair if report.reference_rank == 1 else pair[::-1]
+
+        with patch.object(probe, 'discover_relays', directory):
+            self.assertEqual(self.invoke(['start', 'skip', '', '', '']), 1)
+        self.assertEqual(self.udp.call_count, 1)
+        self.assertEqual(self.requests.count('/api/v3/login'), 1)
+        first, second = self.read()['sessions']
+        self.assertEqual(first['directory']['reference_rank'], 1)
+        self.assertEqual(second['directory']['reference_rank'], 2)
+        self.assertIsNone(second['session'])
+        self.assertEqual(second['error_reason'], 'identity_mismatch')
+        self.assertNotIn('192.0.2.', self.output + json.dumps(self.read('timeline.private.json')))
+
+    def test_comparison_requires_a_reference_and_excludes_all_offline_modes(self):
+        self.file.write_text(''.join(f'{k}={v}\n' for k, v in PRIVATE.items() if k != 'DL04_RELAY_IPV4'))
+        self.assertEqual(self.invoke([], self.options + ['--compare-relays']), 1)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            field.main(['--rehearse', '--compare-relays'])
+        self.assertFalse(self.requests)
+        self.udp.assert_not_called()
+
     def test_unknown_trigger_and_second_pass_without_clock_or_notification(self):
         replies = ['start', '', '', 'again', '', '', '', '', 'now', '', '']
         self.assertEqual(self.invoke(replies), 2, self.output)

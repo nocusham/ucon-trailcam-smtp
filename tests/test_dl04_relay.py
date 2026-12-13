@@ -84,13 +84,13 @@ class MemoryRelay:
         if kind == self.fault:
             raise OSError('private transport detail')
         if kind == 0x00241201 and self.respond_wake:
-            self.queue.append(wire.encode(0x00421202, bytes(4)))
+            self.queue.append(wire.encode(0x00421202, bytes(20) + plain[20:40] + bytes(12)))
         elif kind == 0x00241205:
             conv = plain[88:92]
             self.queue.append(wire.encode(0x00421206, bytes(452)))
             self.queue.append(wire.encode(0x00421406, bytes(8) + b'late' + bytes(8)))
             if self.respond_alive:
-                body = bytes(8) + conv + bytes(8)
+                body = bytes(4) + b'peer' + conv + bytes(8)
                 self.queue.append(wire.encode(0x00421406, body, tag=b'TG', route=b'RT'))
         elif kind == 0x00241405 and self.server is None:
             self.server = KCP(int.from_bytes(plain[24:28], 'little', signed=True),
@@ -153,7 +153,8 @@ class DL04RelayTests(unittest.TestCase):
         self.assertEqual(binding[6:8], b'RT')
         self.assertTrue(all(p[12:14] == b'TG' for p in self.peer.sent_for(0x00241409)))
         logout, = self.peer.sent_for(0x00241207)
-        self.assertEqual(logout[24:28], CONV)
+        self.assertEqual(logout[24:28], bytes(4))
+        self.assertEqual(logout[76:84], b'peer' + CONV)
         self.assertEqual(len(logout), 100)
         self.assertEqual(self.reader.evidence.reply_bytes, 52)
         self.assertTrue(self.reader.evidence.status_zero)
@@ -166,6 +167,14 @@ class DL04RelayTests(unittest.TestCase):
         self.assertEqual(self.clock.now, 14)
         self.assertTrue(all(wire.command(p) == 0x00241201 for p in self.peer.sent))
         self.assertEqual(self.reader.evidence.close, 'not_bound')
+
+    def test_unrelated_or_short_wake_ack_never_releases_credentials(self):
+        self.peer.respond_wake = False
+        self.peer.queue.append(wire.encode(0x00421202, bytes(4)))
+        self.peer.queue.append(wire.encode(0x00421202, bytes(20) + wire.field('different', 20) + bytes(12)))
+        self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.assertFalse(self.peer.sent_for(0x00241205))
+        self.assertIsNone(self.reader.evidence.relay_rank)
 
     def test_wrong_conversation_and_large_candidate_cannot_bind(self):
         self.peer.respond_alive = False
@@ -256,6 +265,41 @@ class DL04RelayTests(unittest.TestCase):
         self.peer.after = []
         self.attempt(Stage.OPEN, Reason.TIMEOUT)
         self.assertEqual(len(self.peer.controls), 1)
+
+    def test_only_the_acknowledging_peer_gets_a_credential_request(self):
+        other = MemoryRelay(self.clock)
+        self.udp.side_effect = [self.peer, other]
+        self.peer.respond_wake = False
+        with patch.object(IPv4Address, 'is_global', True):
+            self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS, alternatives=('192.0.2.33',))
+        with self.assertRaises(CameraError) as caught, ReadSession(self.device):
+            self.assertEqual(self.reader.evidence.phase, 'ready')
+        self.assertEqual(caught.exception.reason, Reason.UNCONFIRMED)
+        self.assertEqual(self.reader.evidence.relay_rank, 2)
+        self.assertEqual(self.reader.evidence.wakes, 5)
+        self.assertFalse(self.peer.sent_for(0x00241205))
+        self.assertEqual(len(other.sent_for(0x00241205)), 1)
+        self.assertEqual((self.peer.closed, other.closed), (1, 1))
+
+    def test_no_peer_change_after_a_credential_request(self):
+        with patch.object(IPv4Address, 'is_global', True):
+            self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS, alternatives=('192.0.2.33',))
+        self.peer.respond_alive = False
+        self.attempt(Stage.OPEN, Reason.TIMEOUT)
+        self.udp.assert_called_once()
+
+    def test_correlated_close_is_evidence_but_still_unconfirmed(self):
+        self.peer.logout = bytes(44) + b'peer' + CONV + bytes(144)
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertTrue(self.reader.evidence.binding_echo)
+        self.assertTrue(self.reader.evidence.status_zero)
+        self.assertEqual(self.reader.evidence.reply_bytes, 212)
+
+    def test_conversation_alone_is_insufficient_for_close_correlation(self):
+        self.peer.logout = bytes(44) + b'else' + CONV + bytes(144)
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertTrue(self.reader.evidence.conversation_echo)
+        self.assertFalse(self.reader.evidence.binding_echo)
 
     def test_long_close_reply_is_not_proof_of_release(self):
         self.peer.logout = b'\x01' + bytes(51)

@@ -193,7 +193,18 @@ class Guide:
                 attempt = await self.probe.once()
                 self.readings()
             self.log.session(attempt, start, self.log.now())
+            if attempt.directory is not None:
+                report = attempt.directory
+                print(f'Directory replies agreeing: {report.agreeing}/{report.replies}. '
+                      f'Eligible relays: {report.eligible}.')
+                if self.probe.compare_relays:
+                    print('First choice matches the private reference.' if report.reference_rank == 1
+                          else 'No first-choice match. No relay contacted for this attempt.')
+            if attempt.session and attempt.session.binding_echo is not None:
+                print(f'Logout reply echoed the session binding: {attempt.session.binding_echo}.')
             if not attempt.can_reconnect:
+                if attempt.error_reason:
+                    print(f'Check stopped at {attempt.error_stage} ({attempt.error_reason}).')
                 if attempt.error_reason in (Reason.EXPIRED, Reason.LOGIN_BLOCKED):
                     self.log.data['cloud_error'] = attempt.error_reason.value
                 print('Readiness or local cleanup failed. No further camera session will start.')
@@ -208,8 +219,14 @@ class Guide:
         print('Use a private scene. Close Ucon and UBox on all devices for this account.')
         print('Pause all account workers, scheduled jobs and scripts, even for other cameras.')
         print('A login may invalidate another device. Do not check the app until this process exits.')
-        print('Check the host clock and relay address. Keep the camera powered until the OFF step.')
+        print('Check the host clock. Keep the camera powered until the OFF step.')
         if not self.demo:
+            if self.probe.compare_relays:
+                print('Compare automatic selection with the private reference before each wake.')
+            elif self.probe.reference is None:
+                print('Automatic relay selection. The vendor directory receives the selected camera UID.')
+            else:
+                print('Use the explicit private relay override. Directory lookup is disabled.')
             print(f'This run reads Ucon events and can wake the camera twice, {self.idle} s apart.')
             print('Data and battery use are possible. Type q at any question to stop.')
             ask('Type START once this is the only client on the account and all checks are complete.', 'start')
@@ -341,7 +358,7 @@ def field(args) -> int:
     if args.live:
         from .dl04_session import SessionProbe
 
-        probe = SessionProbe(read_secret_values({}, path=args.secrets_file))
+        probe = SessionProbe(read_secret_values({}, path=args.secrets_file), compare_relays=args.compare_relays)
     if args.output:
         directory = args.output.resolve()
         if directory.is_relative_to(Path(__file__).resolve().parents[1]):
@@ -388,9 +405,13 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument('--app-only', choices=['ucon', 'ubox'], help='Guide a separate manual PCAPdroid observation.')
     mode.add_argument('--capture', type=Path, metavar='RUN', help='Compare local packet metadata to app windows.')
     parser.add_argument('--secrets-file', type=Path, help='Private DL04 configuration for --live only.')
+    parser.add_argument('--compare-relays', action='store_true',
+                        help='With --live, require automatic first choice to match the private relay override.')
     parser.add_argument('--output', type=Path, help='New private directory outside the checkout. Default under home.')
     parser.add_argument('--reconnect-after', type=int, default=300, metavar='SECONDS')
     args = parser.parse_args(argv)
+    if args.compare_relays and not args.live:
+        parser.error('--compare-relays requires --live')
     if (args.live != bool(args.secrets_file) or ((args.card or args.capture or args.app_after) and args.output)
             or args.reconnect_after <= 0):
         parser.error('Use --secrets-file only and always with --live. Choose a positive idle interval.')

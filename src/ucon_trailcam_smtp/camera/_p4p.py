@@ -41,6 +41,7 @@ from .contracts import CameraError, Reason, Stage
 
 MAGIC = b'\x07\x18\x10\x00'
 MAX_PACKET = 1516
+DIRECTORY_REPLY = 0x00821052
 WAKE_REPLY = 0x00421202
 RELAY_DATA = 0x0042140A
 CLOSE_REPLY = 0x00421208
@@ -109,6 +110,10 @@ def field(value: str, width: int) -> bytes:
     return value.encode('ascii').ljust(width, b'\0')
 
 
+def directory_query(uid: str) -> bytes:
+    return encode(0x00281051, struct.pack('<4x20s20x', field(uid, 20)))
+
+
 def wake(uid: bytes) -> bytes:
     return encode(0x00241201, struct.pack('<I20s20x', 0x101, uid))
 
@@ -132,7 +137,8 @@ def bind(alive: bytes) -> bytes:
 
 
 def logout(alive: bytes) -> bytes:
-    body = struct.pack('<B7x4s48xHH20x', 1, alive[24:28], 1, 1)
+    # DL04 native close copies the complete binding pair, including the conversation.
+    body = struct.pack('<B59x8s16x', 1, alive[20:28])
     return encode(0x00241207, body, tag=alive[12:14], route=alive[6:8])
 
 

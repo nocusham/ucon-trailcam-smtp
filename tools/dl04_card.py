@@ -68,7 +68,7 @@ def _kind(path: Path) -> str | None:
     return None
 
 
-def _inventory(root: Path, skipped: Counter, data: dict, zone: ZoneInfo):
+def _inventory(root: Path, skipped: Counter, data: dict, zone: ZoneInfo, *, index_only: bool = False):
     device = root.stat().st_dev
     budget = _BUDGET
     visited = 0
@@ -81,6 +81,10 @@ def _inventory(root: Path, skipped: Counter, data: dict, zone: ZoneInfo):
     for folder, dirs, names, fd in os.fwalk(root, follow_symlinks=False, onerror=inaccessible):
         dirs.sort(reverse=True)
         for name in list(dirs):
+            visited += 1
+            if visited > _MAX_FILES:
+                skipped['file_limit'] += 1
+                return
             entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if not stat.S_ISDIR(entry.st_mode) or entry.st_dev != device:
                 dirs.remove(name)
@@ -91,6 +95,8 @@ def _inventory(root: Path, skipped: Counter, data: dict, zone: ZoneInfo):
             if visited > _MAX_FILES:
                 skipped['file_limit'] += 1
                 return
+            if index_only and name.lower() not in _INDEX_NAMES:
+                continue
             path = Path(folder, name)
             kind = _kind(path)
             if not kind:
@@ -164,7 +170,7 @@ def _database(payload: bytes, sidecars: bool, targets: set[int]) -> dict:
     return result
 
 
-def _index(payload: bytes, data: dict) -> dict | None:
+def _index_rows(payload: bytes) -> list[tuple[int, int, int, int]] | None:
     """Accept only the observed linear, zero-padded layout. Index seconds are UTC."""
     if len(payload) != 512 * 1024:
         return None
@@ -172,16 +178,50 @@ def _index(payload: bytes, data: dict) -> dict | None:
     limit = 12 + count * 12
     if start or not count or end != count or limit > len(payload) or any(payload[limit:]):
         return None
-    photos: Counter[str] = Counter()
+    rows = []
     previous = 0
     for stamp, ms, length, _, event, flag in struct.iter_unpack('<IHHHBB', payload[12:limit]):
         if not stamp or stamp < previous or ms >= 1000:
             return None
         previous = stamp
+        rows.append((stamp, length, event, flag))
+    return rows
+
+
+def _index(payload: bytes, data: dict) -> dict | None:
+    rows = _index_rows(payload)
+    if rows is None:
+        return None
+    photos: Counter[str] = Counter()
+    for stamp, length, event, flag in rows:
         if length == 65535 and flag == 1 and event in (3, 4):
             kind = 'pir' if event == 4 else 'network'
             photos[f'{window_for(stamp, data)}_{kind}'] += 1
-    return {'records': count, 'still_by_window': dict(photos), 'other_records': count - sum(photos.values())}
+    return {'records': len(rows), 'still_by_window': dict(photos),
+            'other_records': len(rows) - sum(photos.values())}
+
+
+def index_records(source: Path) -> list[tuple[int, int, int, int]]:
+    """Read both index copies without opening photos or logs. Keep every recording type."""
+    root = source.resolve(strict=True)
+    if (source.is_symlink() or not root.is_dir() or root in (Path('/'), Path.home())
+            or root.is_relative_to(Path(__file__).resolve().parents[1])):
+        raise ValueError
+    skipped: Counter[str] = Counter()
+    copies: dict[Path, bytes] = {}
+    for path, _, payload in _inventory(root, skipped, {'windows': [], 'photos': []},
+                                        ZoneInfo('UTC'), index_only=True):
+        if len(copies) >= 2 or any(os.path.lexists(path.with_name(path.name + suffix))
+                                   for suffix in ('-wal', '-shm', '-journal')):
+            raise ValueError
+        copies[path] = payload
+    if skipped or {p.name.lower() for p in copies} != _INDEX_NAMES or len({p.parent for p in copies}) != 1:
+        raise ValueError
+    first, second = copies.values()
+    rows = _index_rows(first) if first == second else None
+    if rows is None:
+        raise ValueError
+    return rows
 
 
 def _index_pair(databases: list[dict]) -> dict:

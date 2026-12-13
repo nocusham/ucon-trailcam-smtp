@@ -374,10 +374,12 @@ class DL04RelayTests(unittest.TestCase):
     def test_mismatch_and_unavailable_media_operations_never_send_controls(self):
         self.device = Device('another', lambda: self.reader)
         self.attempt(Stage.OPEN, Reason.IDENTITY)
-        for action in (lambda: self.reader.pages(1, 2), lambda: self.reader.original(None)):
-            with self.assertRaises(CameraError) as caught:
-                action()
-            self.assertEqual(caught.exception.reason, Reason.UNAVAILABLE)
+        with self.assertRaises(CameraError) as caught:
+            self.reader.pages(1, 2)
+        self.assertEqual(caught.exception.reason, Reason.CLOSED)
+        with self.assertRaises(CameraError) as caught:
+            self.reader.original(None)
+        self.assertEqual(caught.exception.reason, Reason.UNAVAILABLE)
         self.assertEqual(len(self.peer.controls), 1)
 
     def test_packet_length_and_segment_validation(self):

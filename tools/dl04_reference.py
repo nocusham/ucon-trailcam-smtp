@@ -1,5 +1,6 @@
 """Checkout-only reference. Run the existing SDK list path over a verified DL04 binding."""
 import struct
+from collections.abc import Iterator
 from importlib.metadata import version
 from time import monotonic
 
@@ -20,13 +21,14 @@ def check_version() -> None:
 
 class _Reference(DiagnosticRelay):
     """Use the service's RDT and SDK parsers, without SDK discovery or fallback."""
-    def __init__(self):
+    def __init__(self) -> None:
         # The socket is already bound. The SDK needs no credentials at this stage.
         super().__init__('', '')
         self.started = monotonic()
         self.pages = ListEvidence()
         self.write_failed = False
         self.rows_seen = 0
+        self._pending: list[bytes] = []
 
     def _clock(self):
         return int((monotonic() - self.started) * 1000)
@@ -37,20 +39,55 @@ class _Reference(DiagnosticRelay):
                 raise CameraError(Stage.LIST, Reason.FAILED)
             if kind == 961 and len(body) != 368:
                 raise CameraError(Stage.LIST, Reason.INVALID)
-            if kind == 257:
-                if self.phase != 'SD query' or len(body) < 12 or body[:4] != bytes(4):
-                    raise CameraError(Stage.LIST, Reason.INVALID)
-                count, total = struct.unpack_from('<BH', body, 7)
-                if count > total or len(body) != 12 + count * 8:
-                    raise CameraError(Stage.LIST, Reason.INVALID)
-                if self.pages.total is not None and total != self.pages.total:
-                    raise CameraError(Stage.LIST, Reason.INCOMPLETE)
-                self.pages.total = total
-                self.pages.pages += 1
-                self.rows_seen += count
-                if self.pages.pages > 1024 or (total and not count):
-                    raise CameraError(Stage.LIST, Reason.INCOMPLETE)
-            yield kind, body
+            if kind != 257:
+                yield kind, body
+                continue
+            for response in self._sdk_pages(body):
+                yield kind, response
+
+    def _sdk_pages(self, body: bytes) -> Iterator[bytes]:
+        """Adapt only the missing total for the staged SDK reader, never the record bytes."""
+        if self.phase != 'SD query' or len(body) < 12 or body[:4] != bytes(4):
+            raise CameraError(Stage.LIST, Reason.INVALID)
+        tag, flag, count, total = struct.unpack_from('<BBBH', body, 5)
+        if len(body) != 12 + count * 8:
+            raise CameraError(Stage.LIST, Reason.INVALID)
+        stats = self.pages
+        if stats.total is not None and total != stats.total:
+            raise CameraError(Stage.LIST, Reason.INCOMPLETE)
+        stats.pages += 1
+        self.rows_seen += count
+        if stats.pages > 1024 or (total and not count):
+            raise CameraError(Stage.LIST, Reason.INCOMPLETE)
+        continuation = count > 0 and total == 0
+        if continuation or stats.deferred_pages:
+            stats.zero_based_order = stats.zero_based_order is not False and tag == stats.pages - 1
+        if continuation:
+            if count != 126 or flag or body[4] or any(body[10:12]):
+                raise CameraError(Stage.LIST, Reason.INVALID)
+            self._pending.append(body)
+            stats.deferred_pages += 1
+            return
+        if count > total:
+            raise CameraError(Stage.LIST, Reason.INVALID)
+        stats.total = total
+        if stats.deferred_pages:
+            if (flag != 1 or total <= 126 or not 1 <= count <= 126 or body[4] or any(body[10:12])):
+                raise CameraError(Stage.LIST, Reason.INVALID)
+            stats.final_rows = count
+        if self._pending:
+            # The staged reader stops at the first complete total. Require the final
+            # page to contribute to that total before passing buffered copies to it.
+            keys = {row for part in self._pending for row in struct.iter_unpack('<IHBB', part[12:])}
+            if len(keys) >= total:
+                raise CameraError(Stage.LIST, Reason.INVALID)
+            keys.update(struct.iter_unpack('<IHBB', body[12:]))
+            if len(keys) != total:
+                raise CameraError(Stage.LIST, Reason.INCOMPLETE if len(keys) < total else Reason.INVALID)
+            for part in self._pending:
+                yield part[:8] + body[8:10] + part[10:]
+            self._pending.clear()
+        yield body
 
 
 class ReferenceReader(DL04Reader):
@@ -118,6 +155,7 @@ class ReferenceReader(DL04Reader):
 
     def close(self) -> bool:
         if self._reference is not None:
+            self._reference._pending.clear()
             self._reference.kcp = None
             self._reference.sock = None
             self._reference = None

@@ -201,8 +201,8 @@ def _index(payload: bytes, data: dict) -> dict | None:
             'other_records': len(rows) - sum(photos.values())}
 
 
-def index_stills(source: Path) -> list[tuple[int, int, int, int]]:
-    """Check a private snapshot without opening photos or logs. Compare only observed still types."""
+def index_records(source: Path) -> list[tuple[int, int, int, int]]:
+    """Read both index copies without opening photos or logs. Keep every recording type."""
     root = source.resolve(strict=True)
     if (source.is_symlink() or not root.is_dir() or root in (Path('/'), Path.home())
             or root.is_relative_to(Path(__file__).resolve().parents[1])):
@@ -221,7 +221,7 @@ def index_stills(source: Path) -> list[tuple[int, int, int, int]]:
     rows = _index_rows(first) if first == second else None
     if rows is None:
         raise ValueError
-    return [row for row in rows if row[1] == 65535 and row[2] in (3, 4) and row[3] == 1]
+    return rows
 
 
 def _index_pair(databases: list[dict]) -> dict:

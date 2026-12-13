@@ -38,6 +38,19 @@ def page(total, *rows):
     return struct.pack('<4I', 4, 0, len(body), 257) + body
 
 
+def split_page(tag, total, *rows, flag=None):
+    """Synthetic native header. Change only the two page fields for this layout."""
+    packet = bytearray(page(total, *rows))
+    packet[21] = tag
+    packet[22] = int(total != 0) if flag is None else flag
+    return bytes(packet)
+
+
+def split_list(rows):
+    return [split_page(i // 126, len(rows) if i + 126 >= len(rows) else 0, *rows[i:i + 126])
+            for i in range(0, len(rows), 126)]
+
+
 class ListRelay(MemoryRelay):
     def __init__(self, clock):
         super().__init__(clock)
@@ -117,6 +130,77 @@ class PageTests(unittest.TestCase):
         self.assertEqual((larger['count'], larger['total']), (1, 257))
         self.assertNotIn(str(T), repr(rejected))
 
+    def test_deferred_total_never_escapes_in_a_completed_page(self):
+        rows = [(T, i, 3, 1) for i in range(265)]
+        first, middle, last = split_list(rows)
+        stats = sd.ListEvidence()
+        inventory = sd.Inventory(T, T + 10, stats)
+        self.assertIsNone(sd.decode_page(first[16:]).total)
+        for packet in (first, middle):
+            inventory.add(packet[16:])
+            self.assertIsNone(stats.total)
+            self.assertFalse(inventory.complete)
+            with self.assertRaises(CameraError) as err:
+                inventory.finish()
+            self.assertEqual(err.exception.reason, Reason.INCOMPLETE)
+        inventory.add(last[16:])
+        self.assertTrue(inventory.complete)
+        self.assertEqual([p.total for p in inventory.finish()], [265, 265, 265])
+        self.assertEqual([r.key for p in inventory.finish() for r in p.records], rows)
+        self.assertEqual((stats.pages, stats.deferred_pages, stats.final_rows), (3, 2, 13))
+        self.assertTrue(stats.zero_based_order)
+
+    def test_only_observed_full_page_can_defer_total(self):
+        rows = [(T, i, 3, 1) for i in range(127)]
+        first = split_page(0, 0, *rows[:126])[16:]
+        for packet in (split_page(0, 0, *rows[:125]), split_page(0, 0, *rows),
+                       split_page(0, 0, *rows[:126], flag=1)):
+            with self.assertRaises(CameraError):
+                sd.decode_page(packet[16:])
+        for index in (0, 4, 10, 11):
+            with self.assertRaises(CameraError):
+                sd.decode_page(first[:index] + b'\x01' + first[index + 1:])
+
+    def test_deferred_pages_require_a_consistent_final_marker_and_coverage(self):
+        rows = [(T, i, 3, 1) for i in range(126)]
+        for final, check in (
+                (page(0), 'invalid_final_page'), (split_page(1, 126, PIR), 'invalid_final_page'),
+                (split_page(1, 127, PIR, flag=0), 'invalid_final_page'),
+                (split_page(1, 128, PIR), 'missing_records_at_end'),
+                (split_page(1, 127, PIR, WAKE), 'excess_distinct_records')):
+            stats = sd.ListEvidence()
+            inventory = sd.Inventory(T, T + 10, stats)
+            inventory.add(split_page(0, 0, *rows)[16:])
+            with self.assertRaises(CameraError):
+                inventory.add(final[16:])
+            self.assertEqual(stats.rejection.check, check)
+            self.assertFalse(inventory.complete)
+
+    def test_terminal_total_cannot_hide_a_repeated_final_page(self):
+        rows = [(T, i, 3, 1) for i in range(252)]
+        stats = sd.ListEvidence()
+        inventory = sd.Inventory(T, T + 10, stats)
+        inventory.add(split_page(0, 0, *rows[:126])[16:])
+        inventory.add(split_page(1, 0, *rows[126:])[16:])
+        with self.assertRaises(CameraError):
+            inventory.add(split_page(2, 252, rows[-1])[16:])
+        self.assertEqual(stats.rejection.check, 'no_new_final_records')
+        self.assertFalse(inventory.complete)
+
+    def test_deferred_duplicates_cannot_inflate_coverage_or_restart_after_a_total(self):
+        rows = [(T, i, 3, 1) for i in range(127)]
+        first, last = split_list(rows)
+        stats = sd.ListEvidence()
+        inventory = sd.Inventory(T, T + 10, stats)
+        for packet in (first, first, last, last):
+            inventory.add(packet[16:])
+        self.assertTrue(inventory.complete)
+        self.assertEqual((stats.unique, stats.duplicates), (127, 127))
+        self.assertFalse(stats.zero_based_order)
+        with self.assertRaises(CameraError):
+            inventory.add(first[16:])
+        self.assertFalse(inventory.complete)
+
     def test_explicit_empty_is_distinct_from_no_reply(self):
         inventory = sd.Inventory(T, T + 1, sd.ListEvidence())
         with self.assertRaises(CameraError) as caught:
@@ -179,6 +263,19 @@ class InventoryTests(unittest.TestCase):
                                               sd.list_request(T, T + 10), sd.SETTINGS])
         self.assertEqual(self.reader.evidence.listing, sd.ListEvidence(3, 4, 4, 3))
         self.assertTrue(self.reader.evidence.list_acked)
+
+    def test_split_list_reassembled_across_message_boundaries(self):
+        rows = [(T, n, 3, 1) for n in range(265)]
+        first, middle, last = split_list(rows)
+        self.peer.pages = [first[:28], first[28:] + middle[:13], middle[13:] + SETTINGS + last]
+        self.assertEqual([r.key for r in self.run_list()], rows)
+        self.assertEqual(self.reader.evidence.listing.unique, 265)
+
+    def test_missing_final_response_times_out_as_incomplete(self):
+        self.peer.pages = [split_page(0, 0, *[(T, n, 3, 1) for n in range(126)])]
+        self.run_list(Reason.INCOMPLETE)
+        self.assertIsNone(self.reader.evidence.listing.total)
+        self.assertEqual(self.reader.evidence.listing.unique, 126)
 
     def test_one_large_page_crosses_kcp_segments(self):
         rows = [(T, n, 3, 1) for n in range(255)]

@@ -1,7 +1,7 @@
 """Exercise the pinned service list implementation in its own synthetic sessions."""
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools import dl04_reference as sdk
 from ucon_trailcam_smtp import h4_receive
@@ -9,7 +9,7 @@ from ucon_trailcam_smtp.camera import dl04_sd as sd
 from ucon_trailcam_smtp.sdk_sdcard import build_list_event, parse_event_record
 
 from .test_dl04_inventory import InventoryFixture
-from .test_dl04_sd import PIR, WAKE, T, page
+from .test_dl04_sd import PIR, WAKE, T, page, split_list, split_page
 
 
 class SDKInventoryChecks(InventoryFixture, unittest.TestCase):
@@ -65,6 +65,83 @@ class SDKInventoryChecks(InventoryFixture, unittest.TestCase):
         self.assertEqual((counts['before_begin'], counts['at_begin'], counts['at_end']), (1, 1, 1))
         self.assertEqual(self.first.controls, self.second.controls)
         self.assertIn(sd.list_request(T - 255, T + 11), self.first.controls)
+
+    def test_deferred_total_pair_with_stills_other_records_and_an_excluded_edge(self):
+        # Invented seconds and lengths. Keep the two edge stills and vary the other types.
+        rows = [(T - 263 + n, 20 + n if 130 <= n < 138 else 65535, 4, 1) for n in range(264)]
+        rows.append((T + 10, 65535, 3, 1))
+        options = ['--page-check', '--sd-copy', str(self.card(*rows))]
+        before, = self.invoke(options, expected=0)
+        self.assertEqual((before['card_stills'], before['card_records'], before['card_padded']),
+                         (256, 264, 265))
+        self.first.pages = split_list(rows)
+        self.second.pages = split_list(rows)
+        first, second, result = self.invoke(options + ['--live'])
+        self.assertTrue(result['comparison']['equal'])
+        self.assertEqual(first['inventory'], second['inventory'])
+        self.assertEqual(self.first.controls, self.second.controls)
+        for result in (first, second):
+            stats = result['attempt']['session']['listing']
+            self.assertEqual((stats['total'], stats['unique'], stats['pages']), (265, 265, 3))
+            self.assertEqual((stats['deferred_pages'], stats['final_rows']), (2, 13))
+            self.assertTrue(stats['zero_based_order'])
+            self.assertEqual(stats.get('total_adapter', False), result is second)
+            report = result['inventory']
+            self.assertEqual((report['at_begin'], report['at_end'], report['selected']), (1, 1, 264))
+            self.assertTrue(report['card_stills_equal'])
+            self.assertTrue(report['card_records_equal'])
+            self.assertTrue(report['card_padded_equal'])
+            self.assertEqual((report['card_only'], report['reader_only']), (0, 0))
+
+    def test_unadapted_staged_reader_rejects_the_first_deferred_page(self):
+        rows = [(T, n, 3, 1) for n in range(127)]
+        pages = [(257, packet[16:]) for packet in split_list(rows)]
+        stream = SimpleNamespace(send_ioctrl_batch=Mock(), send_avctrl=Mock(),
+                                 poll_ioctrl=Mock(side_effect=[[(961, bytes(368))], [], [], pages]))
+        with self.assertRaisesRegex(ValueError, 'Invalid SD record total'):
+            sdk.list_events_staged(stream, T, T + 10, flow='app', wait_live=False)
+
+    def test_reference_buffers_until_final_and_preserves_every_record_byte(self):
+        rows = [(T, n, 132, 7) for n in range(252)]
+        first, last = (packet[16:] for packet in split_list(rows))
+        ref = sdk._Reference()
+        ref.phase = 'SD query'
+        self.assertEqual(list(ref._sdk_pages(first)), [])
+        self.assertIsNone(ref.pages.total)
+        adapted, final = ref._sdk_pages(last)
+        self.assertEqual(adapted[:8] + adapted[10:], first[:8] + first[10:])
+        self.assertEqual(first[8:10], bytes(2))
+        self.assertEqual(adapted[8:10], last[8:10])
+        self.assertEqual(final, last)
+        self.assertFalse(ref._pending)
+
+    def test_reference_timeout_before_final_cannot_match(self):
+        self.second.pages = [split_page(0, 0, *[(T, n, 3, 1) for n in range(126)])]
+        _, second = self.invoke(['--live'], expected=1)
+        self.assertEqual(second['attempt']['error_reason'], 'incomplete')
+        self.assertIsNone(second['attempt']['session']['listing']['total'])
+        self.assertNotIn('inventory', second)
+
+    def test_reference_refuses_bad_terminal_or_missing_page(self):
+        rows = [(T, n, 3, 1) for n in range(126)]
+        for bad in (split_page(1, 127, PIR, flag=0), split_page(2, 253, PIR),
+                    split_page(1, 127, PIR, WAKE), split_page(1, 126, PIR)):
+            ref = sdk._Reference()
+            ref.phase = 'SD query'
+            self.assertEqual(list(ref._sdk_pages(split_page(0, 0, *rows)[16:])), [])
+            with self.assertRaises(sdk.CameraError):
+                list(ref._sdk_pages(bad[16:]))
+
+    def test_non_still_status_difference_is_visible_across_both_paths_and_card(self):
+        rows = [(T, n, 3, 1) for n in range(127)]
+        self.first.pages = split_list(rows)
+        self.second.pages = split_list(rows[:-1] + [(T, 126, 3, 0)])
+        first, second, result = self.invoke(['--live', '--sd-copy', str(self.card(*rows))], expected=1)
+        self.assertTrue(first['inventory']['card_records_equal'])
+        self.assertTrue(second['inventory']['card_stills_equal'])
+        self.assertFalse(second['inventory']['card_records_equal'])
+        self.assertEqual((second['inventory']['card_only'], second['inventory']['reader_only']), (1, 1))
+        self.assertFalse(result['comparison']['equal'])
 
     def test_different_source_status_fails_despite_equal_counts(self):
         self.second.pages = [page(2, PIR, (T + 2, 65535, 3, 0))]

@@ -13,11 +13,11 @@ from zoneinfo import ZoneInfo
 from ucon_trailcam_smtp.camera import ReadSession, Recording
 from ucon_trailcam_smtp.camera.dl04 import TOLERANCE
 from ucon_trailcam_smtp.camera.dl04_relay import DL04Reader
-from ucon_trailcam_smtp.camera.dl04_sd import query_bounds
+from ucon_trailcam_smtp.camera.dl04_sd import RecordKeys, query_bounds
 from ucon_trailcam_smtp.event_match import match_events
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 
-from .dl04_card import index_stills
+from .dl04_card import index_records
 from .dl04_field import read_run
 from .dl04_session import SessionProbe
 
@@ -27,8 +27,10 @@ class Window:
     begin: int
     end: int
     samples: tuple[int, ...] = ()
-    card: frozenset[tuple[int, int, int, int]] | None = None
-    edge: frozenset[tuple[int, int, int, int]] = frozenset()
+    card: RecordKeys | None = None
+    edge: RecordKeys = frozenset()
+    card_records: RecordKeys | None = None
+    card_padded: RecordKeys | None = None
 
 
 def window(args) -> Window:
@@ -63,7 +65,8 @@ def window(args) -> Window:
 
 
 def card_window(span: Window, source: Path, page_check: bool) -> Window:
-    rows = index_stills(source)
+    records = index_records(source)
+    rows = [r for r in records if r[1] == 65535 and r[2] in (3, 4) and r[3] == 1]
     begin, end = span.begin, span.end
     if page_check:
         # The response count is one byte. Force at least two pages using only
@@ -77,9 +80,12 @@ def card_window(span: Window, source: Path, page_check: bool) -> Window:
             raise ValueError
     selected = [r for r in rows if begin <= r[0] < end]
     boundary = [r for r in rows if page_check and r[0] == end]
-    if len(set(selected + boundary)) != len(selected) + len(boundary):
+    first, last = query_bounds(begin, end)
+    padded = [r for r in records if first <= r[0] <= last]
+    if len(set(padded)) != len(padded):
         raise ValueError
-    return Window(begin, end, span.samples, frozenset(selected), frozenset(boundary))
+    return Window(begin, end, span.samples, frozenset(selected), frozenset(boundary),
+                  frozenset(r for r in padded if begin <= r[0] < end), frozenset(padded))
 
 
 @dataclass(frozen=True, repr=False)
@@ -100,8 +106,18 @@ class Snapshot:
 
     def counts(self, span: Window) -> dict:
         matches = match_events(span.samples, self.all_rows, tolerance=TOLERANCE)
+        comparisons = {}
+        if span.card_records is not None and span.card_padded is not None:
+            # The index-to-list mapping for non-still entries is still under study.
+            # Report it independently of the established still identity check.
+            keys = {r.key for r in self.selected}
+            comparisons = {'card_records_equal': keys == span.card_records,
+                           'card_padded_equal': {r.key for r in self.all_rows} == span.card_padded,
+                           'card_only': len(span.card_records - keys),
+                           'reader_only': len(keys - span.card_records)}
         return {
             'selected': len(self.selected),
+            **comparisons,
             'multiple_pages_required': len(self.all_rows) > 255,
             'card_stills_equal': self.card_agrees(span),
             'before_begin': sum(r.start_time < span.begin for r in self.all_rows),
@@ -158,8 +174,14 @@ class InventoryProbe(SessionProbe):
         details = asdict(attempt)
         report: dict = {'reader': name, 'attempt': details}
         listing = details['session'] and details['session']['listing']
-        if listing and listing['rejection'] is None:
-            listing.pop('rejection')
+        if listing:
+            if listing['rejection'] is None:
+                listing.pop('rejection')
+            if not listing['deferred_pages']:
+                for key in ('deferred_pages', 'zero_based_order', 'final_rows'):
+                    listing.pop(key)
+            elif name == 'sdk':
+                listing['total_adapter'] = True
         if name == 'sdk' and details['session']:
             # The SDK owns the post-binding receive loop. Do not compare partial counters.
             for key in ('list_acked', 'settings_acked', 'kcp_datagrams', 'rejected_kcp',
@@ -243,7 +265,9 @@ def main(argv=None) -> int:
         if not args.live:
             print(json.dumps({'preflight': 'ok', 'network': False, 'reference': bool(reference),
                               'span_seconds': span.end - span.begin, 'page_check': args.page_check,
-                              'card_stills': len(span.card) if span.card is not None else None}))
+                              'card_stills': len(span.card) if span.card is not None else None,
+                              'card_records': len(span.card_records) if span.card_records is not None else None,
+                              'card_padded': len(span.card_padded) if span.card_padded is not None else None}))
             return 0
         print('Use your authorized DL04 only. Confirm the same camera and card as the chosen window.')
         if args.page_check:

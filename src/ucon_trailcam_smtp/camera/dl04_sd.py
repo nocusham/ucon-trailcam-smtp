@@ -9,6 +9,7 @@ _MAX_TIME = 0xffffffff
 _ROW = struct.Struct('<IHBB')
 _MAX_PAGE_BYTES = 12 + 255 * _ROW.size
 
+_FULL_COUNT = 126
 _MAX_SAMPLES = 8
 RecordKeys = frozenset[tuple[int, int, int, int]]
 
@@ -33,6 +34,13 @@ def list_request(begin: int, end: int) -> bytes:
     return struct.pack('<4I6xBxII4x', 3, 0, 20, 256, 60, first, last)
 
 
+def _continues(body: bytes) -> bool:
+    # Only the observed full 1,020-byte reply can defer the total. Byte 5
+    # varies between pages. It is not a proven cursor.
+    return (len(body) == 12 + _FULL_COUNT * _ROW.size and body[:5] == bytes(5)
+            and body[6:12] == bytes((0, _FULL_COUNT, 0, 0, 0, 0)))
+
+
 def _header_error(body: bytes) -> str | None:
     if len(body) < 12:
         return 'short_header'
@@ -41,7 +49,7 @@ def _header_error(body: bytes) -> str | None:
     if body[:4] != bytes(4):
         return 'nonzero_channel'
     count, total = struct.unpack_from('<BH', body, 7)
-    if count > total:
+    if count > total and not _continues(body):
         return 'count_exceeds_total'
     if len(body) != 12 + count * _ROW.size:
         return 'count_size_mismatch'
@@ -89,15 +97,25 @@ class ListEvidence:
     unique: int = 0
     duplicates: int = 0
     rejection: Rejection | None = None
+    deferred_pages: int = 0
+    zero_based_order: bool | None = None
+    final_rows: int | None = None
 
 
-def decode_page(body: bytes) -> SDPage:
+@dataclass(frozen=True, repr=False)
+class WirePage:
+    """An intermediate response has no usable total until the final frame arrives."""
+    total: int | None
+    records: tuple[Recording, ...]
+
+
+def decode_page(body: bytes) -> WirePage:
     if _header_error(body):
         raise CameraError(Stage.LIST, Reason.INVALID)
-    total = struct.unpack_from('<H', body, 8)[0]
+    total = None if _continues(body) else struct.unpack_from('<H', body, 8)[0]
     rows = tuple(Recording(stamp, length, event & 0x7f, event, status)
                  for stamp, length, event, status in _ROW.iter_unpack(body[12:]))
-    return SDPage(total, rows)
+    return WirePage(total, rows)
 
 
 class Inventory:
@@ -109,7 +127,7 @@ class Inventory:
         self.evidence = evidence
         self._diagnostic_keys = diagnostic_keys
         self._seen: set[tuple[int, int, int, int]] = set()
-        self._pages: list[SDPage] = []
+        self._pages: list[tuple[Recording, ...]] = []
 
     def observe_rejected(self, body: bytes) -> None:
         assert self.evidence.rejection is not None
@@ -130,6 +148,17 @@ class Inventory:
             self._reject(body, _header_error(body) or 'page_decode')
         if stats.total is not None and stats.total != page.total:
             self._reject(body, 'changed_total', Reason.INCOMPLETE)
+        if page.total is None:
+            stats.deferred_pages += 1
+        elif stats.deferred_pages:
+            if (body[4] or body[6] != 1 or body[10:12] != bytes(2)
+                    or not 1 <= len(page.records) <= _FULL_COUNT or page.total <= _FULL_COUNT):
+                self._reject(body, 'invalid_final_page')
+            if stats.total is None and stats.unique >= page.total:
+                self._reject(body, 'no_new_final_records')
+            stats.final_rows = len(page.records)
+        if stats.deferred_pages:
+            stats.zero_based_order = stats.zero_based_order is not False and body[5] == stats.pages
         stats.total = page.total
         stats.pages += 1
         if stats.pages > 1024:
@@ -146,10 +175,12 @@ class Inventory:
             self._seen.add(record.key)
             fresh.append(record)
         stats.unique = len(self._seen)
-        if stats.unique > page.total:
+        if stats.unique > (page.total if page.total is not None else 0xffff):
             self._reject(body, 'excess_distinct_records')
+        if stats.deferred_pages and page.total is not None and stats.unique != page.total:
+            self._reject(body, 'missing_records_at_end', Reason.INCOMPLETE)
         if fresh or not self._pages:
-            self._pages.append(SDPage(page.total, tuple(fresh)))
+            self._pages.append(tuple(fresh))
 
     @property
     def complete(self) -> bool:
@@ -159,4 +190,6 @@ class Inventory:
         if not self.complete:
             reason = Reason.INCOMPLETE if self._pages else Reason.TIMEOUT
             raise CameraError(Stage.LIST, reason)
-        return tuple(self._pages)
+        total = self.evidence.total
+        assert total is not None
+        return tuple(SDPage(total, records) for records in self._pages)

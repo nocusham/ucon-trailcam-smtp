@@ -1,12 +1,16 @@
 """DL04 list-only controls and page accounting. No SDK or media requests."""
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Never
 
 from .contracts import CameraError, Reason, Recording, SDPage, Stage
 
 _MAX_TIME = 0xffffffff
 _ROW = struct.Struct('<IHBB')
 _MAX_PAGE_BYTES = 12 + 255 * _ROW.size
+
+_MAX_SAMPLES = 8
+RecordKeys = frozenset[tuple[int, int, int, int]]
 
 # Allow trailing replies to the paired settings read to be acknowledged before logout.
 DRAIN_SECONDS = 0.15
@@ -29,15 +33,53 @@ def list_request(begin: int, end: int) -> bytes:
     return struct.pack('<4I6xBxII4x', 3, 0, 20, 256, 60, first, last)
 
 
-def decode_page(body: bytes) -> SDPage:
-    if not 12 <= len(body) <= _MAX_PAGE_BYTES or body[:4] != bytes(4):
-        raise CameraError(Stage.LIST, Reason.INVALID)
+def _header_error(body: bytes) -> str | None:
+    if len(body) < 12:
+        return 'short_header'
+    if len(body) > _MAX_PAGE_BYTES:
+        return 'page_size_limit'
+    if body[:4] != bytes(4):
+        return 'nonzero_channel'
     count, total = struct.unpack_from('<BH', body, 7)
-    if count > total or len(body) != 12 + count * _ROW.size:
-        raise CameraError(Stage.LIST, Reason.INVALID)
-    rows = tuple(Recording(stamp, length, event & 0x7f, event, status)
-                 for stamp, length, event, status in _ROW.iter_unpack(body[12:]))
-    return SDPage(total, rows)
+    if count > total:
+        return 'count_exceeds_total'
+    if len(body) != 12 + count * _ROW.size:
+        return 'count_size_mismatch'
+    return None
+
+
+@dataclass
+class Rejection:
+    """Bounded structural observations. Never include bytes, times or individual rows."""
+    check: str
+    samples: list[dict] = field(default_factory=list)
+
+    @property
+    def full(self) -> bool:
+        return len(self.samples) >= _MAX_SAMPLES
+
+    def observe(self, body: bytes, first: int, last: int, known: RecordKeys | None = None) -> None:
+        if self.full:
+            return
+        shape: dict = {'body_bytes': len(body), 'header_error': _header_error(body)}
+        self.samples.append(shape)
+        if len(body) < 12:
+            return
+        count, total = struct.unpack_from('<BH', body, 7)
+        slots, remainder = divmod(len(body) - 12, _ROW.size)
+        shape.update(channel_zero=body[:4] == bytes(4), count=count, total=total,
+                     slots=slots, remainder_bytes=remainder,
+                     nonzero_offsets=[i for i in (0, 1, 2, 3, 4, 5, 6, 10, 11) if body[i]],
+                     flag6_is_one=body[6] == 1)
+        # Test the assumed layout for diagnostics only. Do not recover or accept a row.
+        if slots <= 4096:
+            section = body[12:12 + slots * _ROW.size]
+            shape['slots_in_range'] = sum(first <= r[0] <= last for r in _ROW.iter_unpack(section))
+            if known is not None:
+                shape['distinct_card_matches'] = len(known.intersection(_ROW.iter_unpack(section)))
+            after = 12 + count * _ROW.size
+            if len(body) > after:
+                shape['surplus_zero'] = not any(body[after:])
 
 
 @dataclass
@@ -46,30 +88,58 @@ class ListEvidence:
     total: int | None = None
     unique: int = 0
     duplicates: int = 0
+    rejection: Rejection | None = None
+
+
+def decode_page(body: bytes) -> SDPage:
+    if _header_error(body):
+        raise CameraError(Stage.LIST, Reason.INVALID)
+    total = struct.unpack_from('<H', body, 8)[0]
+    rows = tuple(Recording(stamp, length, event & 0x7f, event, status)
+                 for stamp, length, event, status in _ROW.iter_unpack(body[12:]))
+    return SDPage(total, rows)
 
 
 class Inventory:
     """One response stream. Preserve raw identity even when timestamps coincide."""
 
-    def __init__(self, begin: int, end: int, evidence: ListEvidence):
+    def __init__(self, begin: int, end: int, evidence: ListEvidence, *,
+                 diagnostic_keys: RecordKeys | None = None):
         self.first, self.last = query_bounds(begin, end)
         self.evidence = evidence
+        self._diagnostic_keys = diagnostic_keys
         self._seen: set[tuple[int, int, int, int]] = set()
         self._pages: list[SDPage] = []
 
+    def observe_rejected(self, body: bytes) -> None:
+        assert self.evidence.rejection is not None
+        self.evidence.rejection.observe(body, self.first, self.last, self._diagnostic_keys)
+
+    def _reject(self, body: bytes, check: str, reason: Reason = Reason.INVALID) -> Never:
+        self.evidence.rejection = Rejection(check)
+        self.observe_rejected(body)
+        raise CameraError(Stage.LIST, reason)
+
     def add(self, body: bytes) -> None:
-        page = decode_page(body)
         stats = self.evidence
+        if stats.rejection is not None:
+            raise CameraError(Stage.LIST, Reason.INVALID)
+        try:
+            page = decode_page(body)
+        except CameraError:
+            self._reject(body, _header_error(body) or 'page_decode')
         if stats.total is not None and stats.total != page.total:
-            raise CameraError(Stage.LIST, Reason.INCOMPLETE)
+            self._reject(body, 'changed_total', Reason.INCOMPLETE)
         stats.total = page.total
         stats.pages += 1
-        if stats.pages > 1024 or (page.total and not page.records):
-            raise CameraError(Stage.LIST, Reason.INCOMPLETE)
+        if stats.pages > 1024:
+            self._reject(body, 'page_limit', Reason.INCOMPLETE)
+        if page.total and not page.records:
+            self._reject(body, 'empty_nonzero_total', Reason.INCOMPLETE)
         fresh = []
         for record in page.records:
             if not self.first <= record.start_time <= self.last:
-                raise CameraError(Stage.LIST, Reason.INVALID)
+                self._reject(body, 'outside_padded_window')
             if record.key in self._seen:
                 stats.duplicates += 1
                 continue
@@ -77,13 +147,13 @@ class Inventory:
             fresh.append(record)
         stats.unique = len(self._seen)
         if stats.unique > page.total:
-            raise CameraError(Stage.LIST, Reason.INVALID)
+            self._reject(body, 'excess_distinct_records')
         if fresh or not self._pages:
             self._pages.append(SDPage(page.total, tuple(fresh)))
 
     @property
     def complete(self) -> bool:
-        return self.evidence.total == self.evidence.unique
+        return self.evidence.rejection is None and self.evidence.total == self.evidence.unique
 
     def finish(self) -> tuple[SDPage, ...]:
         if not self.complete:

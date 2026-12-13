@@ -137,7 +137,8 @@ class InventoryProbe(SessionProbe):
 
     def _reader(self, selected: str, password: str) -> DL04Reader:
         self.current = self.reader_type(selected, password, relay=self._targets[0],
-                                        alternatives=self._targets[1:], listing=True)
+                                        alternatives=self._targets[1:], listing=True,
+                                        diagnostic_keys=self.span.card if self.reader_type is DL04Reader else None)
         return self.current
 
     async def inventory(self, name: str, reader_type: type[DL04Reader]) -> Snapshot | None:
@@ -156,6 +157,9 @@ class InventoryProbe(SessionProbe):
             self.current = None
         details = asdict(attempt)
         report: dict = {'reader': name, 'attempt': details}
+        listing = details['session'] and details['session']['listing']
+        if listing and listing['rejection'] is None:
+            listing.pop('rejection')
         if name == 'sdk' and details['session']:
             # The SDK owns the post-binding receive loop. Do not compare partial counters.
             for key in ('list_acked', 'settings_acked', 'kcp_datagrams', 'rejected_kcp',

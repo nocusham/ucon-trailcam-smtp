@@ -46,12 +46,16 @@ class SessionEvidence:
     local_closed: bool = False
 
 
-def _frames(buffer: bytearray, message: bytearray) -> Iterator[tuple[int, int, int, bytes]]:
+def _frames(buffer: bytearray, message: bytearray,
+            listing: dl04_sd.ListEvidence | None = None) -> Iterator[tuple[int, int, int, bytes]]:
     """Drain complete RDT headers, retaining only an unfinished frame across messages."""
     buffer.extend(message)
     while len(buffer) >= 16:
         kind, _, size, code = struct.unpack_from('<4I', buffer)
         if size + 16 > _MAX_FRAME:
+            if listing is not None and listing.rejection is None:
+                cause = 'list_frame_size_limit' if (kind, code) == (4, 257) else 'other_frame_size_limit'
+                listing.rejection = dl04_sd.Rejection(cause)
             raise CameraError(Stage.OPEN, Reason.INVALID)
         if len(buffer) < size + 16:
             return
@@ -64,7 +68,7 @@ class DL04Reader:
     """Single-use Reader. Construction performs no I/O. Use through ReadSession."""
 
     def __init__(self, uid: str, password: str, *, relay: str, alternatives: tuple[str, ...] = (),
-                 listing: bool = False):
+                 listing: bool = False, diagnostic_keys: dl04_sd.RecordKeys | None = None):
         if len(alternatives) > 3 or len({relay, *alternatives}) != 1 + len(alternatives):
             raise CameraError(Stage.OPEN, Reason.INVALID)
         self._peer = (str(relay_address(relay)), 20001)
@@ -76,6 +80,7 @@ class DL04Reader:
         self._used = False
         self._start = 0.0
         self._listing = listing
+        self._diagnostic_keys = diagnostic_keys
         self._kcp: KCP | None = None
         self._outgoing: list[bytes] = []
         self._buffer = bytearray()
@@ -195,7 +200,7 @@ class DL04Reader:
             self.evidence.list_acked = True
         frames = []
         while message := self._kcp.get_received():
-            for frame in _frames(self._buffer, message):
+            for frame in _frames(self._buffer, message, self.evidence.listing):
                 if acked and not self._predates_ack:
                     frames.append(frame)
                 self._predates_ack = False
@@ -270,7 +275,7 @@ class DL04Reader:
         # 257 has no proven request ID. Never reuse this binding for a second list.
         request = dl04_sd.list_request(begin, end)
         self.evidence.listing = dl04_sd.ListEvidence()
-        inventory = dl04_sd.Inventory(begin, end, self.evidence.listing)
+        inventory = dl04_sd.Inventory(begin, end, self.evidence.listing, diagnostic_keys=self._diagnostic_keys)
         self.evidence.phase = 'preparing_list'
         self._settle(0.4)
         self._batch(dl04_sd.STOP_LIVE)
@@ -279,9 +284,7 @@ class DL04Reader:
         self._batch(request, _READ_SETTINGS)
         deadline = monotonic() + 20
         while monotonic() < deadline:
-            for kind, code, _, body in self._poll(deadline):
-                if (kind, code) == (4, 257):
-                    inventory.add(body)
+            self._receive_pages(inventory, deadline)
             if inventory.complete:
                 if monotonic() >= deadline:
                     raise CameraError(Stage.LIST, Reason.TIMEOUT)
@@ -289,12 +292,32 @@ class DL04Reader:
                 # Extend neither the request deadline nor this drain on duplicates.
                 until = min(deadline, monotonic() + dl04_sd.DRAIN_SECONDS)
                 while monotonic() < until:
-                    for kind, code, _, body in self._poll(until):
-                        if (kind, code) == (4, 257):
-                            inventory.add(body)
+                    self._receive_pages(inventory, until)
                 self.evidence.phase = 'listed'
                 break
         return inventory.finish()
+
+    def _receive_pages(self, inventory: dl04_sd.Inventory, deadline: float) -> None:
+        bodies = (body for kind, code, _, body in self._poll(deadline) if (kind, code) == (4, 257))
+        for body in bodies:
+            try:
+                inventory.add(body)
+            except CameraError:
+                # A rejected first page can be followed by different page layouts.
+                # Inspect a bounded tail of the same request without accepting any data.
+                rejected = inventory.evidence.rejection
+                if rejected is not None:
+                    for pending in bodies:
+                        inventory.observe_rejected(pending)
+                    until = min(deadline, monotonic() + dl04_sd.DRAIN_SECONDS)
+                    try:
+                        while not rejected.full and monotonic() < until:
+                            for kind, code, _, pending in self._poll(until):
+                                if (kind, code) == (4, 257):
+                                    inventory.observe_rejected(pending)
+                    except (CameraError, OSError):
+                        pass  # Preserve the primary rejection.
+                raise
 
     def original(self, recording: Recording) -> Transfer:
         raise CameraError(Stage.DOWNLOAD, Reason.UNAVAILABLE)
@@ -322,6 +345,7 @@ class DL04Reader:
     def close(self) -> bool:
         self._used = True
         self._password = b''
+        self._diagnostic_keys = None
         self.inventory = ()
         self._kcp = None
         self._buffer.clear()

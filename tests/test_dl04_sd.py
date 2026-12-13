@@ -88,6 +88,35 @@ class PageTests(unittest.TestCase):
         result = sd.decode_page(page(2, (T, 65535, 132, 200), (T, 0, 3, 0))[16:])
         self.assertEqual(result.records, (Recording(T, 65535, 4, 132, 200), Recording(T, 0, 3, 3, 0)))
 
+    def test_first_rejection_distinguishes_header_checks_without_accepting_rows(self):
+        valid = page(1, PIR)[16:]
+        for payload, cause in (
+            (valid[:11], 'short_header'), (valid + b'x', 'count_size_mismatch'),
+            (valid[:-1], 'count_size_mismatch'), (b'\1' + valid[1:], 'nonzero_channel'),
+            (page(0, PIR)[16:], 'count_exceeds_total'), (bytes(12 + 256 * 8), 'page_size_limit'),
+        ):
+            with self.subTest(cause=cause):
+                evidence = sd.ListEvidence()
+                inventory = sd.Inventory(T, T + 10, evidence)
+                with self.assertRaises(CameraError):
+                    inventory.add(payload)
+                self.assertEqual(evidence.rejection.check, cause)
+                self.assertEqual(evidence.rejection.samples[0]['body_bytes'], len(payload))
+                self.assertEqual((evidence.pages, evidence.total, evidence.unique), (0, None, 0))
+                with self.assertRaises(CameraError):
+                    inventory.add(valid)
+                self.assertFalse(inventory.complete)
+
+    def test_structural_sample_does_not_infer_padded_entries_or_an_extended_count(self):
+        rejected = sd.Rejection('count_size_mismatch')
+        rejected.observe(page(1, PIR)[16:] + bytes(8), T, T + 5)
+        rejected.observe(page(257, PIR)[16:] + struct.pack('<IHBB', *WAKE) * 256, T, T + 5)
+        padded, larger = rejected.samples
+        self.assertEqual((padded['slots'], padded['slots_in_range'], padded['surplus_zero']), (2, 1, True))
+        self.assertEqual((larger['slots'], larger['slots_in_range'], larger['surplus_zero']), (257, 257, False))
+        self.assertEqual((larger['count'], larger['total']), (1, 257))
+        self.assertNotIn(str(T), repr(rejected))
+
     def test_explicit_empty_is_distinct_from_no_reply(self):
         inventory = sd.Inventory(T, T + 1, sd.ListEvidence())
         with self.assertRaises(CameraError) as caught:
@@ -206,6 +235,34 @@ class InventoryTests(unittest.TestCase):
     def test_invalid_length(self):
         self.peer.pages = [struct.pack('<4I', 4, 0, 11, 257) + bytes(11)]
         self.run_list(Reason.INVALID)
+
+    def test_rejection_holds_first_error_and_bounds_the_diagnostic_tail(self):
+        invalid = page(0, PIR)
+        self.peer.pages = [invalid + page(1, PIR)]
+        self.peer.tail = [SETTINGS + page(1, WAKE) * 12]
+        self.run_list(Reason.INVALID)
+        stats = self.reader.evidence.listing
+        self.assertEqual((stats.pages, stats.total, stats.unique), (0, None, 0))
+        self.assertEqual(stats.rejection.check, 'count_exceeds_total')
+        self.assertEqual(len(stats.rejection.samples), 8)
+        self.assertIsNone(stats.rejection.samples[1]['header_error'])
+        self.assertEqual(self.peer.controls.count(sd.list_request(T, T + 10)), 1)
+
+    def test_outer_frame_limit_is_distinct_from_a_rejected_page(self):
+        for kind, code in ((4, 257), (0x11, 0)):
+            stats = sd.ListEvidence()
+            prefix = bytearray(struct.pack('<4I', kind, 0, 2 ** 31, code))
+            with self.assertRaises(CameraError):
+                list(relay._frames(bytearray(), prefix, stats))
+            cause = 'list_frame_size_limit' if code == 257 else 'other_frame_size_limit'
+            self.assertEqual(stats.rejection.check, cause)
+            self.assertEqual(stats.rejection.samples, [])
+
+    def test_rejection_drain_failure_does_not_hide_primary_error(self):
+        self.peer.pages = [page(0, PIR)]
+        self.peer.tail = [struct.pack('<4I', 4, 0, 2 ** 31, 257)]
+        self.run_list(Reason.INVALID)
+        self.assertEqual(self.reader.evidence.listing.rejection.check, 'count_exceeds_total')
 
     def test_off_interval_response_cannot_count_as_empty(self):
         self.peer.pages = [page(1, (T - 7, 65535, 4, 1))]

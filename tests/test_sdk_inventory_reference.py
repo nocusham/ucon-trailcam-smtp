@@ -105,6 +105,30 @@ class SDKInventoryChecks(InventoryFixture, unittest.TestCase):
         self.assertEqual(second['attempt']['error_reason'], 'invalid')
         self.assertNotIn('inventory', second)
 
+    def test_rejected_header_is_diagnosed_without_retry_or_reference_access(self):
+        invalid = bytearray(page(2, PIR))
+        invalid[16:20] = b'priv'
+        self.first.pages = [bytes(invalid)]
+        self.first.tail = [page(2, WAKE)]
+        result, = self.invoke(['--live', '--sd-copy', str(self.card(PIR))], expected=1)
+        self.assertEqual(result['attempt']['error_reason'], 'invalid')
+        self.assertNotIn('inventory', result)
+        session = result['attempt']['session']
+        self.assertTrue(session['list_acked'])
+        self.assertTrue(session['local_closed'])
+        self.assertEqual(session['listing']['pages'], 0)
+        rejection = session['listing']['rejection']
+        self.assertEqual(rejection['check'], 'nonzero_channel')
+        self.assertNotIn('priv', repr(rejection))
+        first, second = rejection['samples']
+        self.assertEqual(first['nonzero_offsets'], [0, 1, 2, 3, 6])
+        self.assertEqual(first['slots_in_range'], 1)
+        self.assertTrue(second['channel_zero'])
+        self.assertEqual((first['distinct_card_matches'], second['distinct_card_matches']), (1, 0))
+        self.assertFalse(self.sleeps)
+        self.assertFalse(self.second.contacts)
+        self.assertEqual(self.directories, 1)
+
     def test_stops_after_first_failure(self):
         self.first.pages = []
         first, = self.invoke(['--live'], expected=1)

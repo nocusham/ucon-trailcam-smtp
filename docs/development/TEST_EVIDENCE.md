@@ -465,6 +465,31 @@ Full index equality failed for both the selected and padded sets. The eight unma
 
 Local UDP loopback with two synthetic peers, wheel inspection and development ZIP verification passed on both interpreters. A fresh CPython 3.12.16 environment passed `deploy/check-package.sh`. Original-file retrieval remains a separate step.
 
+## DL04 motion original offline 2026-12-13
+
+The [step 6 comparison](DL04_ORIGINAL.md) at [`8eb822767a1b`](https://github.com/nocusham/ucon-trailcam-smtp/commit/8eb822767a1bacf572b16461ef48b06395c3aec1) reuses the historical field interval and an independent card copy. It requires a unique motion still and compares exact bytes, file length, camera basename, recording identity, UTC second, decoded dimensions, camera MD5 and local SHA-256. The reference runs the service's download function without overrides.
+
+### Prior observations used for the checks
+
+Offline review of the [earlier Ucon session](#independent-observations-for-later-steps) found 11 filename matches to camera-local time, indexed milliseconds, length and suffix. All 367 observed file blocks had a count consistent with the metadata size and a zero-based number consistent with the byte offset. Each short last block occupied a 1,200-byte slot padded with zeros. These observations cover ten previews and one network-wake HD photo. They establish the layout used for the checks. The new reader still needs a paired PIR original from the camera.
+
+### Synthetic verification
+
+| Offline check | CPython 3.12.16 | CPython 3.13.5 |
+| --- | ---: | ---: |
+| Focused list and original suites | 105/105 | 105/105 |
+| Camera and checkout tools without the SDK | 233/233 | 233/233 |
+| Application including the checks above | 814/814 | 814/814 |
+| Camera tests against the wheel without the SDK | 165/165 | 165/165 |
+| Separate XG-23 suite | 25/25 | 25/25 |
+
+- [Native tests](../../tests/test_dl04_original.py) used generated JPEGs, real KCP endpoints in memory, fragmented replies, reordered blocks and repeated blocks. They rejected previews, unsafe and unexpected names, incomplete transfers, invalid counts, offsets or padding, wrong identities, missing checksums, corruption and a contradictory repeat after apparent completion.
+- [Paired tests](../../tests/test_sdk_original_reference.py) used a generated private card layout, a single simulated account login, two bindings, independent lists and a simulated five-minute interval. Both download requests matched the current reference. A disagreement with the first card file stopped the second wake. A changed second list stopped the SDK file request. The SDK temporary directory was removed on success and handled failures.
+- A separate UDP loopback run used a one-second gap between synthetic peers. Both readers listed 265 records across three pages, selected 264 and reconstructed the same 447-block JPEG. The file bytes, native name, dimensions and SHA-256 matched the generated source. Both peers saw the same seven controls and transport acknowledgements. Local sockets closed and remote release remained unconfirmed.
+- Wheel inspection and development ZIP verification passed on both interpreters. A fresh CPython 3.12.16 environment passed `deploy/check-package.sh`. Ruff and mypy checks covered the camera library and checkout tools. The installed download paths and pinned SDK remain unchanged.
+
+**Open hardware evidence.** Verify both original transfers against the same physical HD file from the earlier walk. Keep the two readers sequential and leave every other client for the account paused. The optional wide list can collect aggregate differences for the other recordings during those same sessions. No additional walk or app capture is needed.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

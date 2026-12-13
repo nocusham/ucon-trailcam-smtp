@@ -8,6 +8,7 @@ python -m tools.cloud_probe --help
 python -m tools.dl04_session --help
 python -m tools.dl04_field --help
 python -m tools.dl04_inventory --help
+python -m tools.dl04_original --help
 python -m tools.smtp_probe --help
 ```
 
@@ -16,6 +17,8 @@ Start the [guided DL04 field check](../docs/development/DL04_READ_SESSION.md) wi
 The [DL04 session probe](../docs/development/DL04_READ_SESSION.md) runs only as a checkout module. Its default action validates an explicit private test file locally. Only `--live` can authenticate and wake the camera. Omit the relay override for automatic selection. Use the [diagnostic modes](../docs/development/DL04_READ_SESSION.md#relay-selection) for a directory-only check or comparison with an existing private reference. Treat remote closure as unconfirmed.
 
 The [paired SD check](../docs/development/DL04_SD_INVENTORY.md) reuses the historical field interval or a completed calendar day. Preflight is local. An optional private index pair can select a wider interval that requires pagination. Only `--live` followed by `START` can open the account. The default comparison uses two separate sessions with a five-minute idle gap. Use `--native-only` for a single independent read.
+
+The [DL04 original check](../docs/development/DL04_ORIGINAL.md) compares one PIR photo from the same field run. Preflight checks the private index pair, HD image and preview without credentials. Live access requires an explicit private file, `--live` and `START`. The two readers run sequentially. The SDK writes to a private temporary directory. The tool reports equality without exposing media, names, capture times or digests.
 
 The root wrappers `python probe.py`, `python cloud_probe.py` and `python smtp_probe.py` expose the same arguments and helper imports as their corresponding modules. `tests.test_cli_help` compares their normalized usage and help body. Use module invocation from the checkout root for the `tools` implementations. These tools are outside the installed application wheel.
 

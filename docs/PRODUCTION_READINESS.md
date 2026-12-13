@@ -35,6 +35,7 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | DL04 pagination update · step 5 of #41 | CPython 3.12.16 and 3.13.5, `2db2920d1f2c` | 213/213 checks without the SDK and 776/776 application tests per interpreter. Both readers handled synthetic deferred totals. |
 | DL04 paired inventory · step 5 of #41 | Operator on CPython 3.14.4, `120b8b6c6ff6` | [Both readers](development/TEST_EVIDENCE.md#dl04-paired-sd-inventory-2026-12-13) agreed on 265 distinct records and both edges. The SDK reference needed a checkout adapter. All 256 selected stills matched the card index. Eight other keys on each side differed. No file retrieval or remote release proof. |
 | DL04 card diagnostics · step 5 of #41 | CPython 3.12.16 and 3.13.5, `84433af7fbb6` | 215/215 SDK-free checks and 779/779 application tests per interpreter. [Synthetic comparisons](development/DL04_SD_INVENTORY.md#4-interpret-the-result) exercise overlapping field differences, adjacent seconds and ambiguous matches. |
+| DL04 motion original · step 6 of #41 | CPython 3.12.16 and 3.13.5, `8eb822767a1b` | [Offline tests](development/TEST_EVIDENCE.md#dl04-motion-original-offline-2026-12-13) passed for 233 SDK-free checks and 814 application tests per interpreter. Both readers reproduced a 447-block synthetic JPEG over local UDP. The [hardware comparison](development/DL04_ORIGINAL.md) is pending. |
 
 [Detailed verification milestones and source links](development/TEST_EVIDENCE.md)
 

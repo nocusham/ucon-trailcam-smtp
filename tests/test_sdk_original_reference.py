@@ -29,7 +29,7 @@ from .test_dl04_original import (
     metadata,
     response,
 )
-from .test_dl04_relay import PASSWORD
+from .test_dl04_relay import CONV, PASSWORD
 from .test_dl04_sd import T, page, split_list
 from .test_dl04_session_probe import PRIVATE
 
@@ -134,17 +134,58 @@ class PairedOriginalTests(InventoryFixture, unittest.TestCase):
 
     def test_deferred_list_and_aggregate_non_still_diagnostics_share_the_two_sessions(self):
         rows = [(T - n, 65535, 3, 1) for n in range(255, 0, -1)]
-        rows += [(T + 1, 9, 3, 0), ROW, (T + 60, 65535, 3, 1)]
-        self.card(*rows)
-        rows[255] = (T + 1, 9, 3, 1)
+        # The observed counters identify the differing field, not its values or meaning.
+        other = [(T + n, 8 + n, 3, 0) for n in range(1, 9)]
+        edge = (T + 60, 65535, 3, 1)
+        self.card(*rows, *other, ROW, edge)
+        rows += [(t, length, event, 7) for t, length, event, _ in other] + [ROW, edge]
         self.options.append('--page-check')
         for peer in (self.first, self.second):
             peer.pages = split_list(rows)
         _, first, second, result = self.invoke_photo()
-        self.assertTrue(result['comparison']['equal'])
-        self.assertEqual(first['inventory']['card_differences']['status_changed'], 1)
+        self.assertTrue(result['comparison']['equal'] and result['both_match_card_hd'])
+        self.assertTrue(second['lists']['equal'])
+        counts = first['inventory']
+        self.assertEqual(counts, second['inventory'])
+        self.assertTrue(counts['card_stills_equal'])
+        self.assertFalse(counts['card_records_equal'])
+        self.assertFalse(counts['card_padded_equal'])
+        self.assertEqual((counts['selected'], counts['card_only'], counts['reader_only']), (264, 8, 8))
+        self.assertEqual(counts['card_differences'], {
+            'unique_seconds': 8, 'ambiguous_seconds': 0, 'unpaired_card': 0, 'unpaired_reader': 0,
+            'length_changed': 0, 'event_changed': 0, 'status_changed': 8,
+        })
         self.assertTrue(second['attempt']['session']['listing']['total_adapter'])
         self.assertEqual(self.first.controls, self.second.controls)
+
+    def test_motion_status_change_stops_before_metadata_and_second_wake(self):
+        self.first.pages = [page(1, (STAMP, 65535, 4, 0))]
+        _, first = self.invoke_photo(expected=1)
+        self.assertFalse(first['inventory']['card_stills_equal'])
+        self.assertEqual(first['inventory']['card_differences']['status_changed'], 1)
+        self.assertEqual(first['attempt']['error_reason'], 'identity_mismatch')
+        self.assertNotIn(260, self.first.operations)
+        self.assertFalse(self.second.contacts)
+
+    def test_verified_originals_with_68_byte_replies_keep_remote_release_unconfirmed(self):
+        # Even a coincidental match at the longer layouts' offsets is insufficient.
+        for peer, conversation in ((self.first, CONV), (self.second, b'new!')):
+            peer.logout = b'\x05' + bytes(41) + b'RTpeer' + conversation
+        _, first, second, result = self.invoke_photo(expected=2)
+        self.assertEqual(sum(self.sleeps), 300)
+        for report in first, second:
+            attempt = report['attempt']
+            session = attempt['session']
+            self.assertEqual((session['close'], session['reply_bytes']), ('reply', 68))
+            self.assertIs(session['status_zero'], False)
+            self.assertTrue(session['conversation_echo'])
+            self.assertIsNone(session['binding_echo'])
+            self.assertIsNone(session['route_echo'])
+            self.assertTrue(session['local_closed'])
+            self.assertEqual((attempt['error_stage'], attempt['error_reason']), ('close', 'unconfirmed'))
+            self.assertTrue(report['against_card_hd']['equal'])
+        self.assertTrue(result['comparison']['equal'] and result['both_match_card_hd'])
+        self.assertEqual(result['relay_release'], 'unconfirmed')
 
     def test_ambiguous_second_prevents_login(self):
         self.history['photos'].append({'alias': 2, 'stamp': STAMP, 'conflict': False})

@@ -88,6 +88,28 @@ def card_window(span: Window, source: Path, page_check: bool) -> Window:
                   frozenset(r for r in padded if begin <= r[0] < end), frozenset(padded))
 
 
+def card_differences(card: RecordKeys, reader: RecordKeys) -> dict[str, int]:
+    """Describe selected key differences without exposing times or inferring identity."""
+    # Count the full sets first. An exact match can otherwise hide another
+    # candidate in the same second and make the remaining pair look unique.
+    card_counts = Counter(key[0] for key in card)
+    reader_counts = Counter(key[0] for key in reader)
+    missing, extra = card - reader, reader - card
+    left = {key[0]: key for key in missing}
+    right = {key[0]: key for key in extra}
+    common = left.keys() & right.keys()
+    unique = {t for t in common if card_counts[t] == reader_counts[t] == 1}
+    return {
+        'unique_seconds': len(unique),
+        'ambiguous_seconds': len(common - unique),
+        'unpaired_card': len(missing) - len(unique),
+        'unpaired_reader': len(extra) - len(unique),
+        'length_changed': sum(left[t][1] != right[t][1] for t in unique),
+        'event_changed': sum(left[t][2] != right[t][2] for t in unique),
+        'status_changed': sum(left[t][3] != right[t][3] for t in unique),
+    }
+
+
 @dataclass(frozen=True, repr=False)
 class Snapshot:
     all_rows: tuple[Recording, ...]
@@ -106,15 +128,17 @@ class Snapshot:
 
     def counts(self, span: Window) -> dict:
         matches = match_events(span.samples, self.all_rows, tolerance=TOLERANCE)
-        comparisons = {}
+        comparisons: dict = {}
         if span.card_records is not None and span.card_padded is not None:
             # The index-to-list mapping for non-still entries is still under study.
             # Report it independently of the established still identity check.
-            keys = {r.key for r in self.selected}
+            keys = frozenset(r.key for r in self.selected)
             comparisons = {'card_records_equal': keys == span.card_records,
                            'card_padded_equal': {r.key for r in self.all_rows} == span.card_padded,
                            'card_only': len(span.card_records - keys),
                            'reader_only': len(keys - span.card_records)}
+            if keys != span.card_records:
+                comparisons['card_differences'] = card_differences(span.card_records, keys)
         return {
             'selected': len(self.selected),
             **comparisons,

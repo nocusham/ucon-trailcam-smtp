@@ -24,6 +24,23 @@ from .test_dl04_session_probe import PRIVATE
 
 
 class CompareTests(unittest.TestCase):
+    def test_card_differences_count_overlapping_raw_fields_without_values(self):
+        card = frozenset({(T, 12, 4, 0), (T + 1, 23, 3, 0)})
+        reader = frozenset({(T, 13, 132, 1), (T + 1, 23, 3, 2)})
+        self.assertEqual(tool.card_differences(card, reader), {
+            'unique_seconds': 2, 'ambiguous_seconds': 0, 'unpaired_card': 0, 'unpaired_reader': 0,
+            'length_changed': 1, 'event_changed': 1, 'status_changed': 2,
+        })
+
+    def test_card_differences_never_pair_nearby_or_ambiguous_seconds(self):
+        shared = (T, 65535, 4, 1)
+        card = frozenset({shared, (T, 12, 4, 0), (T + 1, 23, 3, 0)})
+        reader = frozenset({shared, (T, 12, 4, 1), (T + 2, 23, 3, 0)})
+        self.assertEqual(tool.card_differences(card, reader), {
+            'unique_seconds': 0, 'ambiguous_seconds': 1, 'unpaired_card': 2, 'unpaired_reader': 2,
+            'length_changed': 0, 'event_changed': 0, 'status_changed': 0,
+        })
+
     def test_compare_raw_flags_status_duration_and_same_second(self):
         a = Recording(T, 65535, 4, 4, 1)
         for b in (Recording(T, 65535, 4, 132, 1), Recording(T, 65535, 4, 4, 0),

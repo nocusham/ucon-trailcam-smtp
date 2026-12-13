@@ -92,6 +92,31 @@ class SDKInventoryChecks(InventoryFixture, unittest.TestCase):
             self.assertTrue(report['card_records_equal'])
             self.assertTrue(report['card_padded_equal'])
             self.assertEqual((report['card_only'], report['reader_only']), (0, 0))
+            self.assertNotIn('card_differences', report)
+
+    def test_paired_lists_can_agree_despite_eight_other_card_differences(self):
+        # Synthetic changes exercise the report. The live summaries did not identify the fields.
+        rows = [(T - 263 + n, 65535, 4 if n < 140 else 3, 1) for n in range(264)]
+        rows[160:168] = [(t, 25, 3, 0) for t, *_ in rows[160:168]]
+        rows.append((T + 10, 65535, 3, 1))
+        card = self.card(*rows)
+        rows[160:168] = [(t, 26, 3, 1) for t, *_ in rows[160:168]]
+        self.first.pages = split_list(rows)
+        self.second.pages = split_list(rows)
+        first, second, result = self.invoke(['--live', '--page-check', '--sd-copy', str(card)])
+        self.assertTrue(result['comparison']['equal'])
+        self.assertFalse(result['comparison']['order_changed'])
+        counts = first['inventory']
+        self.assertEqual(counts, second['inventory'])
+        self.assertTrue(counts['card_stills_equal'])
+        self.assertEqual((counts['motion_stills'], counts['network_stills']), (140, 116))
+        self.assertFalse(counts['card_records_equal'])
+        self.assertFalse(counts['card_padded_equal'])
+        self.assertEqual((counts['card_only'], counts['reader_only']), (8, 8))
+        self.assertEqual(counts['card_differences'], {
+            'unique_seconds': 8, 'ambiguous_seconds': 0, 'unpaired_card': 0, 'unpaired_reader': 0,
+            'length_changed': 8, 'event_changed': 0, 'status_changed': 8,
+        })
 
     def test_unadapted_staged_reader_rejects_the_first_deferred_page(self):
         rows = [(T, n, 3, 1) for n in range(127)]

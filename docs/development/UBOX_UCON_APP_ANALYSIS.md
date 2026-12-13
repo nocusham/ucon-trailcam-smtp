@@ -46,6 +46,7 @@ Any further APK analysis requires its own assignment on the operator's separate 
 - How does the app associate the device-info callback, settings reply 961 and current session? Which event indicates actual remote release?
 - Which clock and identifiers connect a motion event, SD listing, native filename, preview and original? How does the UI handle two events in the same second?
 - Which device-list or dynamic-info fields represent cached battery and signal observations? Can a read wake the camera?
+- What triggers the [occasional SIM recommendation](../INTERNAL_CAMERA_LIBRARY.md#sim-and-battery-observations) in Ucon? Does the display decision use a local rule, a cached value, a cloud response or a camera report? Can the app suppress repeat prompts?
 
 Keep app packages, account data, raw captures and proprietary material private. Share only reviewed behavioral findings and synthetic examples. These are open questions. No new APK inspection was performed for the field guide.
 

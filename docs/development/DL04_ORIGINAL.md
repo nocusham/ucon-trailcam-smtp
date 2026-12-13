@@ -4,6 +4,8 @@
 
 Use the same authorized DL04, installed card, [completed field run](DL04_READ_SESSION.md) and unchanged private copy used for the [SD-list comparison](DL04_SD_INVENTORY.md). No new PIR walk, phone session, card removal or manual timestamp is needed. The stored timeline omits the camera UID. The operator must confirm the camera and card before the live run.
 
+**Before live access**, verify [private packet capture](../INTERNAL_CAMERA_LIBRARY.md#required-private-captures) for the entire run, including failed attempts. The current command requires a separate recorder.
+
 ## 1. Prepare the checkout
 
 Use Bash in a clean checkout on Linux as a regular user. Keep the test environment outside the worker installation. Python 3.12 or later and the pinned dependencies are required. The step 5 comparison environment is also suitable if it passes the checks. Installation may need a compiler and Python headers for KCP.

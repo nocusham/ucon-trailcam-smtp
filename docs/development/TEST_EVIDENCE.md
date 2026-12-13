@@ -394,7 +394,7 @@ The [step 5 comparison](DL04_SD_INVENTORY.md) at [`a16774f2b70a`](https://github
 - A separate local UDP check on each interpreter used a one-second gap between synthetic peers. Both paths issued the same five controls and returned the same two records. The final drain acknowledged the trailing settings response. The two peers exercised 124- and 212-byte logout replies with a nonzero return route. Both local sockets closed. Remote release remained unconfirmed.
 - Both interpreters passed wheel inspection and development ZIP verification. A fresh CPython 3.12.16 environment passed `deploy/check-package.sh`. The checkout comparison, tests and research stayed outside the distributed wheel and ZIP.
 
-**Follow-up.** The [paired DL04 run](#dl04-paired-sd-inventory-2026-12-13) subsequently checked both time boundaries, pagination and the revised 212-byte logout fields. Motion-original byte comparison, service integration and endurance testing remain open.
+**Follow-up.** The [paired DL04 run](#dl04-paired-sd-inventory-2026-12-13) subsequently checked both time boundaries, pagination and the revised 212-byte logout fields. The [original comparison](#dl04-paired-motion-original-2026-12-13) followed in step 6. Service integration and endurance testing remain open.
 
 ## DL04 wide list attempt 2026-12-13
 
@@ -449,7 +449,7 @@ The operator ran the [wide comparison](DL04_SD_INVENTORY.md) at [`120b8b6c6ff6`]
 
 **Card comparison.** Every selected still key and the excluded end still matched the private index. Each earlier cloud candidate had one exclusive motion-still match. There were no same-second groups in this sample. Ambiguous cases remain covered by [synthetic tests](../../tests/test_dl04_inventory.py). No file was requested and no image bytes were compared.
 
-Full index equality failed for both the selected and padded sets. The eight unmatched index entries fall outside the established still format. The private card inventory also contained eight MP4 files. Four of the eight index entries had corresponding MP4 name components in the available log by time of day, milliseconds, length and event marker. This supports a video interpretation for that subset. The run did not retain individual list keys. It cannot resolve the differing fields, pair the eight keys on each side or establish missing files.
+Full index equality failed for both the selected and padded sets. The eight unmatched index entries fall outside the established still format. The private card inventory also contained eight MP4 files. Four of the eight index entries had corresponding MP4 name components in the available log by time of day, milliseconds, length and event marker. This supports a video interpretation for that subset. The run retained only totals, so the differing fields were unknown at that point. The [paired original run](#dl04-paired-motion-original-2026-12-13) later isolated the status byte using the same wide interval.
 
 **Session closure.** Both sessions received 212-byte logout replies with zero status and matching conversation, binding and route. Both sockets closed locally. Exit `2` with `comparison.equal=true` reflects unconfirmed relay resource release. A live check of the revised 124-byte case remains open. The operator heard a click on each wake. Its cause and any associated recording are unknown.
 
@@ -464,6 +464,63 @@ Full index equality failed for both the selected and padded sets. The eight unma
 | Separate XG-23 suite | 25/25 | 25/25 |
 
 Local UDP loopback with two synthetic peers, wheel inspection and development ZIP verification passed on both interpreters. A fresh CPython 3.12.16 environment passed `deploy/check-package.sh`. Original-file retrieval remains a separate step.
+
+## DL04 motion original offline 2026-12-13
+
+The [step 6 comparison](DL04_ORIGINAL.md) at [`8eb822767a1b`](https://github.com/nocusham/ucon-trailcam-smtp/commit/8eb822767a1bacf572b16461ef48b06395c3aec1) reuses the historical field interval and an independent card copy. It requires a unique motion still and compares exact bytes, file length, camera basename, recording identity, UTC second, decoded dimensions, camera MD5 and local SHA-256. The reference runs the service's download function without overrides.
+
+### Prior observations used for the checks
+
+Offline review of the [earlier Ucon session](#independent-observations-for-later-steps) found 11 filename matches to camera-local time, indexed milliseconds, length and suffix. All 367 observed file blocks had a count consistent with the metadata size and a zero-based number consistent with the byte offset. Each short last block occupied a 1,200-byte slot padded with zeros. These observations cover ten previews and one network-wake HD photo. They establish the layout used for the checks. The [paired PIR download](#dl04-paired-motion-original-2026-12-13) was a separate hardware run.
+
+### Synthetic verification
+
+| Offline check | CPython 3.12.16 | CPython 3.13.5 |
+| --- | ---: | ---: |
+| Focused list and original suites | 105/105 | 105/105 |
+| Camera and checkout tools without the SDK | 233/233 | 233/233 |
+| Application including the checks above | 814/814 | 814/814 |
+| Camera tests against the wheel without the SDK | 165/165 | 165/165 |
+| Separate XG-23 suite | 25/25 | 25/25 |
+
+- [Native tests](../../tests/test_dl04_original.py) used generated JPEGs, real KCP endpoints in memory, fragmented replies, reordered blocks and repeated blocks. They rejected previews, unsafe and unexpected names, incomplete transfers, invalid counts, offsets or padding, wrong identities, missing checksums, corruption and a contradictory repeat after apparent completion.
+- [Paired tests](../../tests/test_sdk_original_reference.py) used a generated private card layout, a single simulated account login, two bindings, independent lists and a simulated five-minute interval. Both download requests matched the current reference. A disagreement with the first card file stopped the second wake. A changed second list stopped the SDK file request. The SDK temporary directory was removed on success and handled failures.
+- A separate UDP loopback run used a one-second gap between synthetic peers. Both readers listed 265 records across three pages, selected 264 and reconstructed the same 447-block JPEG. The file bytes, native name, dimensions and SHA-256 matched the generated source. Both peers saw the same seven controls and transport acknowledgements. Local sockets closed and remote release remained unconfirmed.
+- Wheel inspection and development ZIP verification passed on both interpreters. A fresh CPython 3.12.16 environment passed `deploy/check-package.sh`. Ruff and mypy checks covered the camera library and checkout tools. The installed download paths and pinned SDK remain unchanged.
+
+## DL04 paired motion original 2026-12-13
+
+**Passed for one previously recorded PIR still.** The operator ran the [original comparison](DL04_ORIGINAL.md) at [`b6ef565581af`](https://github.com/nocusham/ucon-trailcam-smtp/commit/b6ef565581af3b94f6c7da5c8d46f633caf27272) on Ubuntu 26.04.1 with CPython 3.14.4. All 105 focused tests passed on that revision. Offline preflight found two cloud candidates, 256 indexed stills, an exclusive match and a valid HD and preview pair. The operator reported at least one later recording since copying the card. The historical interval remained fixed.
+
+Both downloads matched each other and the independent HD copy byte for byte. Checks passed for the recording key, UTC capture second, native name, byte count, decoded JPEG dimensions, MD5 and SHA-256. The expected camera basename came from the private index and the camera wall-clock zone. Each transfer supplied its own positive size and camera MD5. The second session used the checkout adapter for the deferred **list** total and the unchanged service download function for the **file**.
+
+| Observation | Independent reader | SDK reference |
+| --- | ---: | ---: |
+| Agreeing directory replies from six targets | 5 of 5 received | 6 of 6 received |
+| Eligible relays / rank of private reference | 4 / 1 | 4 / 1 |
+| Wake datagrams / binding requests | 1 / 5 | 1 / 5 |
+| Distinct list records / selected | 265 / 264 | 265 / 264 |
+| Original read through verification | 1,243 ms | 1,625 ms |
+| Session through local close | 8,177 ms | 8,302 ms |
+| Logout reply length / local close time | 68 bytes / 15 ms | 68 bytes / 15 ms |
+
+**Transfer and timing.** The independent reader received a 60-byte metadata body and all 260 expected blocks, with no repeats and a zero-padded final slot. Both requests were acknowledged. Its relay socket sent 26,380 and received 641,366 UDP payload bytes over the session. It counted 517 accepted KCP datagrams, no rejected ones and no oversized datagrams. The SDK report omits partial traffic counters. These host observations exclude directory and account traffic and cannot establish SIM or battery use. The original read times differ by 382 ms in this pair. The SDK time includes temporary file handling. A single fixed-order pair cannot establish a performance advantage or repeatability.
+
+**Inventory.** Both readers returned 265 distinct records in the same order across three pages of 126, 126 and 13 records. No duplicates or guard differences occurred. The same 140 motion and 116 network stills matched the index. Both previous cloud candidates had exclusive matches. Only the chosen motion still was downloaded in each session.
+
+All eight previously differing entries outside the still set had one index key and one reader key at the same second. No ambiguous seconds or unpaired keys remained. Length and raw event matched in all eight comparisons. The raw status differed in all eight. This accounts for the key differences without evidence of eight missing files. The counters do not reveal the transmitted values, their meaning or the contents of those files. Keep the raw status in the identity check. Full selected and padded index equality both remained false.
+
+**Closure.** The second session started 300.813 seconds after the first context exited. Both sockets closed locally. Each 68-byte logout reply contained the conversation bytes and a nonzero four-byte word at offset 16. The probe reports only whether the word was zero. Its value and meaning are unknown. The reader checks binding and return route only for 124- and 212-byte replies, so the two null fields indicate checks that did not run. Successful reconnect confirms another read was possible after this gap. It cannot establish when the relay released resources. Exit `2` with `comparison.equal=true` and `both_match_card_hd=true` preserves `close/unconfirmed`.
+
+**Offline follow-up.** [Synthetic tests](https://github.com/nocusham/ucon-trailcam-smtp/commit/bffaf79539c8ec7e9139f4dd2bcb001bc6158202) cover the eight status-only differences, a changed PIR status that must block metadata and the second wake, and two 68-byte responses with invented nonzero words. An additional UDP loopback run used a generated 260-block JPEG and 68-byte replies. Both readers reproduced the original and left remote release unconfirmed. The hardware revision and the follow-up have identical runtime and checkout tool code. Wheel and development ZIP verification passed on both interpreters. A fresh CPython 3.12.16 environment passed `deploy/check-package.sh`.
+
+| Offline check after the field run | CPython 3.12.16 | CPython 3.13.5 |
+| --- | ---: | ---: |
+| Focused list and original suites | 107/107 | 107/107 |
+| Camera and checkout tools without the SDK | 233/233 | 233/233 |
+| Application including the checks above | 816/816 | 816/816 |
+| Camera tests against the wheel without the SDK | 165/165 | 165/165 |
+| Separate XG-23 suite | 25/25 | 25/25 |
 
 ## Decisions and original sources
 

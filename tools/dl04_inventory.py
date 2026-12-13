@@ -19,7 +19,7 @@ from ucon_trailcam_smtp.local_credentials import read_secret_values
 
 from .dl04_card import index_records
 from .dl04_field import read_run
-from .dl04_session import SessionProbe
+from .dl04_session import Attempt, SessionProbe
 
 
 @dataclass(frozen=True, repr=False)
@@ -33,39 +33,46 @@ class Window:
     card_padded: RecordKeys | None = None
 
 
-def window(args) -> Window:
-    if args.field_run:
-        history = read_run(args.field_run)
-        if (history['mode'] != 'live' or history['status'] not in ('app_pending', 'network_finished')
-                or history['clock_stable'] is not True):
-            raise ValueError
-        baseline, = [w for w in history['windows'] if w['label'] == 'baseline']
-        last, = [w for w in history['windows'] if w['label'] == 'relay_2']
-        if type(last['end']) is not int:
-            raise ValueError
-        begin, end = baseline['start'], last['end'] + 1
-        photos = history['photos']
-        if (end - begin > 3600 or len(photos) > 1024
-                or any(p['conflict'] is not False or type(p['stamp']) is not int or p['stamp'] < 0
-                       for p in photos)
-                or len({p['alias'] for p in photos}) != len(photos)):
-            raise ValueError
-        samples = tuple(p['stamp'] for p in photos)
-    else:
-        day = date.fromisoformat(args.day)
-        zone = ZoneInfo(args.zone)
-        start = datetime(day.year, day.month, day.day, tzinfo=zone)
-        finish = start + timedelta(days=1)
-        begin, end = int(start.timestamp()), int(finish.timestamp())
-        samples = ()
-    # Freeze a historical interval before either wake. Both padded requests must be in the past.
+def field_window(history: dict) -> Window:
+    if (history['mode'] != 'live' or history['status'] not in ('app_pending', 'network_finished')
+            or history['clock_stable'] is not True):
+        raise ValueError
+    baseline, = [w for w in history['windows'] if w['label'] == 'baseline']
+    last, = [w for w in history['windows'] if w['label'] == 'relay_2']
+    if type(last['end']) is not int:
+        raise ValueError
+    begin, end = baseline['start'], last['end'] + 1
+    photos = history['photos']
+    if (end - begin > 3600 or len(photos) > 1024
+            or any(p['conflict'] is not False or type(p['stamp']) is not int or p['stamp'] < 0
+                   for p in photos)
+            or len({p['alias'] for p in photos}) != len(photos)):
+        raise ValueError
+    samples = tuple(p['stamp'] for p in photos)
     if query_bounds(begin, end)[1] >= time():
         raise ValueError
     return Window(begin, end, samples)
 
 
+def window(args) -> Window:
+    if args.field_run:
+        return field_window(read_run(args.field_run))
+    day = date.fromisoformat(args.day)
+    zone = ZoneInfo(args.zone)
+    start = datetime(day.year, day.month, day.day, tzinfo=zone)
+    finish = start + timedelta(days=1)
+    begin, end = int(start.timestamp()), int(finish.timestamp())
+    # Freeze a historical interval before either wake. Both padded requests must be in the past.
+    if query_bounds(begin, end)[1] >= time():
+        raise ValueError
+    return Window(begin, end)
+
+
 def card_window(span: Window, source: Path, page_check: bool) -> Window:
-    records = index_records(source)
+    return indexed_window(span, index_records(source), page_check)
+
+
+def indexed_window(span: Window, records: list[tuple[int, int, int, int]], page_check: bool) -> Window:
     rows = [r for r in records if r[1] == 65535 and r[2] in (3, 4) and r[3] == 1]
     begin, end = span.begin, span.end
     if page_check:
@@ -167,7 +174,29 @@ def compare(native: Snapshot, reference: Snapshot) -> dict:
             'order_changed': equal and native.all_rows != reference.all_rows}
 
 
+def attempt_report(name: str, attempt: Attempt) -> dict:
+    details = asdict(attempt)
+    report: dict = {'reader': name, 'attempt': details}
+    listing = details['session'] and details['session']['listing']
+    if listing:
+        if listing['rejection'] is None:
+            listing.pop('rejection')
+        if not listing['deferred_pages']:
+            for key in ('deferred_pages', 'zero_based_order', 'final_rows'):
+                listing.pop(key)
+        elif name == 'sdk':
+            listing['total_adapter'] = True
+    if name == 'sdk' and details['session']:
+        # The SDK owns the post-binding receive loop. Do not compare partial counters.
+        for key in ('list_acked', 'settings_acked', 'kcp_datagrams', 'rejected_kcp',
+                    'udp_sent_bytes', 'udp_received_bytes', 'oversized_datagrams'):
+            details['session'].pop(key, None)
+    return report
+
+
 class InventoryProbe(SessionProbe):
+    expected_original: str | None = None
+
     def __init__(self, values: dict[str, str], span: Window):
         # A supplied reference always constrains delivery. Refresh the directory in both sessions.
         super().__init__(values, compare_relays='DL04_RELAY_IPV4' in values)
@@ -178,6 +207,7 @@ class InventoryProbe(SessionProbe):
     def _reader(self, selected: str, password: str) -> DL04Reader:
         self.current = self.reader_type(selected, password, relay=self._targets[0],
                                         alternatives=self._targets[1:], listing=True,
+                                        expected_original=self.expected_original,
                                         diagnostic_keys=self.span.card if self.reader_type is DL04Reader else None)
         return self.current
 
@@ -195,28 +225,22 @@ class InventoryProbe(SessionProbe):
             attempt = await self.once(read=read)
         finally:
             self.current = None
-        details = asdict(attempt)
-        report: dict = {'reader': name, 'attempt': details}
-        listing = details['session'] and details['session']['listing']
-        if listing:
-            if listing['rejection'] is None:
-                listing.pop('rejection')
-            if not listing['deferred_pages']:
-                for key in ('deferred_pages', 'zero_based_order', 'final_rows'):
-                    listing.pop(key)
-            elif name == 'sdk':
-                listing['total_adapter'] = True
-        if name == 'sdk' and details['session']:
-            # The SDK owns the post-binding receive loop. Do not compare partial counters.
-            for key in ('list_acked', 'settings_acked', 'kcp_datagrams', 'rejected_kcp',
-                        'udp_sent_bytes', 'udp_received_bytes', 'oversized_datagrams'):
-                details['session'].pop(key, None)
+        report = attempt_report(name, attempt)
         if not attempt.can_reconnect or snapshot is None:
             print(json.dumps(report), flush=True)
             return None
         report['inventory'] = snapshot.counts(self.span)
         print(json.dumps(report), flush=True)
         return snapshot
+
+
+async def wait_for_reference(idle: int) -> None:
+    print('2. Local socket closed. Keep all other account clients paused.', flush=True)
+    while idle > 0:
+        print(f'Waiting {idle} s before a fresh reference session.', flush=True)
+        delay = min(idle, 60)
+        await asyncio.sleep(delay)
+        idle -= delay
 
 
 async def run(probe: InventoryProbe, reference: type[DL04Reader] | None, idle: int) -> int:
@@ -231,12 +255,7 @@ async def run(probe: InventoryProbe, reference: type[DL04Reader] | None, idle: i
     if reference is None:
         print('Native inventory complete. No SDK comparison requested. Relay release unconfirmed.')
         return 2
-    print('2. Local socket closed. Keep all other account clients paused.', flush=True)
-    while idle > 0:
-        print(f'Waiting {idle} s before a fresh reference session.', flush=True)
-        delay = min(idle, 60)
-        await asyncio.sleep(delay)
-        idle -= delay
+    await wait_for_reference(idle)
     print('3. Reading the same interval with the SDK list path.', flush=True)
     other = await probe.inventory('sdk', reference)
     if other is None:

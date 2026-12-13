@@ -140,7 +140,7 @@ Keep the entire run directory private. Review only aggregate fields from `summar
 | `directory.masters`, `replies`, `agreeing`, `eligible` | Reviewed DNS matches, valid responses, size of the largest group agreeing on the ordered list, and usable candidates. `reference_rank` starts at 1. `relay_rank` in the session records which candidate acknowledged the wake. |
 | Battery and raw signal | Snapshots from the device list. Their freshness and units need field validation. |
 | Wake, binding, first media, readiness and close timings | Which stage took time or failed. UDP payload byte counts are host observations. An oversized datagram can be truncated. Accepted and rejected KCP counts help distinguish traffic from usable responses. |
-| Logout reply, status and conversation bytes | For 124- and 212-byte replies, `binding_echo` checks both binding words and `route_echo` checks the return route. `conversation_echo` records only a byte occurrence. An echo cannot prove remote release. |
+| Logout reply, status and conversation bytes | For 124- and 212-byte replies, `binding_echo` checks both binding words and `route_echo` checks the return route. For a [68-byte reply](TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13), both checks stay unset. `conversation_echo` records only a byte occurrence. An echo cannot prove remote release. |
 | JPEG, cloud and index candidates | Filename time uses a provisional ±2 s comparison. Multiple candidates in either direction remain ambiguous. Previews and network wakes with recognized filenames are excluded from PIR matching. Counts and names alone cannot prove original identity. |
 | Camera log | Compare the specific `pir_wake`, `skipped_save`, `clients_1` and `clients_0` counts within each window. Generic keyword totals can include configuration entries. Counts alone give no event order. A PIR wake can end before a picture is saved. |
 | Phone timing | A separate observation of the official client, possibly after a new login. Keep login, action and shutdown windows separate from the Python relay sessions. |
@@ -165,7 +165,7 @@ Each live attempt prints one JSON line. Record the commit, Python version, chose
 | `ready_ms`, `elapsed_ms` | Time from session start to readiness and through local cleanup, excluding account discovery. Missing readiness remains visible after a timeout. |
 | `idle_ms` | Measured gap from previous context exit to the next session start, including the requested wait and device refresh. It does not measure camera sleep. |
 | `session.local_closed` | The local socket was released. |
-| `session.close`, `reply_bytes`, `status_zero` | Logout outcome, reply length and whether the raw status was zero for a recognized reply layout. Review the binding and route comparisons where present. Remote release remains unconfirmed. |
+| `session.close`, `reply_bytes`, `status_zero` | Logout outcome, reply length and whether the four bytes at offset 16 were zero for a recognized length. The meaning of a nonzero word on the 68-byte layout is unknown. Review the binding and route comparisons where present. Remote release remains unconfirmed. |
 | `error_stage`, `error_reason` | Primary failure or `close` / `unconfirmed`. A failed read remains the primary failure if cleanup also fails. |
 
 Exit **0** indicates successful local preflight. The current reader reports exit **2** after readiness and local cleanup because remote release is unconfirmed. Exit **1** indicates a failed check. Invalid command-line usage produces help text and exit 2 without a JSON attempt.

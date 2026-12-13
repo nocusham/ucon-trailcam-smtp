@@ -68,7 +68,8 @@ def _kind(path: Path) -> str | None:
     return None
 
 
-def _inventory(root: Path, skipped: Counter, data: dict, zone: ZoneInfo, *, index_only: bool = False):
+def _inventory(root: Path, skipped: Counter, data: dict, zone: ZoneInfo, *,
+               index_only: bool = False, wanted: set[tuple[str, ...]] | None = None):
     device = root.stat().st_dev
     budget = _BUDGET
     visited = 0
@@ -98,6 +99,8 @@ def _inventory(root: Path, skipped: Counter, data: dict, zone: ZoneInfo, *, inde
             if index_only and name.lower() not in _INDEX_NAMES:
                 continue
             path = Path(folder, name)
+            if wanted is not None and _photo_key(path.relative_to(root)) not in wanted:
+                continue
             kind = _kind(path)
             if not kind:
                 skipped['other_files'] += 1
@@ -170,7 +173,7 @@ def _database(payload: bytes, sidecars: bool, targets: set[int]) -> dict:
     return result
 
 
-def _index_rows(payload: bytes) -> list[tuple[int, int, int, int]] | None:
+def _index_rows(payload: bytes) -> list[tuple[int, int, int, int, int]] | None:
     """Accept only the observed linear, zero-padded layout. Index seconds are UTC."""
     if len(payload) != 512 * 1024:
         return None
@@ -184,7 +187,7 @@ def _index_rows(payload: bytes) -> list[tuple[int, int, int, int]] | None:
         if not stamp or stamp < previous or ms >= 1000:
             return None
         previous = stamp
-        rows.append((stamp, length, event, flag))
+        rows.append((stamp, ms, length, event, flag))
     return rows
 
 
@@ -193,7 +196,7 @@ def _index(payload: bytes, data: dict) -> dict | None:
     if rows is None:
         return None
     photos: Counter[str] = Counter()
-    for stamp, length, event, flag in rows:
+    for stamp, _, length, event, flag in rows:
         if length == 65535 and flag == 1 and event in (3, 4):
             kind = 'pir' if event == 4 else 'network'
             photos[f'{window_for(stamp, data)}_{kind}'] += 1
@@ -202,6 +205,10 @@ def _index(payload: bytes, data: dict) -> dict | None:
 
 
 def index_records(source: Path) -> list[tuple[int, int, int, int]]:
+    return [(t, length, event, flag) for t, _, length, event, flag in index_entries(source)]
+
+
+def index_entries(source: Path) -> list[tuple[int, int, int, int, int]]:
     """Read both index copies without opening photos or logs. Keep every recording type."""
     root = source.resolve(strict=True)
     if (source.is_symlink() or not root.is_dir() or root in (Path('/'), Path.home())
@@ -222,6 +229,29 @@ def index_records(source: Path) -> list[tuple[int, int, int, int]]:
     if rows is None:
         raise ValueError
     return rows
+
+
+def _photo_key(path: Path) -> tuple[str, ...]:
+    return tuple(part.lower() for part in path.parts[-3:])
+
+
+def indexed_photos(source: Path, local: datetime, ms: int) -> tuple[bytes, bytes]:
+    """Read only the expected HD and preview pair from an already checked card copy."""
+    root = source.resolve(strict=True)
+    date = local.strftime('%y%m%d')
+    base = f'{local:%H%M%S}_{ms:03d}_65535_p'
+    hd, preview = ('hdpic', date, base + 'h.jpg'), ('snaps', date, base + '.jpg')
+    skipped: Counter[str] = Counter()
+    found: dict[tuple[str, ...], bytes] = {}
+    for path, _, payload in _inventory(root, skipped, {'windows': [], 'photos': []},
+                                        ZoneInfo('UTC'), wanted={hd, preview}):
+        key = _photo_key(path.relative_to(root))
+        if key in found:
+            raise ValueError
+        found[key] = payload
+    if skipped or set(found) != {hd, preview}:
+        raise ValueError
+    return found[hd], found[preview]
 
 
 def _index_pair(databases: list[dict]) -> dict:

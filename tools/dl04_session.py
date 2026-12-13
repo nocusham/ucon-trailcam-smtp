@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from time import monotonic
@@ -62,11 +63,15 @@ class SessionProbe:
     def _factory(self, selected: str, password: str) -> DL04Reader:
         if selected != self.uid or not self._targets:
             raise CameraError(Stage.OPEN, Reason.IDENTITY)
-        reader = DL04Reader(selected, password, relay=self._targets[0], alternatives=self._targets[1:])
+        reader = self._reader(selected, password)
         self.attempt.session = reader.evidence
         return reader
 
-    async def once(self, *, directory_only: bool = False) -> Attempt:
+    def _reader(self, selected: str, password: str) -> DL04Reader:
+        return DL04Reader(selected, password, relay=self._targets[0], alternatives=self._targets[1:])
+
+    async def once(self, *, directory_only: bool = False,
+                   read: Callable[[ReadSession], None] | None = None) -> Attempt:
         attempt = self.attempt = Attempt()
         start = None
         try:
@@ -86,8 +91,10 @@ class SessionProbe:
             start = monotonic()
             if self.previous_end is not None:
                 attempt.idle_ms = round((start - self.previous_end) * 1000)
-            with ReadSession(device):
+            with ReadSession(device) as session:
                 attempt.ready_ms = round((monotonic() - start) * 1000)
+                if read is not None:
+                    read(session)
         except CameraError as error:
             attempt.error_stage = error.stage
             attempt.error_reason = error.reason

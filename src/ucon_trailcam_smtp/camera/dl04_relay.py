@@ -1,4 +1,4 @@
-"""One read-only DL04 readiness check with relay selection before binding."""
+"""Single-use DL04 connection for a settings read and an optional SD inventory."""
 import secrets
 import struct
 from collections.abc import Iterator
@@ -10,11 +10,12 @@ from kcp.extension import KCP
 
 from ..h4_compat import matches_requested_conv
 from . import _p4p as wire
+from . import dl04_sd
 from .contracts import CameraError, Reason, Recording, SDPage, Stage, Transfer
 from .dl04_discovery import relay_address
 
 _MAX_FRAME = 2 * 1024 * 1024
-_READ_SETTINGS = struct.pack('<4I4x', 3, 0, 4, 960)
+_READ_SETTINGS = dl04_sd.SETTINGS
 
 
 @dataclass
@@ -33,6 +34,8 @@ class SessionEvidence:
     bound_ms: int | None = None
     first_media_ms: int | None = None
     settings_acked: bool = False
+    listing: dl04_sd.ListEvidence | None = None
+    list_acked: bool = False
     close: str = 'not_bound'
     reply_bytes: int | None = None
     status_zero: bool | None = None
@@ -43,7 +46,7 @@ class SessionEvidence:
     local_closed: bool = False
 
 
-def _frames(buffer: bytearray, message: bytearray) -> Iterator[tuple[int, int, int]]:
+def _frames(buffer: bytearray, message: bytearray) -> Iterator[tuple[int, int, int, bytes]]:
     """Drain complete RDT headers, retaining only an unfinished frame across messages."""
     buffer.extend(message)
     while len(buffer) >= 16:
@@ -52,14 +55,16 @@ def _frames(buffer: bytearray, message: bytearray) -> Iterator[tuple[int, int, i
             raise CameraError(Stage.OPEN, Reason.INVALID)
         if len(buffer) < size + 16:
             return
+        body = bytes(buffer[16:size + 16]) if (kind, code) == (4, 257) else b''
         del buffer[:size + 16]
-        yield kind, code, size
+        yield kind, code, size, body
 
 
 class DL04Reader:
     """Single-use Reader. Construction performs no I/O. Use through ReadSession."""
 
-    def __init__(self, uid: str, password: str, *, relay: str, alternatives: tuple[str, ...] = ()):
+    def __init__(self, uid: str, password: str, *, relay: str, alternatives: tuple[str, ...] = (),
+                 listing: bool = False):
         if len(alternatives) > 3 or len({relay, *alternatives}) != 1 + len(alternatives):
             raise CameraError(Stage.OPEN, Reason.INVALID)
         self._peer = (str(relay_address(relay)), 20001)
@@ -70,6 +75,13 @@ class DL04Reader:
         self._alive: bytes | None = None
         self._used = False
         self._start = 0.0
+        self._listing = listing
+        self._kcp: KCP | None = None
+        self._outgoing: list[bytes] = []
+        self._buffer = bytearray()
+        self.inventory: tuple[Recording, ...] = ()
+        self._predates_ack = False
+        self._clock_start = self._next_bind = 0.0
         self.evidence = SessionEvidence()
 
     def _send(self, packet: bytes) -> None:
@@ -144,87 +156,145 @@ class DL04Reader:
                     return reply
         raise TimeoutError
 
+    def _flush(self) -> None:
+        assert self._kcp is not None and self._alive is not None
+        self._kcp.flush()
+        for data in self._outgoing:
+            self._send(wire.encode(0x00241409, data, route=self._alive[6:8]))
+        self._outgoing.clear()
+
+    def _batch(self, *messages: bytes) -> None:
+        assert self._kcp is not None
+        self._predates_ack = bool(self._buffer)
+        for message in messages:
+            self._kcp.enqueue(message)
+        self._flush()
+
+    def _poll(self, deadline: float) -> list[tuple[int, int, int, bytes]]:
+        """Drive one tick and fully drain queued frames before changing phases."""
+        assert self._kcp is not None and self._alive is not None
+        now = monotonic()
+        if now >= self._next_bind:
+            self._send(wire.bind(self._alive))
+            self._next_bind = now + 1
+        self._kcp.update(int((now - self._clock_start) * 1000))
+        self._flush()
+        reply = self._receive(deadline, poll_until=now + 0.02)
+        if not reply or wire.command(reply) != wire.RELAY_DATA:
+            return []
+        if not wire.valid_segments(reply[16:], int.from_bytes(self._alive[24:28], 'little')):
+            self.evidence.rejected_kcp += 1
+            return []
+        self._kcp.receive(reply[16:])
+        self.evidence.kcp_datagrams += 1
+        self._flush()
+        acked = self._kcp.get_outbound_packets() == 0
+        if self.evidence.phase == 'settings' and acked:
+            self.evidence.settings_acked = True
+        if self.evidence.phase == 'listing' and acked:
+            self.evidence.list_acked = True
+        frames = []
+        while message := self._kcp.get_received():
+            for frame in _frames(self._buffer, message):
+                if acked and not self._predates_ack:
+                    frames.append(frame)
+                self._predates_ack = False
+        if not acked:
+            self._predates_ack = bool(self._buffer)
+        return frames
+
     def _read_settings(self, alive: bytes) -> None:
-        keepalive = wire.bind(alive)
-        self._send(keepalive)
-        started = monotonic()
-        next_bind = started + 1
-        conv = int.from_bytes(alive[24:28], 'little')
-        kcp = KCP(int.from_bytes(alive[24:28], 'little', signed=True),
-                  no_delay=True, update_interval=10, resend_count=0, no_congestion_control=True,
-                  send_window_size=128, receive_window_size=256)
-        # Native KCP callbacks cannot propagate Python socket exceptions.
-        outgoing: list[bytes] = []
-        kcp.include_outbound_handler(lambda _, data: outgoing.append(data))
-
-        def flush() -> None:
-            kcp.flush()
-            for data in outgoing:
-                self._send(wire.encode(0x00241409, data, route=alive[6:8]))
-            outgoing.clear()
-
+        self._send(wire.bind(alive))
+        self._clock_start = monotonic()
+        self._next_bind = self._clock_start + 1
+        self._kcp = KCP(int.from_bytes(alive[24:28], 'little', signed=True),
+                        no_delay=True, update_interval=10, resend_count=0, no_congestion_control=True,
+                        send_window_size=128, receive_window_size=256)
+        # Native callbacks cannot propagate socket exceptions. Flush in Python.
+        outgoing = self._outgoing
+        self._kcp.include_outbound_handler(lambda _, data: outgoing.append(data))
         self.evidence.phase = 'media'
-        buffer = bytearray()
-        requested = False
-        predates_ack = False
-        deadline = started + 20
-        while (now := monotonic()) < deadline:
-            if now >= next_bind:
-                self._send(keepalive)
-                next_bind = now + 1
-            kcp.update(int((now - started) * 1000))
-            flush()
-            reply = self._receive(deadline, poll_until=now + 0.02)
-            if not reply or wire.command(reply) != wire.RELAY_DATA:
+        deadline = self._clock_start + 20
+        while monotonic() < deadline:
+            frames = self._poll(deadline)
+            if monotonic() >= deadline:
+                break
+            if self.evidence.phase == 'media':
+                if any(kind == 0x11 and size > 16 for kind, _, size, _ in frames):
+                    self.evidence.first_media_ms = round((monotonic() - self._start) * 1000)
+                    self.evidence.phase = 'settings'
+                    if self._listing:
+                        self._batch(_READ_SETTINGS, dl04_sd.COMPANION)
+                    else:
+                        self._batch(_READ_SETTINGS)
+                    deadline = monotonic() + 15
                 continue
-            if not wire.valid_segments(reply[16:], conv):
-                self.evidence.rejected_kcp += 1
-                continue
-            kcp.receive(reply[16:])
-            self.evidence.kcp_datagrams += 1
-            flush()  # Acknowledge even the datagram that completes readiness.
-            if requested and kcp.get_outbound_packets() == 0:
-                self.evidence.settings_acked = True
-            media = False
-            while message := kcp.get_received():
-                for kind, code, size in _frames(buffer, message):
-                    eligible = self.evidence.settings_acked and not predates_ack
-                    predates_ack = False
-                    if kind == 0x11 and size > 16:
-                        media = True
-                    if eligible and kind == 4 and code == 961:
-                        if size != 368:
-                            raise CameraError(Stage.OPEN, Reason.INVALID)
-                        if monotonic() >= deadline:
-                            raise TimeoutError
-                        self.evidence.phase = 'ready'
-                        return
-            if not self.evidence.settings_acked:
-                # Ignore older replies even if the remaining bytes arrive after the ACK.
-                predates_ack = bool(buffer)
-            if media and not requested:
-                self.evidence.first_media_ms = round((monotonic() - self._start) * 1000)
-                if monotonic() >= deadline:
-                    raise TimeoutError
-                self.evidence.phase = 'settings'
-                kcp.enqueue(_READ_SETTINGS)
-                flush()
-                requested = True
-                deadline = monotonic() + 15
+            for kind, code, size, _ in frames:
+                if kind == 4 and code == 961 and self.evidence.settings_acked:
+                    if size != 368:
+                        raise CameraError(Stage.OPEN, Reason.INVALID)
+                    self.evidence.phase = 'ready'
+                    return
         raise TimeoutError
 
-    def open(self) -> str:
+    def _open_bound(self) -> bytes:
         if self._used:
             raise CameraError(Stage.OPEN, Reason.CLOSED)
         self._used = True
         self._start = monotonic()
         self._wake()
         self._alive = self._bind(secrets.token_bytes(4))
-        self._read_settings(self._alive)
+        return self._alive
+
+    def open(self) -> str:
+        self._read_settings(self._open_bound())
         return self._uid.rstrip(b'\0').decode('ascii')
 
+    def _settle(self, seconds: float) -> None:
+        until = monotonic() + seconds
+        while monotonic() < until:
+            self._poll(until)
+
     def pages(self, begin: int, end: int) -> tuple[SDPage, ...]:
-        raise CameraError(Stage.LIST, Reason.UNAVAILABLE)
+        self.inventory = ()
+        pages = self._list(begin, end)
+        # Preserve the complete pre-filter set only until the connection closes.
+        self.inventory = tuple(row for page in pages for row in page.records)
+        return pages
+
+    def _list(self, begin: int, end: int) -> tuple[SDPage, ...]:
+        if self._kcp is None or self.evidence.phase != 'ready' or self.evidence.listing is not None:
+            raise CameraError(Stage.LIST, Reason.CLOSED)
+        if not self._listing:
+            raise CameraError(Stage.LIST, Reason.UNAVAILABLE)
+        # 257 has no proven request ID. Never reuse this binding for a second list.
+        request = dl04_sd.list_request(begin, end)
+        self.evidence.listing = dl04_sd.ListEvidence()
+        inventory = dl04_sd.Inventory(begin, end, self.evidence.listing)
+        self.evidence.phase = 'preparing_list'
+        self._settle(0.4)
+        self._batch(dl04_sd.STOP_LIVE)
+        self._settle(0.03)
+        self.evidence.phase = 'listing'
+        self._batch(request, _READ_SETTINGS)
+        deadline = monotonic() + 20
+        while monotonic() < deadline:
+            for kind, code, _, body in self._poll(deadline):
+                if (kind, code) == (4, 257):
+                    inventory.add(body)
+            if inventory.complete:
+                if monotonic() >= deadline:
+                    raise CameraError(Stage.LIST, Reason.TIMEOUT)
+                # A final settings reply or another page can be in a separate datagram.
+                # Extend neither the request deadline nor this drain on duplicates.
+                until = min(deadline, monotonic() + dl04_sd.DRAIN_SECONDS)
+                while monotonic() < until:
+                    for kind, code, _, body in self._poll(until):
+                        if (kind, code) == (4, 257):
+                            inventory.add(body)
+                self.evidence.phase = 'listed'
+                break
+        return inventory.finish()
 
     def original(self, recording: Recording) -> Transfer:
         raise CameraError(Stage.DOWNLOAD, Reason.UNAVAILABLE)
@@ -252,6 +322,10 @@ class DL04Reader:
     def close(self) -> bool:
         self._used = True
         self._password = b''
+        self.inventory = ()
+        self._kcp = None
+        self._buffer.clear()
+        self._outgoing.clear()
         if self._udp is not None:
             closing = monotonic()
             try:

@@ -1,0 +1,124 @@
+"""Checkout-only reference. Run the existing SDK list path over a verified DL04 binding."""
+import struct
+from importlib.metadata import version
+from time import monotonic
+
+from kcp.extension import KCP
+
+from ucon_trailcam_smtp.camera import CameraError, Reason, Recording, SDPage, Stage
+from ucon_trailcam_smtp.camera import _p4p as wire
+from ucon_trailcam_smtp.camera.dl04_relay import DL04Reader
+from ucon_trailcam_smtp.camera.dl04_sd import DRAIN_SECONDS, ListEvidence, query_bounds
+from ucon_trailcam_smtp.h4_events import list_events_staged
+from ucon_trailcam_smtp.sdk_relay import DiagnosticRelay, relay_compat
+
+
+def check_version() -> None:
+    if version('p4p-camera-sdk') != '0.1.16':
+        raise ValueError
+
+
+class _Reference(DiagnosticRelay):
+    """Use the service's RDT and SDK parsers, without SDK discovery or fallback."""
+    def __init__(self):
+        # The socket is already bound. The SDK needs no credentials at this stage.
+        super().__init__('', '')
+        self.started = monotonic()
+        self.pages = ListEvidence()
+        self.write_failed = False
+        self.rows_seen = 0
+
+    def _clock(self):
+        return int((monotonic() - self.started) * 1000)
+
+    def _drain_frames(self):
+        for kind, body in super()._drain_frames():
+            if self.write_failed:
+                raise CameraError(Stage.LIST, Reason.FAILED)
+            if kind == 961 and len(body) != 368:
+                raise CameraError(Stage.LIST, Reason.INVALID)
+            if kind == 257:
+                if self.phase != 'SD query' or len(body) < 12 or body[:4] != bytes(4):
+                    raise CameraError(Stage.LIST, Reason.INVALID)
+                count, total = struct.unpack_from('<BH', body, 7)
+                if count > total or len(body) != 12 + count * 8:
+                    raise CameraError(Stage.LIST, Reason.INVALID)
+                if self.pages.total is not None and total != self.pages.total:
+                    raise CameraError(Stage.LIST, Reason.INCOMPLETE)
+                self.pages.total = total
+                self.pages.pages += 1
+                self.rows_seen += count
+                if self.pages.pages > 1024 or (total and not count):
+                    raise CameraError(Stage.LIST, Reason.INCOMPLETE)
+            yield kind, body
+
+
+class ReferenceReader(DL04Reader):
+    """Separate KCP session and SDK list parser, sharing only checked connection setup and cleanup."""
+    _reference: _Reference | None = None
+
+    def open(self) -> str:
+        check_version()
+        alive = self._open_bound()
+        stream = self._reference = _Reference()
+        stream.sock = self._udp
+        stream.relay_addr = self._peer
+        stream.keepalive = wire.bind(alive)
+        stream.kcp = KCP(int.from_bytes(alive[24:28], 'little', signed=True),
+                         no_delay=True, update_interval=10, resend_count=0, no_congestion_control=True,
+                         send_window_size=128, receive_window_size=256)
+
+        def output(_, data):
+            try:
+                self._send(wire.encode(0x00241409, bytes(data), route=alive[6:8]))
+            except (OSError, CameraError):
+                stream.write_failed = True
+
+        stream.kcp.include_outbound_handler(output)
+        self._send(stream.keepalive)
+        self.evidence.phase = 'media'
+        with relay_compat(stream):
+            stream.wait_for_live_stream()
+        self.evidence.first_media_ms = round((monotonic() - self._start) * 1000)
+        self.evidence.phase = 'reference_stream'
+        return self._uid.rstrip(b'\0').decode('ascii')
+
+    def _list(self, begin: int, end: int) -> tuple[SDPage, ...]:
+        stream = self._reference
+        if stream is None or self.evidence.phase != 'reference_stream':
+            raise CameraError(Stage.LIST, Reason.CLOSED)
+        first, last = query_bounds(begin, end)
+        self.evidence.phase = 'reference_listing'
+        self.evidence.listing = stream.pages
+        try:
+            with relay_compat(stream):
+                events = list_events_staged(stream, first, last, flow='app', wait_live=False)
+                # The SDK stops at the first complete total. Check pending and trailing
+                # pages and acknowledge the paired settings reply before logout.
+                keys = {(e.start_time, e.length, e.src_event, e.src_status) for e in events}
+                for kind, body in stream.poll_ioctrl(timeout=DRAIN_SECONDS):
+                    if kind == 257 and any(row not in keys for row in struct.iter_unpack('<IHBB', body[12:])):
+                        raise CameraError(Stage.LIST, Reason.INVALID)
+        except TimeoutError:
+            if stream.pages.pages:
+                raise CameraError(Stage.LIST, Reason.INCOMPLETE) from None
+            raise
+        except ValueError:
+            raise CameraError(Stage.LIST, Reason.INVALID) from None
+        if stream.write_failed or stream.pages.total is None:
+            raise CameraError(Stage.LIST, Reason.FAILED)
+        rows = tuple(Recording(e.start_time, e.length, e.event_type, e.src_event, e.src_status)
+                     for e in events)
+        if any(not first <= e.start_time <= last for e in rows):
+            raise CameraError(Stage.LIST, Reason.INVALID)
+        stream.pages.unique = len(rows)
+        stream.pages.duplicates = stream.rows_seen - len(rows)
+        self.evidence.phase = 'listed'
+        return (SDPage(stream.pages.total, rows),)
+
+    def close(self) -> bool:
+        if self._reference is not None:
+            self._reference.kcp = None
+            self._reference.sock = None
+            self._reference = None
+        return super().close()

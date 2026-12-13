@@ -28,6 +28,7 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | DL04 relay discovery · step 4 of #41 | Debian 13 x86-64, CPython 3.12.16 and 3.13.5, `d2eff32773a5` | 153/153 SDK-free checks and all 698 application tests passed on each interpreter. [Directory and logout verification](development/TEST_EVIDENCE.md#dl04-relay-discovery-and-close-correlation-2026-12-13) covers simulated peers. |
 | DL04 field comparison · step 4 of #41 | Operator's Ubuntu VM, CPython 3.14.4, `a8fddc92f2da` | [Two settings reads](development/TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13), five-minute idle reconnect, two closed local sockets and two camera disconnects. Relay resource release remains unconfirmed. |
 | DL04 follow-up · step 4 of #41 | CPython 3.12.16 and 3.13.5, `40c8f7419119` | 164/164 SDK-free checks and 709/709 application tests per interpreter. [Offline coverage](development/TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) includes revised logout routing, both reply sizes and card review. The revised logout awaits live verification. |
+| DL04 SD comparison · step 5 of #41 | CPython 3.12.16 and 3.13.5, `a16774f2b70a` | 201/201 checks without the SDK and 757/757 application tests per interpreter. [Paired synthetic reads](development/TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) include a list larger than one page. Live comparison remains open. |
 
 [Detailed verification milestones and source links](development/TEST_EVIDENCE.md)
 

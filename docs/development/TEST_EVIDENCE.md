@@ -378,6 +378,24 @@ The first walk included a PIR wake and a skipped save. There was no correspondin
 
 Both interpreters passed local UDP directory and reconnect checks, wheel inspection and ZIP verification. Loopback peers exercised both native reply lengths with a nonzero return route. A fresh Python 3.12.16 environment passed `deploy/check-package.sh` including the application suite. The revised logout still needs a live check. Verify the route and binding comparisons on the next authorized camera visit. The service, SDK pin, queue and SMTP path remain unchanged.
 
+## DL04 SD inventory 2026-12-13
+
+The [step 5 comparison](DL04_SD_INVENTORY.md) at [`a16774f2b70a`](https://github.com/nocusham/ucon-trailcam-smtp/commit/a16774f2b70a181dbfeb6069de95f313dc1633a1) was verified offline. The earlier field run supplied the rationale for fixed historical bounds and independent card evidence. It did not exercise this reader.
+
+| Synthetic checks | CPython 3.12.16 | CPython 3.13.5 |
+| --- | ---: | ---: |
+| Camera and checkout tools without the SDK | 201/201 | 201/201 |
+| Application including those checks and the pinned SDK reference | 757/757 | 757/757 |
+| Camera tests against the wheel without the SDK | 135/135 | 135/135 |
+| Separate XG-23 suite | 25/25 | 25/25 |
+
+- [Native tests](../../tests/test_dl04_sd.py) exercised fragmented frames, a 255-row page, repeated and missing pages, inconsistent totals, overlapping timestamps, malformed replies, stale data and transport cleanup. A short explicit empty native response succeeded. The pinned SDK missed the corresponding short RDT response in simulation. The paired check withheld a result.
+- [Operator tests](../../tests/test_dl04_inventory.py) covered both daylight-saving transitions, private index pairs, ambiguous cloud candidates, failure before login and a card mismatch at the excluded end. The [SDK comparison](../../tests/test_sdk_inventory_reference.py) used two distinct bindings, one mocked account login and a simulated 300-second idle interval. Both paths returned 258 unique synthetic records in different page orders. The same 256 remained after half-open filtering. Differences in raw status and extra trailing rows failed the comparison.
+- A separate local UDP check on each interpreter used a one-second gap between synthetic peers. Both paths issued the same five controls and returned the same two records. The final drain acknowledged the trailing settings response. The two peers exercised 124- and 212-byte logout replies with a nonzero return route. Both local sockets closed. Remote release remained unconfirmed.
+- Both interpreters passed wheel inspection and development ZIP verification. A fresh CPython 3.12.16 environment passed `deploy/check-package.sh`. The checkout comparison, tests and research stayed outside the distributed wheel and ZIP.
+
+**Open hardware evidence.** Compare complete lists from the same authorized DL04, preferably including pagination and known boundary records. Check the revised logout fields during those sessions. A positive result would still leave motion-original byte comparison, service integration and endurance testing open.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

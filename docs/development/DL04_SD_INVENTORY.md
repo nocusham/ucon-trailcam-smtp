@@ -1,0 +1,91 @@
+# Compare DL04 SD lists
+
+The [step 5 tool](../../tools/dl04_inventory.py) compares a fixed historical interval in two separate sessions with the same authorized DL04. Reuse an existing [field run](DL04_READ_SESSION.md) and its private card copy. No new walk, phone recording, stopwatch or card removal is needed.
+
+**Status** · [Offline tests](TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) passed. The paired hardware comparison and live verification of the revised logout are pending. The worker continues to use SDK 0.1.16.
+
+## 1. Prepare an isolated comparison
+
+Use Bash in a clean checkout on Linux as a regular user. Keep this environment separate from the worker and the SDK-free field environment. Use Python 3.12 or later with a compiler and Python headers for KCP if needed. Installation needs access to a package source.
+
+```bash
+umask 077
+compare_dir=$(mktemp -d "$HOME/dl04-compare.XXXXXXXX")
+python3 -m venv "$compare_dir/venv"
+compare_py="$compare_dir/venv/bin/python"
+"$compare_py" -E -s -m pip install -r requirements.txt
+"$compare_py" -E -s -m pip check
+"$compare_py" -E -s -B -m unittest tests.test_dl04_sd tests.test_dl04_inventory tests.test_sdk_inventory_reference
+git rev-parse HEAD
+```
+
+Stop on a failed check. Keep the revision with the test notes. The [private file](DL04_READ_SESSION.md#prepare-a-private-test) must contain `UCON_ACCOUNT`, `UCON_PASSWORD` and `DL04_UID` for the same camera. Use mode `0600` or `0400` outside the checkout. Automatic relay selection needs no IP address. If `DL04_RELAY_IPV4` is present, the first directory choice must match it on **each** attempt. A mismatch stops the probe before that wake.
+
+## 2. Check the historical window offline
+
+Supply absolute paths when prompted. Never paste passwords or tokens into the shell. The field directory is the original run containing `timeline.private.json`. The SD directory is a separate, unchanged copy taken after the run. Confirm which camera and card produced these files. The timeline intentionally omits the camera UID.
+
+```bash
+read -r -p 'Private file path: ' probe_file
+read -r -p 'Completed field directory: ' field_dir
+read -r -p 'Private card copy directory: ' card_dir
+check=(--secrets-file "$probe_file" --field-run "$field_dir" --sd-copy "$card_dir")
+"$compare_py" -E -s -B -m tools.dl04_inventory "${check[@]}"
+```
+
+Expect `preflight` to be `ok`, `network` to be `false` and `reference` to be `true`. Inspect `card_stills` and `span_seconds`. The timeline must come from a completed live run with a stable clock, a baseline and a second relay window. The short interval covers the first baseline second through the last second of that relay window. A later phone session and shutdown are separate observations.
+
+The optional `--sd-copy` reads only a matching `ubia_record.db` and `ubia_record.dup` pair in one directory. Keep both in the original layout. Unknown layouts, differing copies, sidecars and ambiguous duplicate still identities stop the check. The observed linear index supplies UTC seconds, native length, raw event and status. Only stills with length 65535, event 3 or 4 and status 1 are a card reference. The tool opens no photos or logs. An indexed still alone cannot establish that the JPEG exists.
+
+### Optional pagination and boundary check
+
+With enough existing photos, try this **offline** before choosing the live interval.
+
+```bash
+"$compare_py" -E -s -B -m tools.dl04_inventory "${check[@]}" --page-check
+```
+
+This moves the start to the 256th most recent indexed still through the end of the field window. The first later still becomes the **excluded** end. The padded response must contain both edge records. At least 256 stills must remain after filtering. One page can carry at most 255 entries. This tests pagination and both edges in one pair of sessions. Calendar span limits on the camera are unknown. A truncated long interval cannot pass the comparison against the card if any expected still is missing.
+
+If the wider preflight succeeds and you want to test pagination, append the option once in this shell.
+
+```bash
+check+=(--page-check)
+```
+
+Otherwise keep the original short interval. Choose **one** interval for the live run. A shorter interval can demonstrate live pagination only if the camera actually splits it across pages.
+
+### Other inputs
+
+- If no private card copy is available, omit `--sd-copy` and `--page-check`. The comparison then measures agreement between readers only.
+- For a completed local calendar day, replace `--field-run "$field_dir"` with `--day YYYY-MM-DD --zone Europe/Berlin` using the actual date and camera zone. This accounts for both daylight-saving transitions. It uses no cloud samples. The padded interval must already have ended.
+- For one independent read in the [SDK-free environment](DL04_READ_SESSION.md#rehearse-without-equipment), add `--native-only` to preflight and live commands. This omits the SDK session and cannot establish agreement.
+
+## 3. Run the chosen comparison once
+
+1. Confirm the same DL04 in photo mode with its card installed and the host clock synchronized. If needed, insert the card only while the camera is fully off. Power on and leave the scene clear. A wake can create a photo and use battery and mobile data. Both queries end before either wake.
+2. Pause **every** worker, job and script using this account, including jobs for other cameras. Close Ucon and UBox on all devices. A login can invalidate other sessions. Leave the phone alone until the command exits.
+3. Run the command below. Check the prompt and type `START` only when ready. Press Enter to cancel before login.
+
+```bash
+"$compare_py" -E -s -B -m tools.dl04_inventory "${check[@]}" --live
+result=$?
+printf 'Exit code %s\n' "$result"
+```
+
+4. The independent reader opens first. If it succeeds, closes locally and agrees with any supplied card reference, the tool waits 300 seconds. No action is required. The same account session selects the camera again and checks the relay directory afresh. A fresh socket and conversation carry the SDK list request. There is no automatic login retry or third session.
+5. Wait for process exit before resuming account clients. The tool leaves the worker paused. It never requests playback, a file, a setting change or email. The camera can stream unsolicited data. The tool discards media and prints aggregate results without writing a report.
+
+## 4. Interpret the result
+
+| Observation | Meaning |
+| --- | --- |
+| `listing.pages`, `total`, `unique`, `duplicates` | Response frames, advertised total, distinct records and repeated rows before time filtering. Repeated pages alone cannot establish pagination. `multiple_pages_required` identifies totals above the single-page limit. |
+| `selected`, `at_begin`, `at_end` | The first second is included. The end second is excluded. The latter count comes from the padded response. For the wider check expect both edge counts to be positive and `card_stills_equal` to be true. |
+| `motion_stills`, `network_stills`, `cloud_candidates` | Type 4 and type 3 stills are separate. A cloud candidate needs one exclusive motion still within two seconds. Missing and ambiguous candidates remain explicit. Coverage depends on the earlier field samples. |
+| `comparison.equal` | Both the selected and padded sets match on start second, length, decoded type and both raw bytes. Differences inside and outside the window are counted separately. `order_changed` alone is acceptable. A matching empty selection provides no positive photo evidence. |
+| `close`, `reply_bytes`, `status_zero`, `route_echo`, `binding_echo`, `local_closed` | Compare logout correlation separately for each session. The revised logout checks two reply sizes. Even matching echoes and successful local closure leave remote resource release unconfirmed. |
+
+Exit `0` indicates successful preflight. Exit `2` after a completed read preserves the unresolved remote close. For paired acceptance require two usable results and `comparison.equal=true`. Argument errors can also return `2` with usage text. Exit `1` indicates cancellation, failed checks, a difference or an incomplete attempt. Stop and review the first failure before considering another run. A timeout is never a confirmed empty list. The pinned SDK can miss a short empty RDT response.
+
+Keep exact times, paths, identifiers, private indexes and any captures local. Share only the reviewed aggregate output, the code revision and platform. The next step requires a separate test of one motion-triggered original. No list result establishes byte identity.

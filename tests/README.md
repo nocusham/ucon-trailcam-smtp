@@ -12,6 +12,7 @@ python -m unittest discover -s tests -t . -v
 | Runtime, receipt transitions, retry and retention | The `tests/test_*.py` suite. Network boundaries use stubs or mock transports, and the socket traffic test uses UDP loopback. |
 | Internal camera interface and Ucon account | [Run the reader and account tests without the SDK](#camera-interface-without-the-sdk). The full suite also [compares both account paths](test_sdk_account_reference.py) with SDK 0.1.16 installed. |
 | DL04 session and checkout probe | [In-memory KCP peers](test_dl04_relay.py) and [probe tests](test_dl04_session_probe.py) run without the SDK. The full suite also [compares synthetic packets](test_sdk_relay_reference.py) to the current DL04 path. |
+| DL04 SD inventories | [Native KCP and page tests](test_dl04_sd.py) and [offline operator checks](test_dl04_inventory.py) run without the SDK. [Paired reference checks](test_sdk_inventory_reference.py) exercise the pinned SDK and the service list parser against synthetic peers. |
 | Source layout and SDK boundaries | `tests.test_package_layout`, `tests.test_runtime_boundaries`, `tests.test_sdk_boundaries` and `tests.test_cli_help`. |
 | XG-23 SD reads, KCP and simulated sessions | Run the [separate offline suite](../research/xg23/README.md) with `python3 -B -m unittest discover -s research/xg23/tests -t . -v`. It needs a C compiler and runs without the camera SDK. |
 | Packaging and disposable maintenance | The development scripts in [deployment](../deploy/README.md). |
@@ -28,7 +29,8 @@ Use a fresh virtual environment from the repository root. The [interface](../doc
 python -m pip install -c deploy/requirements-reference.txt Pillow httpx kcp
 python -c "from importlib.util import find_spec; assert find_spec('p4p_camera_sdk') is None"
 python -B -m unittest -v tests.test_camera_interface tests.test_ucon_account tests.test_dl04_relay tests.test_dl04_session_probe \
-  tests.test_dl04_field tests.test_dl04_card tests.test_dl04_capture tests.test_dl04_discovery
+  tests.test_dl04_field tests.test_dl04_card tests.test_dl04_capture tests.test_dl04_discovery \
+  tests.test_dl04_sd tests.test_dl04_inventory
 ```
 
-The [simulations](test_camera_interface.py) use single and repeated pages, whole and split transfers, and injected failures. The [account tests](test_ucon_account.py) use HTTPX mock transports, synthetic credentials and a controlled clock. These two suites also run without KCP. The DL04 tests use native KCP 0.1.6 with in-memory datagrams. Use Linux with a time zone database for SD mount checks and ambiguous local times. The [relay directory tests](test_dl04_discovery.py) supply simulated DNS records and connected UDP replies. All eight suites run without a real account, camera, research modules or SMTP access. The [live procedure](../docs/development/DL04_READ_SESSION.md) is a separate operator action.
+The [simulations](test_camera_interface.py) use single and repeated pages, whole and split transfers, and injected failures. The [account tests](test_ucon_account.py) use HTTPX mock transports, synthetic credentials and a controlled clock. These two suites also run without KCP. The DL04 tests use native KCP 0.1.6 with in-memory datagrams. Use Linux with a time zone database for SD mount checks and ambiguous local times. The [relay directory tests](test_dl04_discovery.py) supply simulated DNS records and connected UDP replies. All ten suites run without a real account, camera, research modules or SMTP access. The [live procedure](../docs/development/DL04_READ_SESSION.md) is a separate operator action.

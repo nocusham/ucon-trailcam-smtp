@@ -13,6 +13,7 @@ from . import _p4p as wire
 from . import dl04_original, dl04_sd
 from .contracts import CameraError, Reason, Recording, SDPage, Stage, Transfer
 from .dl04_discovery import relay_address
+from .dl04_metrics import MeasuredSocket, Meter
 
 _MAX_FRAME = 2 * 1024 * 1024
 _READ_SETTINGS = dl04_sd.SETTINGS
@@ -80,7 +81,8 @@ class DL04Reader:
         self._alternatives = tuple((str(relay_address(ip)), 20001) for ip in alternatives)
         self._uid = wire.field(uid, 20)
         self._password = wire.field(password, 16)
-        self._udp: socket | None = None
+        self.meter = Meter(clock=monotonic)
+        self._udp: MeasuredSocket | None = None
         self._alive: bytes | None = None
         self._used = False
         self._start = 0.0
@@ -102,7 +104,6 @@ class DL04Reader:
         self._udp.settimeout(0.1)
         if self._udp.send(packet) != len(packet):
             raise CameraError(Stage.OPEN, Reason.FAILED)
-        self.evidence.udp_sent_bytes += len(packet)
 
     def _receive(self, deadline: float, *, poll_until: float | None = None) -> bytes | None:
         assert self._udp is not None
@@ -114,13 +115,11 @@ class DL04Reader:
             packet = self._udp.recv(wire.MAX_PACKET + 1)
         except TimeoutError:
             return None
-        self.evidence.udp_received_bytes += len(packet)
-        if len(packet) > wire.MAX_PACKET:
-            self.evidence.oversized_datagrams += 1
         return wire.decode(packet) if monotonic() < deadline else None
 
     def _wake(self) -> None:
         self.evidence.phase = 'wake'
+        self.meter.start('wake')
         wake = wire.wake(self._uid)
         deadline = monotonic() + 4
         peers = (self._peer, *self._alternatives)
@@ -131,7 +130,7 @@ class DL04Reader:
                 self._udp.close()
                 self._udp = None
             # A fresh connected socket also discards queued replies from earlier peers.
-            self._udp = socket(AF_INET, SOCK_DGRAM)
+            self._udp = MeasuredSocket(socket(AF_INET, SOCK_DGRAM), self.meter)
             self._udp.settimeout(1)
             try:
                 self._udp.connect(peer)
@@ -147,6 +146,7 @@ class DL04Reader:
                                 and reply[36:56] == self._uid):
                             self.evidence.wake_ack_ms = round((monotonic() - self._start) * 1000)
                             self.evidence.relay_rank = rank
+                            self.meter.mark('wake_ack')
                             return
             except OSError:
                 if rank == len(peers):
@@ -156,6 +156,7 @@ class DL04Reader:
     def _bind(self, conv: bytes) -> bytes:
         assert self._udp is not None
         self.evidence.phase = 'binding'
+        self.meter.start('binding')
         request = wire.request(self._uid, self._password, conv, self._udp.getsockname())
         deadline = monotonic() + 8
         while monotonic() < deadline:
@@ -166,6 +167,7 @@ class DL04Reader:
                 reply = self._receive(deadline, poll_until=until)
                 if reply and matches_requested_conv(reply, conv):
                     self.evidence.bound_ms = round((monotonic() - self._start) * 1000)
+                    self.meter.start('bound')
                     return reply
         raise TimeoutError
 
@@ -215,6 +217,8 @@ class DL04Reader:
         while message := self._kcp.get_received():
             for frame in _frames(self._buffer, message, None if downloading else self.evidence.listing,
                                  downloading=downloading):
+                if frame[0] in (0x11, 0x13) and frame[2] >= 16:
+                    self.meter.media(frame[2] - 16)
                 if acked and not self._predates_ack:
                     frames.append(frame)
                 self._predates_ack = False
@@ -241,6 +245,8 @@ class DL04Reader:
             if self.evidence.phase == 'media':
                 if any(kind == 0x11 and size > 16 for kind, _, size, _ in frames):
                     self.evidence.first_media_ms = round((monotonic() - self._start) * 1000)
+                    self.meter.mark('first_media')
+                    self.meter.start('settings')
                     self.evidence.phase = 'settings'
                     if self._listing:
                         self._batch(_READ_SETTINGS, dl04_sd.COMPANION)
@@ -253,6 +259,7 @@ class DL04Reader:
                     if size != 368:
                         raise CameraError(Stage.OPEN, Reason.INVALID)
                     self.evidence.phase = 'ready'
+                    self.meter.start('settings_reply')
                     return
         raise TimeoutError
 
@@ -294,9 +301,11 @@ class DL04Reader:
         inventory = dl04_sd.Inventory(begin, end, self.evidence.listing, diagnostic_keys=self._diagnostic_keys)
         self.evidence.phase = 'preparing_list'
         self._settle(0.4)
+        self.meter.start('stop_live')
         self._batch(dl04_sd.STOP_LIVE)
         self._settle(0.03)
         self.evidence.phase = 'listing'
+        self.meter.start('list_request')
         self._batch(request, _READ_SETTINGS)
         deadline = monotonic() + 20
         while monotonic() < deadline:
@@ -349,6 +358,7 @@ class DL04Reader:
             raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
         if recording.length != 65535 or recording.event_type != 4 or recording.src_status != 1:
             raise CameraError(Stage.DOWNLOAD, Reason.NOT_ORIGINAL)
+        self.meter.start('metadata_request')
         self.evidence.phase = 'metadata'
         result = self._original(recording)
         self.evidence.phase = 'transferred'
@@ -364,6 +374,7 @@ class DL04Reader:
                     continue
                 if code == 261 and blocks is None:
                     blocks = dl04_original.OriginalBlocks(recording, body, self.download)
+                    self.meter.mark('metadata_reply')
                 elif code in (257, 261, 263):
                     raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
         if blocks is None or monotonic() >= deadline:
@@ -372,6 +383,8 @@ class DL04Reader:
         if blocks.name != self._expected_original:
             self.download.reject('card_filename', Reason.IDENTITY)
         self.evidence.phase = 'data'
+        self.meter.start('data_request')
+        self.meter.data.blocks = self.meter.data.repeats = 0
         self._batch(blocks.request())
         deadline = monotonic() + 45
         drain = None
@@ -381,6 +394,10 @@ class DL04Reader:
                     continue
                 if code == 263:
                     blocks.add(body)
+                    self.meter.data.blocks = self.download.blocks
+                    self.meter.data.repeats = self.download.repeats
+                    if blocks.complete:
+                        self.meter.start('last_block')
                 elif code in (257, 261):
                     raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
             if blocks.complete and drain is None:
@@ -392,6 +409,7 @@ class DL04Reader:
         return blocks.transfer()
 
     def _logout(self, alive: bytes) -> None:
+        self.meter.mark('logout')
         self.evidence.close = 'send_error'
         self._send(wire.logout(alive))
         self.evidence.close = 'receive_error'
@@ -408,6 +426,7 @@ class DL04Reader:
                 if len(reply) in (52, 68, 124, 212):
                     self.evidence.status_zero = reply[16:20] == bytes(4)
                 self.evidence.close = 'reply'
+                self.meter.mark('logout_reply')
                 return
         self.evidence.close = 'timeout'
 
@@ -423,13 +442,18 @@ class DL04Reader:
         self._outgoing.clear()
         if self._udp is not None:
             closing = monotonic()
+            self.meter.start('close')
             try:
                 if self._alive is not None:
                     self._logout(self._alive)
             finally:
                 udp, self._udp, self._alive = self._udp, None, None
+                self.evidence.udp_sent_bytes = self.meter.data.relay_udp.sent_bytes
+                self.evidence.udp_received_bytes = self.meter.data.relay_udp.received_bytes
+                self.evidence.oversized_datagrams = self.meter.oversized
                 udp.close()
                 self.evidence.local_closed = True
+                self.meter.mark('local_closed')
                 self.evidence.close_ms = round((monotonic() - closing) * 1000)
         # A correlated reply by itself does not establish server-side release.
         return False

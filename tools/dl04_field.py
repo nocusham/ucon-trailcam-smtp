@@ -16,6 +16,7 @@ from time import monotonic, time
 from ucon_trailcam_smtp.camera import CameraError, Reason, discover, select_device
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 
+from . import dl04_record as record
 from .dl04_evidence import Journal, counts, utc, write_json
 from .s56_ubia import OBSERVATION_SECONDS
 
@@ -428,6 +429,8 @@ def main(argv: list[str] | None = None) -> int:
     if (args.live != bool(args.secrets_file) or ((args.card or args.capture or args.app_after) and args.output)
             or args.reconnect_after <= 0):
         parser.error('Use --secrets-file only and always with --live. Choose a positive idle interval.')
+    if args.live and not record.isolated():
+        return record.launch('dl04_field', argv)
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:

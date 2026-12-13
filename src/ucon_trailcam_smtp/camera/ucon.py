@@ -111,6 +111,7 @@ class UconAccount:
         self._factory = reader_factory
         self._transport_factory = transport_factory
         self._clock = clock
+        self.observe: Callable[[str], None] | None = None
         self._lock = asyncio.Lock()
         self._session: _Session | None = None
         self._passwords: dict[str, str | None] = {}
@@ -183,7 +184,13 @@ class UconAccount:
                         httpx.AsyncClient(transport=transport, timeout=_TIMEOUT,
                                           trust_env=False, follow_redirects=False) as client):
                 if self._session is None:
+                    if self.observe:
+                        self.observe('login')
                     self._session = await self._login(client)
+                elif self.observe:
+                    self.observe('reuse')
+                if self.observe:
+                    self.observe('devices' if path == _DEVICES else 'events')
                 return await _post(client, path, self._session.uuid, body, self._session.token)
         except (TimeoutError, httpx.TimeoutException):
             raise CameraError(Stage.ACCOUNT, Reason.TIMEOUT) from None

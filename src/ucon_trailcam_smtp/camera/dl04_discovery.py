@@ -2,13 +2,14 @@
 import asyncio
 import hashlib
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ipaddress import IPv4Address
 from socket import AF_INET, SOCK_DGRAM, socket
 from time import monotonic
 
 from . import _p4p as wire
 from .contracts import CameraError, Reason, Stage
+from .dl04_metrics import UDP, Meter
 
 # SHA-256 of each public bootstrap A record (four network-order bytes), m1 through m6.
 # Source: mahumadad/ubox-p4p at 6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8,
@@ -39,6 +40,13 @@ class DirectoryEvidence:
     reference_seen: bool | None = None
     reference_rank: int | None = None
     elapsed_ms: int = 0
+    dns_ms: int | None = None
+    dns_timeouts: int = 0
+    queries_ms: int | None = None
+    first_valid_ms: int | None = None
+    third_agreeing_ms: int | None = None
+    query_timeouts: int = 0
+    udp: UDP = field(default_factory=UDP)
 
 
 def relay_address(value: str) -> IPv4Address:
@@ -73,11 +81,14 @@ def candidates(packet: bytes, uid: bytes) -> tuple[str, ...]:
     return tuple(addresses)
 
 
-async def _resolve(index: int, pin: str) -> str | None:
+async def _resolve(index: int, pin: str, report: DirectoryEvidence) -> str | None:
     loop = asyncio.get_running_loop()
     try:
         async with asyncio.timeout(2):
             rows = await loop.getaddrinfo(f'm{index}.ubianet.com.', None, family=AF_INET, type=SOCK_DGRAM)
+    except TimeoutError:
+        report.dns_timeouts += 1
+        return None
     except OSError:
         return None
     for *_, endpoint in rows:
@@ -99,30 +110,56 @@ async def _query(master: str, request: bytes, uid: bytes, report: DirectoryEvide
                 sock.setblocking(False)
                 await loop.sock_connect(sock, (master, _PORT))
                 await loop.sock_sendall(sock, request)
+                report.udp.send(len(request))
                 # Ignore unrelated datagrams, but bound even a constantly readable socket.
                 for _ in range(4):
                     packet = await loop.sock_recv(sock, _REPLY_SIZE + 1)
+                    report.udp.receive(len(packet), _REPLY_SIZE + 1)
                     if addresses := candidates(packet, uid):
                         return addresses
                     report.rejected += 1
+    except TimeoutError:
+        report.query_timeouts += 1
     except OSError:
         pass
     return ()
 
 
-async def discover_relays(uid: str, report: DirectoryEvidence, *, reference: str | None = None) -> tuple[str, ...]:
+async def discover_relays(uid: str, report: DirectoryEvidence, *, reference: str | None = None,
+                          meter: Meter | None = None) -> tuple[str, ...]:
     """Return fresh, corroborated candidates. No token, password, wake or static fallback."""
     started = monotonic()
     try:
         request = wire.directory_query(uid)
         field = wire.field(uid, 20)
-        addresses = await asyncio.gather(*(_resolve(i, pin) for i, pin in enumerate(_MASTER_PINS, 1)))
+        if meter:
+            meter.mark('directory_dns')
+            meter.check()
+        addresses = await asyncio.gather(*(_resolve(i, pin, report) for i, pin in enumerate(_MASTER_PINS, 1)))
+        report.dns_ms = round((monotonic() - started) * 1000)
         masters = dict.fromkeys(ip for ip in addresses if ip)
         report.masters = len(masters)
         if len(masters) < _QUORUM:
             return ()
-        replies = await asyncio.gather(*(_query(master, request, field, report) for master in masters))
-        return agree(replies, report, reference=reference)
+        if meter:
+            meter.mark('directory_queries')
+        sent = monotonic()
+
+        async def timed(master: str) -> tuple[tuple[str, ...], int]:
+            if meter:
+                meter.check()
+            row = await _query(master, request, field, report)
+            return row, round((monotonic() - sent) * 1000)
+
+        # Keep collecting all votes. Only the final majority determines which times count.
+        observations = await asyncio.gather(*(timed(master) for master in masters))
+        report.queries_ms = round((monotonic() - sent) * 1000)
+        report.first_valid_ms = min((ms for row, ms in observations if row), default=None)
+        selected = agree([row for row, _ in observations], report, reference=reference)
+        if selected:
+            times = sorted(ms for row, ms in observations if row == selected)
+            report.third_agreeing_ms = times[_QUORUM - 1]
+        return selected
     finally:
         report.elapsed_ms = round((monotonic() - started) * 1000)
 

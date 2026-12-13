@@ -1,6 +1,7 @@
 """Checkout-only reference. Run the SDK list and optional original path over a verified DL04 binding."""
 import struct
 from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +18,7 @@ from ucon_trailcam_smtp.camera import (
     Transfer,
 )
 from ucon_trailcam_smtp.camera import _p4p as wire
+from ucon_trailcam_smtp.camera.dl04_metrics import Meter
 from ucon_trailcam_smtp.camera.dl04_relay import DL04Reader
 from ucon_trailcam_smtp.camera.dl04_sd import DRAIN_SECONDS, ListEvidence, query_bounds
 from ucon_trailcam_smtp.h4_download import download_photo, native_photo_filename
@@ -29,11 +31,34 @@ def check_version() -> None:
         raise ValueError
 
 
+@contextmanager
+def _temporary_io(meter: Meter) -> Iterator[None]:
+    start = meter.clock()
+    try:
+        yield
+    finally:
+        us = round((meter.clock() - start) * 1_000_000)
+        meter.data.temporary_io_us = (meter.data.temporary_io_us or 0) + us
+
+
+@contextmanager
+def _folder(meter: Meter) -> Iterator[Path]:
+    with _temporary_io(meter):
+        temp = TemporaryDirectory(prefix='dl04-reference-')
+    try:
+        yield Path(temp.name)
+    finally:
+        with _temporary_io(meter):
+            temp.cleanup()
+
+
 class _Reference(DiagnosticRelay):
     """Use the service's RDT and SDK parsers, without SDK discovery or fallback."""
-    def __init__(self) -> None:
+    def __init__(self, meter: Meter | None = None) -> None:
         # The socket is already bound. The SDK needs no credentials at this stage.
         super().__init__('', '')
+        self.meter = meter or Meter('sdk', clock=monotonic)
+        self._offsets: set[int] = set()
         self.started = monotonic()
         self.pages = ListEvidence()
         self.write_failed = False
@@ -47,12 +72,48 @@ class _Reference(DiagnosticRelay):
     def _clock(self):
         return int((monotonic() - self.started) * 1000)
 
+    def send_avctrl(self, command, **options):
+        if command == 2:
+            self.meter.start('stop_live')
+        return super().send_avctrl(command, **options)
+
+    def send_ioctrl_batch(self, channel, commands):
+        commands = tuple(commands)
+        if any(code == 256 for code, _ in commands):
+            self.meter.start('list_request')
+        elif any(code == 262 for code, _ in commands):
+            self.meter.start('data_request')
+            self.meter.data.blocks = self.meter.data.repeats = 0
+        elif any(code == 960 for code, _ in commands):
+            self.meter.start('settings')
+        return super().send_ioctrl_batch(channel, commands)
+
+    def _observe_block(self, body: bytes) -> None:
+        # Count accepted positions only. The service still checks the payload and digest.
+        if self.metadata is None:
+            return
+        size = int.from_bytes(self.metadata[8:12], 'little')
+        offset, length = struct.unpack_from('<II', body, 16)
+        if (offset >= size or offset % 1200 or length != min(1200, size - offset)
+                or len(body) < 24 + length):
+            return
+        if offset in self._offsets:
+            self.meter.data.repeats = (self.meter.data.repeats or 0) + 1
+        self._offsets.add(offset)
+        self.meter.data.blocks = len(self._offsets)
+        if len(self._offsets) == (size + 1199) // 1200:
+            self.meter.start('last_block')
+
     def _drain_frames(self):
         for kind, body in super()._drain_frames():
             if self.write_failed:
                 raise CameraError(Stage.LIST, Reason.FAILED)
             if kind == 961 and len(body) != 368:
                 raise CameraError(Stage.LIST, Reason.INVALID)
+            if kind in (0x10011, 0x10013):
+                self.meter.media(len(body))
+            if kind == 961 and self.phase == 'settings init':
+                self.meter.start('settings_reply')
             if self.photo is not None and kind in (261, 263):
                 # Observe what the service receives. Never substitute card or native-reader data.
                 if kind == 261:
@@ -61,6 +122,7 @@ class _Reference(DiagnosticRelay):
                     if native_photo_filename(body) != self.expected_name:
                         raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
                     self.metadata = body
+                    self.meter.mark('metadata_reply')
                 else:
                     if self.phase != 'photo data' or len(body) < 24:
                         raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
@@ -69,6 +131,7 @@ class _Reference(DiagnosticRelay):
                     if body[10] != 3:
                         raise CameraError(Stage.DOWNLOAD, Reason.NOT_ORIGINAL)
                     self.observed_type = body[10]
+                    self._observe_block(body)
             if kind != 257:
                 yield kind, body
                 continue
@@ -127,7 +190,7 @@ class ReferenceReader(DL04Reader):
     def open(self) -> str:
         check_version()
         alive = self._open_bound()
-        stream = self._reference = _Reference()
+        stream = self._reference = _Reference(self.meter)
         stream.sock = self._udp
         stream.relay_addr = self._peer
         stream.keepalive = wire.bind(alive)
@@ -147,6 +210,7 @@ class ReferenceReader(DL04Reader):
         with relay_compat(stream):
             stream.wait_for_live_stream()
         self.evidence.first_media_ms = round((monotonic() - self._start) * 1000)
+        self.meter.mark('first_media')
         self.evidence.phase = 'reference_stream'
         return self._uid.rstrip(b'\0').decode('ascii')
 
@@ -192,10 +256,12 @@ class ReferenceReader(DL04Reader):
         # The unchanged service writes the verified file exclusively. Give it
         # a private temporary directory and never provide a reference override.
         try:
-            with TemporaryDirectory(prefix='dl04-reference-') as folder, relay_compat(stream):
-                path = download_photo(stream, recording, 3, Path(folder, 'candidate.jpg'),
-                                      preserve_filename=True, require_native_filename=True)
-                name, data = path.name, path.read_bytes()
+            with _folder(self.meter) as folder, relay_compat(stream):
+                path = download_photo(stream, recording, 3, folder / 'candidate.jpg',
+                                      preserve_filename=True, require_native_filename=True,
+                                      output_io=_temporary_io(self.meter))
+                with _temporary_io(self.meter):
+                    name, data = path.name, path.read_bytes()
                 if stream.metadata is None or stream.observed_type is None or stream.write_failed:
                     raise CameraError(Stage.DOWNLOAD, Reason.INCOMPLETE)
                 # The SDK stops as soon as the last distinct block has arrived.

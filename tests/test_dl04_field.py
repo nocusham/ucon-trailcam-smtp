@@ -29,6 +29,7 @@ class FieldTests(unittest.TestCase):
         self.file = self.home / 'test.env'
         self.file.write_text(''.join(f'{k}={v}\n' for k, v in PRIVATE.items()))
         self.file.chmod(0o600)
+        self.capture = self.enterContext(patch('tools.dl04_record._ACTIVE'))
         self.clock = Clock()
         self.clock.now = 0
         self.peers = [MemoryRelay(self.clock), MemoryRelay(self.clock)]
@@ -127,7 +128,7 @@ class FieldTests(unittest.TestCase):
     def test_comparison_requires_first_choice_and_cannot_redirect_even_on_reconnect(self):
         self.options.append('--compare-relays')
 
-        async def directory(uid, report, *, reference):
+        async def directory(uid, report, *, reference, meter=None):
             self.assertEqual((uid, reference), (UID, PRIVATE['DL04_RELAY_IPV4']))
             report.replies = report.agreeing = 3
             report.eligible = 2

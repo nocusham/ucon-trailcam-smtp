@@ -26,6 +26,7 @@ class ProbeTests(unittest.TestCase):
         root = self.enterContext(tempfile.TemporaryDirectory())
         self.path = Path(root) / 'private.env'
         self.write(PRIVATE)
+        self.capture = self.enterContext(patch('tools.dl04_record._ACTIVE'))
         self.clock = Clock()
         self.peers = [MemoryRelay(self.clock), MemoryRelay(self.clock)]
         self.first, self.second = self.peers

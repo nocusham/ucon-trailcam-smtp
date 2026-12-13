@@ -394,7 +394,7 @@ The [step 5 comparison](DL04_SD_INVENTORY.md) at [`a16774f2b70a`](https://github
 - A separate local UDP check on each interpreter used a one-second gap between synthetic peers. Both paths issued the same five controls and returned the same two records. The final drain acknowledged the trailing settings response. The two peers exercised 124- and 212-byte logout replies with a nonzero return route. Both local sockets closed. Remote release remained unconfirmed.
 - Both interpreters passed wheel inspection and development ZIP verification. A fresh CPython 3.12.16 environment passed `deploy/check-package.sh`. The checkout comparison, tests and research stayed outside the distributed wheel and ZIP.
 
-**Open hardware evidence.** Compare complete lists from the same authorized DL04, preferably including pagination and known boundary records. Check the revised logout fields during those sessions. A positive result would still leave motion-original byte comparison, service integration and endurance testing open.
+**Follow-up.** The [paired DL04 run](#dl04-paired-sd-inventory-2026-12-13) subsequently checked both time boundaries, pagination and the revised 212-byte logout fields. Motion-original byte comparison, service integration and endurance testing remain open.
 
 ## DL04 wide list attempt 2026-12-13
 
@@ -427,7 +427,43 @@ The [pagination change](https://github.com/nocusham/ucon-trailcam-smtp/commit/2d
 | Camera checks against the wheel without the SDK | 147/147 | 147/147 |
 | Separate XG-23 suite | 25/25 | 25/25 |
 
-Synthetic UDP loopback sessions on each interpreter returned 265 unique records and selected 264 after half-open filtering. Separate tests cover missing and malformed terminal pages, repeats, contradictory totals, byte preservation in the adapter and card differences on other recording types. The [paired hardware comparison](DL04_SD_INVENTORY.md) remains open. Compare both sets with the index and verify time boundaries separately.
+Synthetic UDP loopback sessions on each interpreter returned 265 unique records and selected 264 after half-open filtering. Separate tests cover missing and malformed terminal pages, repeats, contradictory totals, byte preservation in the adapter and card differences on other recording types. The [paired hardware run](#dl04-paired-sd-inventory-2026-12-13) reused the interval of the earlier diagnostic run.
+
+## DL04 paired SD inventory 2026-12-13
+
+The operator ran the [wide comparison](DL04_SD_INVENTORY.md) at [`120b8b6c6ff6`](https://github.com/nocusham/ucon-trailcam-smtp/commit/120b8b6c6ff635d0a612ae58fe81a88667743ce9) on Ubuntu 26.04.1 with CPython 3.14.4. All 67 focused tests passed. Offline preflight found 256 indexed stills, 264 selected records and 265 records including the time padding. The two sessions used the same historical interval and one authorized DL04. The measured idle interval before the second session was 300.93 seconds.
+
+| Observation | Independent reader | SDK list path with checkout adapter |
+| --- | ---: | ---: |
+| Agreeing directory replies from six targets | 3 of 3 received | 6 of 6 received |
+| Eligible relays / rank of private reference | 4 / 1 | 4 / 1 |
+| Wakes | 1 | 1 |
+| Rows per page | 126 + 126 + 13 | 126 + 126 + 13 |
+| Distinct records / repeats | 265 / 0 | 265 / 0 |
+| Selected / included start / excluded end | 264 / 1 / 1 | 264 / 1 / 1 |
+| Motion stills / network stills | 140 / 116 | 140 / 116 |
+| Matched cloud candidates / same-second groups | 2 / 0 | 2 / 0 |
+| Selected keys only in index / only in reader | 8 / 8 | 8 / 8 |
+
+**List comparison passed.** Both readers observed two full pages with a deferred total and a final total of 265. Byte 5 followed zero-based order in this sample. Its use as a cursor remains unproven. The SDK adapter verified final coverage and supplied the total in copies of the intermediate headers. The record bytes were unchanged. The installed service still rejects this layout. Both readers agreed on the full ordered list, the half-open selection and both guard regions. The only record outside the selection was the still exactly at the exclusive end.
+
+**Card comparison.** Every selected still key and the excluded end still matched the private index. Each earlier cloud candidate had one exclusive motion-still match. There were no same-second groups in this sample. Ambiguous cases remain covered by [synthetic tests](../../tests/test_dl04_inventory.py). No file was requested and no image bytes were compared.
+
+Full index equality failed for both the selected and padded sets. The eight unmatched index entries fall outside the established still format. The private card inventory also contained eight MP4 files. Four of the eight index entries had corresponding MP4 name components in the available log by time of day, milliseconds, length and event marker. This supports a video interpretation for that subset. The run did not retain individual list keys. It cannot resolve the differing fields, pair the eight keys on each side or establish missing files.
+
+**Session closure.** Both sessions received 212-byte logout replies with zero status and matching conversation, binding and route. Both sockets closed locally. Exit `2` with `comparison.equal=true` reflects unconfirmed relay resource release. A live check of the revised 124-byte case remains open. The operator heard a click on each wake. Its cause and any associated recording are unknown.
+
+**Offline follow-up.** [`84433af7fbb6`](https://github.com/nocusham/ucon-trailcam-smtp/commit/84433af7fbb6623e0477ff09762aa1c5d2ee9c6f) adds [aggregate field counts](DL04_SD_INVENTORY.md#4-interpret-the-result) for future checks. The counters were absent from the hardware revision. A [synthetic pair](../../tests/test_sdk_inventory_reference.py) reproduces agreement between readers with eight differing keys per side using invented field values. Additional tests cover overlapping differences, adjacent seconds and ambiguity even when one key already matches exactly. These checks leave acceptance and network behavior unchanged.
+
+| Offline check | CPython 3.12.16 | CPython 3.13.5 |
+| --- | ---: | ---: |
+| Focused list tests | 70/70 | 70/70 |
+| Camera and checkout tools without the SDK | 215/215 | 215/215 |
+| Application including the checks above | 779/779 | 779/779 |
+| Camera tests against the wheel without the SDK | 147/147 | 147/147 |
+| Separate XG-23 suite | 25/25 | 25/25 |
+
+Local UDP loopback with two synthetic peers, wheel inspection and development ZIP verification passed on both interpreters. A fresh CPython 3.12.16 environment passed `deploy/check-package.sh`. Original-file retrieval remains a separate step.
 
 ## Decisions and original sources
 

@@ -2,7 +2,7 @@
 
 The [step 5 tool](../../tools/dl04_inventory.py) compares a fixed historical interval in two separate sessions with the same authorized DL04. Reuse an existing [field run](DL04_READ_SESSION.md) and its private card copy. No new walk, phone recording, stopwatch or card removal is needed.
 
-**Status** · [Offline tests](TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) passed. The [diagnostic run](TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13) identified a total reported only on the last page. The revised logout matched the route and binding on two 212-byte replies. The paired comparison remains open. The worker continues to use SDK 0.1.16.
+**Status** · The [paired DL04 run](TEST_EVIDENCE.md#dl04-paired-sd-inventory-2026-12-13) confirmed the same 265 records in order with a [total on the final page](TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13). Both readers selected 264 entries. All 256 selected stills matched the index. Eight other keys on each side differed. The worker continues to use SDK 0.1.16 without the checkout adapter.
 
 ## 1. Prepare an isolated comparison
 
@@ -84,12 +84,16 @@ printf 'Exit code %s\n' "$result"
 | `deferred_pages`, `final_rows`, `zero_based_order` | On the observed layout, the first two pages carried 126 rows each with total zero. The last 13 rows carried the total of 265. The order check compares byte 5 to a zero-based index and does not determine completeness. |
 | `total_adapter` | The checkout SDK reference buffered intermediate pages and used the final total in copies of their headers. This preserves all record bytes. The unmodified service cannot process these pages yet. |
 | `card_records_equal`, `card_padded_equal` | Compare all record identities to the card for the selection and padded request. `card_only` and `reader_only` count selected differences. Investigate these separately even when both readers agree. Only the established still check gates the second session. |
+| `card_differences` | Appears when selected keys differ. `unique_seconds` counts seconds with differing keys and exactly one entry on each side in the full selection. For these seconds only, `length_changed`, `event_changed` and `status_changed` count differences in the raw fields. Several fields can differ together. |
+| `ambiguous_seconds`, `unpaired_card`, `unpaired_reader` | The first counts shared seconds with differences on both sides and more than one candidate on either side. The other two count all differences left unpaired, including ambiguous entries and entries without a counterpart in that second. No nearest-time matching is applied. |
 | `selected`, `at_begin`, `at_end` | The first second is included. The end second is excluded. The latter count comes from the padded response. For the wider check expect both edge counts to be positive and `card_stills_equal` to be true. |
 | `motion_stills`, `network_stills`, `cloud_candidates` | Type 4 and type 3 stills are separate. A cloud candidate needs one exclusive motion still within two seconds. Missing and ambiguous candidates remain explicit. Coverage depends on the earlier field samples. |
 | `comparison.equal` | Both the selected and padded sets match on start second, length, decoded type and both raw bytes. Differences inside and outside the window are counted separately. `order_changed` alone is acceptable. A matching empty selection provides no positive photo evidence. |
 | `close`, `reply_bytes`, `status_zero`, `route_echo`, `binding_echo`, `local_closed` | Compare logout correlation separately for each session. The revised logout checks two reply sizes. Even matching echoes and successful local closure leave remote resource release unconfirmed. |
 
-Exit `0` indicates successful preflight. Exit `2` after a completed read preserves the unresolved remote close. For paired acceptance require two usable results and `comparison.equal=true`. Argument errors can also return `2` with usage text. Exit `1` indicates cancellation, failed checks, a difference or an incomplete attempt. Stop and review the first failure before considering another run. A timeout is never a confirmed empty list. The pinned SDK can miss a short empty RDT response.
+Read the results separately. `comparison.equal=true` establishes agreement between readers. `card_stills_equal=true` checks the selected still keys and any required upper edge against the index. A false `card_records_equal` or `card_padded_equal` indicates a difference from the index in the corresponding set. Equal counts of differing keys alone cannot tell whether records are missing. Field counters describe the two representations without establishing that they refer to the same file.
+
+Exit `0` indicates successful preflight. Exit `2` after a completed read preserves the unresolved remote close. For paired acceptance require two usable results and `comparison.equal=true`. Argument errors can also return `2` with usage text. Exit `1` indicates cancellation, failed checks, a difference between readers or an incomplete attempt. Stop and review the first failure before considering another run. A timeout is never a confirmed empty list. The pinned SDK can miss a short empty RDT response.
 
 ### Diagnose a rejected native list
 

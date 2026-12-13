@@ -321,6 +321,25 @@ Both wheels matched the 56 runtime Python files. Both development ZIPs passed th
 
 The operator reported an invalid app login after a script signed in. No live account was used to reproduce this or determine the reverse behavior. No hardware, real card, phone traffic, APK or SMTP service was used. Keep remote closure, reconnect after real idle and field acceptance open.
 
+## DL04 relay discovery and close correlation (2026-12-13)
+
+Step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) continued at [`d2eff32773a5`](https://github.com/nocusham/ucon-trailcam-smtp/commit/d2eff32773a57428d595eba78339d2e1fafdc2b2) on Debian 13.7 x86-64. [Test commands](../../tests/README.md#camera-interface-without-the-sdk) · [Automatic and comparison modes](DL04_READ_SESSION.md#relay-selection)
+
+| Suite | CPython 3.12.16 | CPython 3.13.5 |
+| --- | ---: | ---: |
+| Camera and checkout tools without the SDK or network | 153/153 | 153/153 |
+| Application including the tests above, with reference dependencies | 698/698 | 698/698 |
+| Camera tests against the wheel without the SDK | 110/110 | 110/110 |
+| Separate XG-23 suite | 25/25 | 25/25 |
+
+The [synthetic directory tests](../../tests/test_dl04_discovery.py) cover pinned DNS results, UID checks, ordered answers, duplicates, partial failures, conflicting votes and timeouts. [Probe tests](../../tests/test_dl04_session_probe.py) verify fresh discovery after idle, reuse of a single login and a directory-only mode without relay access. [Guided checks](../../tests/test_dl04_field.py) stop before a second wake if the first-choice relay changes during reference comparison.
+
+The [reader tests](../../tests/test_dl04_relay.py) reject wake replies for another UID, allow a peer change only before binding, and distinguish a matching binding pair from a conversation-only echo. The [SDK reference tests](../../tests/test_sdk_relay_reference.py) independently verify public bootstrap pins and query encoding. The new native logout deliberately differs from the SDK layout. The running service retains its existing SDK path.
+
+Separate loopback-only UDP checks on both interpreters accepted an ordered synthetic directory reply after rejecting a wrong UID, then exercised two local relay sessions with a fresh binding. Both wheels matched all 57 runtime Python files. Both development bundles passed their 12-file payload checks. A clean Python 3.12.16 installation passed `deploy/check-package.sh` including all 698 application tests.
+
+These checks use synthetic data. No test contacted a real account, vendor server, camera or mail service. The actual live lookup, first read, idle reconnect and meaning of the remote close response remain open.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

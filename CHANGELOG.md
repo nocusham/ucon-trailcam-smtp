@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Automatic relay selection](docs/development/DL04_READ_SESSION.md#relay-selection) for the DL04 checkout tools. The default configuration needs only the account, password and camera UID. A diagnostic mode compares an existing private reference before each wake. Native logout now carries the complete session binding. [Offline verification](docs/development/TEST_EVIDENCE.md#dl04-relay-discovery-and-close-correlation-2026-12-13)
 - A [guided DL04 field check](docs/development/DL04_READ_SESSION.md) with an offline rehearsal, broad motion windows and one Ucon login. The optional phone comparison starts after scripted account access ends. Private offline checks cover SD photos, logs, small databases and PCAPdroid timing. [Verification](docs/development/TEST_EVIDENCE.md#guided-dl04-field-checks-2026-12-13)
 - An [opt-in DL04 readiness probe](docs/development/DL04_READ_SESSION.md) for private testing with an SDK-independent relay reader. The [offline checks](docs/development/TEST_EVIDENCE.md#dl04-session-probe-2026-12-12) cover timeouts, local release and reconnect after idle. Hardware verification remains open.
 - [Ucon account discovery](docs/INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) in the internal camera package, with account-specific authorization, explicit UID selection and [offline request comparisons](docs/development/TEST_EVIDENCE.md#ucon-account-discovery-2026-12-12).

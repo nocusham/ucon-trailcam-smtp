@@ -1,10 +1,10 @@
 # Guided DL04 read-only field check
 
-Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). It checks one read, local release and a fresh session after idle. The same visit can supply evidence about photo timing, relay traffic and SD files. [Offline tests](TEST_EVIDENCE.md#guided-dl04-field-checks-2026-12-13) used synthetic inputs. **Hardware acceptance is pending.** The installed worker still uses SDK 0.1.16.
+Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). It checks one read, local release and a fresh session after idle. The same visit can supply evidence about photo timing, relay traffic and SD files. [Offline tests](TEST_EVIDENCE.md#dl04-relay-discovery-and-close-correlation-2026-12-13) used synthetic inputs. **Hardware acceptance is pending.** The installed worker still uses SDK 0.1.16.
 
 **Give the account to one client at a time.** The operator has seen the official app ask for a new login after a script signed in. Treat the whole account as exclusive, including its other cameras. The reverse direction and the server's precise invalidation rules are unverified. The guide cannot stop clients on other machines.
 
-1. Rehearse locally. Prepare the owner account and a verified relay.
+1. Rehearse locally. Prepare the owner account and camera UID. Relay selection is automatic.
 2. Pause every job using that account. Keep all phone apps closed through the last Ucon query and exit of the online process.
 3. Optionally switch to the phone. A **separate offline timer** records the operator's actions. Sign in on the phone with recording off.
 4. Close the app and stop recording. Switch the camera off before removing the card. Review the card and optional capture offline.
@@ -35,9 +35,8 @@ Create a separate [private credential file](../CREDENTIALS.md) outside the check
 | --- | --- |
 | `UCON_ACCOUNT`, `UCON_PASSWORD` | Owner's Ucon login. |
 | `DL04_UID` | Exact UID of the authorized DL04 in the existing camera profile. |
-| `DL04_RELAY_IPV4` | Current trusted relay used by this camera on UDP port 20001, verified locally from the owner's working Ucon or SDK setup. |
 
-The probe pins one public unicast IPv4 address. It has no automatic endpoint discovery or historical server list. The local check validates the address format only. P4P encoding is reversible and the relay request includes the selected device password. Use only a verified current provider endpoint. Leave the live check pending if the endpoint is unknown. Keep credentials, addresses and packet captures private.
+These three values are sufficient. Leave the `DL04_RELAY_IPV4` key out for automatic operation. No phone, packet capture or manual address lookup is required. An empty override is a configuration error. The local check validates the file and value formats. It does not verify the account or the network.
 
 Validate the private file without logging in. Save the commit next to your private notes.
 
@@ -46,6 +45,23 @@ git rev-parse HEAD
 probe_file="$HOME/.config/ucon-dl04/session.env"
 "$py" -m tools.dl04_session --secrets-file "$probe_file"
 ```
+
+### Relay selection
+
+Automatic selection runs after the exact device has been found on the owner account. It repeats after idle. The [directory client](../../src/ucon_trailcam_smtp/camera/dl04_discovery.py) checks published server names against reviewed addresses, queries the service with the selected UID, and requires at least three matching replies and a strict majority of valid replies. A missing agreement stops the attempt before any relay receives a wake. Keep the network trusted. The directory uses UDP and lacks cryptographic server authentication. P4P encoding is reversible.
+
+For a separate diagnostic window, the following optional command signs in and queries the directory **without waking the camera**. It returns counts and any reference rank. Skip this command during a normal field run to avoid a second login.
+
+```sh
+"$py" -m tools.dl04_session --secrets-file "$probe_file" --live --directory-only
+```
+
+If an operator already has a current, independently verified reference, two diagnostic modes are available.
+
+- A private `DL04_RELAY_IPV4` entry alone selects that one public IPv4 address and skips automatic discovery for camera sessions.
+- With that entry, append `--compare-relays` to the guided live command below. The probe checks the automatic first choice against the private reference before **each** session. On disagreement or missing evidence it stops before sending a wake for that attempt. On agreement only the reference can receive the camera request. Keep the same file for both attempts.
+
+If selection fails, retain the counts. Do not copy a candidate into the file to bypass a mismatch. A directory can change between observations. Never publish private addresses or capture files.
 
 ## Run the guided check
 
@@ -119,9 +135,10 @@ Keep the entire run directory private. Review only aggregate fields from `summar
 | Observation | What it can tell us |
 | --- | --- |
 | Cloud windows and first sightings | Overlapping queries reuse one login. Raw event IDs stay in memory. Different IDs at the same second remain distinct. Conflicting timestamps and overlapping windows stay separate. A late observation cannot prove the absence of a photo. |
+| `directory.masters`, `replies`, `agreeing`, `eligible` | Reviewed DNS matches, valid responses, size of the largest group agreeing on the ordered list, and usable candidates. `reference_rank` starts at 1. `relay_rank` in the session records which candidate acknowledged the wake. |
 | Battery and raw signal | Snapshots from the device list. Their freshness and units need field validation. |
 | Wake, binding, first media, readiness and close timings | Which stage took time or failed. UDP payload byte counts are host observations. An oversized datagram can be truncated. Accepted and rejected KCP counts help distinguish traffic from usable responses. |
-| Logout reply, status and conversation bytes | A byte occurrence is a clue for later correlation. A zero status, a matching sequence or successful reconnect alone cannot prove remote release. |
+| Logout reply, status and conversation bytes | For a 212-byte reply, `binding_echo` checks both binding words at the expected position. `conversation_echo` records only a byte occurrence. A matching reply or a successful reconnect alone cannot prove remote release. |
 | JPEG, cloud, log and database candidates | Filename time uses a provisional ±2 s comparison. Several candidates in either direction remain ambiguous. Keep PIR attribution, original identity and database semantics open pending independent verification. |
 | Phone timing | A separate observation of the official client, possibly after a new login. Keep login, action and shutdown windows separate from the Python relay sessions. |
 
@@ -145,7 +162,7 @@ Each live attempt prints one JSON line. Record the commit, Python version, chose
 | `ready_ms`, `elapsed_ms` | Time from session start to readiness and through local cleanup, excluding account discovery. Missing readiness remains visible after a timeout. |
 | `idle_ms` | Measured gap from previous context exit to the next session start, including the requested wait and device refresh. It does not measure camera sleep. |
 | `session.local_closed` | The local socket was released. |
-| `session.close`, `reply_bytes`, `status_zero` | Logout outcome, reply length and whether the raw status was zero for a recognized reply layout. A timeout and a reply are separate observations. Neither proves remote release. |
+| `session.close`, `reply_bytes`, `status_zero` | Logout outcome, reply length and whether the raw status was zero for a recognized reply layout. For the native long reply also review `binding_echo`. Remote release remains unconfirmed. |
 | `error_stage`, `error_reason` | Primary failure or `close` / `unconfirmed`. A failed read remains the primary failure if cleanup also fails. |
 
 Exit **0** indicates successful local preflight. The current reader reports exit **2** after readiness and local cleanup because remote release is unconfirmed. Exit **1** indicates a failed check. Invalid command-line usage produces help text and exit 2 without a JSON attempt.

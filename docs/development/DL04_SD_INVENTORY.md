@@ -2,7 +2,7 @@
 
 The [step 5 tool](../../tools/dl04_inventory.py) compares a fixed historical interval in two separate sessions with the same authorized DL04. Reuse an existing [field run](DL04_READ_SESSION.md) and its private card copy. No new walk, phone recording, stopwatch or card removal is needed.
 
-**Status** · [Offline tests](TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) passed. The paired hardware comparison and live verification of the revised logout are pending. The worker continues to use SDK 0.1.16.
+**Status** · [Offline tests](TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) passed. The [first live attempt](TEST_EVIDENCE.md#dl04-wide-list-attempt-2026-12-13) stopped before the SDK session. The revised logout matched one 212-byte reply. The paired comparison remains open. The worker continues to use SDK 0.1.16.
 
 ## 1. Prepare an isolated comparison
 
@@ -87,5 +87,14 @@ printf 'Exit code %s\n' "$result"
 | `close`, `reply_bytes`, `status_zero`, `route_echo`, `binding_echo`, `local_closed` | Compare logout correlation separately for each session. The revised logout checks two reply sizes. Even matching echoes and successful local closure leave remote resource release unconfirmed. |
 
 Exit `0` indicates successful preflight. Exit `2` after a completed read preserves the unresolved remote close. For paired acceptance require two usable results and `comparison.equal=true`. Argument errors can also return `2` with usage text. Exit `1` indicates cancellation, failed checks, a difference or an incomplete attempt. Stop and review the first failure before considering another run. A timeout is never a confirmed empty list. The pinned SDK can miss a short empty RDT response.
+
+### Diagnose a rejected native list
+
+If the native result contains `listing.rejection`, stop and inspect `check`. A transport ACK can coexist with a rejected response. Zero accepted pages with an unknown total cannot establish an empty card. The probe never retries the request or opens the SDK session after a native failure.
+
+- A frame size limit can stop reassembly before any page reaches the parser. The check distinguishes a declared list frame from other traffic. No raw prefix is reported.
+- A rejected page can show `short_header`, `page_size_limit`, `nonzero_channel`, `count_exceeds_total` or `count_size_mismatch`. The report also distinguishes inconsistent totals, coverage limits and timestamps outside the padded request.
+- `samples` contains at most eight structural summaries starting at the rejected page. The reader can observe trailing responses for up to 150 ms within the original deadline. Each sample describes lengths and counts under the current layout assumption. `nonzero_offsets` lists positions of nonzero header fields outside the count and total. `flag6_is_one` checks the value observed on a prior single-page response.
+- `slots` counts whole eight-byte positions after the assumed header. For up to 4,096 positions, `slots_in_range` counts plausible timestamps. With a card copy, `distinct_card_matches` counts unique keys in that individual sample that match selected indexed stills. The same key can recur across samples. These measurements cannot authorize acceptance, establish list completeness or trigger retrieval.
 
 Keep exact times, paths, identifiers, private indexes and any captures local. Share only the reviewed aggregate output, the code revision and platform. The next step requires a separate test of one motion-triggered original. No list result establishes byte identity.

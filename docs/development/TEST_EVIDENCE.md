@@ -396,6 +396,16 @@ The [step 5 comparison](DL04_SD_INVENTORY.md) at [`a16774f2b70a`](https://github
 
 **Open hardware evidence.** Compare complete lists from the same authorized DL04, preferably including pagination and known boundary records. Check the revised logout fields during those sessions. A positive result would still leave motion-original byte comparison, service integration and endurance testing open.
 
+## DL04 wide list attempt 2026-12-13
+
+The operator ran [`0e88268c214e`](https://github.com/nocusham/ucon-trailcam-smtp/commit/0e88268c214ea160cb6f195521e78e341948f6dd) on the authorized DL04 using CPython 3.14.4. The 48 focused tests and both local preflights passed. The wider selection contained 256 indexed stills before the exclusive end. The query also includes padding and can contain other types of recording.
+
+- All six directory replies agreed. The first choice matched the private reference. The reader received settings and a KCP acknowledgement for the list batch. It reported no rejected KCP datagrams.
+- The native read stopped at `list/invalid` with zero accepted pages and no known total. No SDK session followed. This revision did not distinguish a frame size rejection from a page header or length failure. The evidence cannot establish the cause, a camera limit, an empty result or a difference between the two readers.
+- The revised logout received a 212-byte reply with zero status and matching conversation, binding and route. The local socket closed. This establishes reply correlation for that layout. Relay resource release and a live check of the revised 124-byte case remain open.
+
+[`ace75d515940`](https://github.com/nocusham/ucon-trailcam-smtp/commit/ace75d5159404da07fb25a51b0cb8ec719317bc6) adds [bounded rejection diagnostics](DL04_SD_INVENTORY.md#diagnose-a-rejected-native-list) without changing the query, relaxing validation or retaining payloads. On both CPython 3.12.16 and 3.13.5, 206 SDK-free camera and tool checks, 763 application tests including those checks, 140 SDK-free wheel tests and 25 separate XG-23 tests passed. Loopback peers exercised a nonzero channel field and an oversized page, trailing responses, local closure and preservation of the first error. These are synthetic cases. The new diagnostics still need a live observation.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

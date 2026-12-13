@@ -29,6 +29,8 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | DL04 field comparison · step 4 of #41 | Operator's Ubuntu VM, CPython 3.14.4, `a8fddc92f2da` | [Two settings reads](development/TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13), five-minute idle reconnect, two closed local sockets and two camera disconnects. Relay resource release remains unconfirmed. |
 | DL04 follow-up · step 4 of #41 | CPython 3.12.16 and 3.13.5, `40c8f7419119` | 164/164 SDK-free checks and 709/709 application tests per interpreter. [Offline coverage](development/TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) includes revised logout routing, both reply sizes and card review. The revised logout awaits live verification. |
 | DL04 SD comparison · step 5 of #41 | CPython 3.12.16 and 3.13.5, `a16774f2b70a` | 201/201 checks without the SDK and 757/757 application tests per interpreter. [Paired synthetic reads](development/TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) include a list larger than one page. Live comparison remains open. |
+| DL04 wide list · step 5 of #41 | Operator on CPython 3.14.4, `0e88268c214e` | [First attempt](development/TEST_EVIDENCE.md#dl04-wide-list-attempt-2026-12-13) stopped at native list validation. The 212-byte logout reply matched both route and binding. There is no paired result. |
+| DL04 list diagnostics · step 5 of #41 | CPython 3.12.16 and 3.13.5, `ace75d515940` | 206/206 SDK-free checks and 763/763 application tests per interpreter. [Synthetic failures](development/TEST_EVIDENCE.md#dl04-wide-list-attempt-2026-12-13) exercise bounded observations and cleanup. |
 
 [Detailed verification milestones and source links](development/TEST_EVIDENCE.md)
 

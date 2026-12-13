@@ -2,7 +2,7 @@
 
 The [step 5 tool](../../tools/dl04_inventory.py) compares a fixed historical interval in two separate sessions with the same authorized DL04. Reuse an existing [field run](DL04_READ_SESSION.md) and its private card copy. No new walk, phone recording, stopwatch or card removal is needed.
 
-**Status** · [Offline tests](TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) passed. The [first live attempt](TEST_EVIDENCE.md#dl04-wide-list-attempt-2026-12-13) stopped before the SDK session. The revised logout matched one 212-byte reply. The paired comparison remains open. The worker continues to use SDK 0.1.16.
+**Status** · [Offline tests](TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) passed. The [diagnostic run](TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13) identified a total reported only on the last page. The revised logout matched the route and binding on two 212-byte replies. The paired comparison remains open. The worker continues to use SDK 0.1.16.
 
 ## 1. Prepare an isolated comparison
 
@@ -33,9 +33,9 @@ check=(--secrets-file "$probe_file" --field-run "$field_dir" --sd-copy "$card_di
 "$compare_py" -E -s -B -m tools.dl04_inventory "${check[@]}"
 ```
 
-Expect `preflight` to be `ok`, `network` to be `false` and `reference` to be `true`. Inspect `card_stills` and `span_seconds`. The timeline must come from a completed live run with a stable clock, a baseline and a second relay window. The short interval covers the first baseline second through the last second of that relay window. A later phone session and shutdown are separate observations.
+Expect `preflight` to be `ok`, `network` to be `false` and `reference` to be `true`. Inspect `span_seconds` and the index counts. `card_stills` covers selected photos, `card_records` includes other selected recording types, and `card_padded` includes the guard interval on both sides. The timeline must come from a completed live run with a stable clock, a baseline and a second relay window. The short interval covers the first baseline second through the last second of that relay window. A later phone session and shutdown are separate observations.
 
-The optional `--sd-copy` reads only a matching `ubia_record.db` and `ubia_record.dup` pair in one directory. Keep both in the original layout. Unknown layouts, differing copies, sidecars and ambiguous duplicate still identities stop the check. The observed linear index supplies UTC seconds, native length, raw event and status. Only stills with length 65535, event 3 or 4 and status 1 are a card reference. The tool opens no photos or logs. An indexed still alone cannot establish that the JPEG exists.
+The optional `--sd-copy` reads only a matching `ubia_record.db` and `ubia_record.dup` pair in one directory. Keep both in the original layout. Unknown layouts, differing copies, sidecars and duplicate record identities in the padded range stop the check. The observed linear index supplies UTC seconds, native length, raw event and status. The still check uses length 65535, event 3 or 4 and status 1. The tool also reports agreement across all indexed types separately. The tool opens no photos or logs. An indexed still alone cannot establish that the JPEG exists.
 
 ### Optional pagination and boundary check
 
@@ -73,7 +73,7 @@ result=$?
 printf 'Exit code %s\n' "$result"
 ```
 
-4. The independent reader opens first. If it succeeds, closes locally and agrees with any supplied card reference, the tool waits 300 seconds. No action is required. The same account session selects the camera again and checks the relay directory afresh. A fresh socket and conversation carry the SDK list request. There is no automatic login retry or third session.
+4. The independent reader opens first. If it succeeds, closes locally and agrees with any supplied still reference, the tool waits 300 seconds. No action is required. The same account session selects the camera again and checks the relay directory afresh. A fresh socket and conversation carry the SDK list request. There is no automatic login retry or third session.
 5. Wait for process exit before resuming account clients. The tool leaves the worker paused. It never requests playback, a file, a setting change or email. The camera can stream unsolicited data. The tool discards media and prints aggregate results without writing a report.
 
 ## 4. Interpret the result
@@ -81,6 +81,9 @@ printf 'Exit code %s\n' "$result"
 | Observation | Meaning |
 | --- | --- |
 | `listing.pages`, `total`, `unique`, `duplicates` | Response frames, advertised total, distinct records and repeated rows before time filtering. Repeated pages alone cannot establish pagination. `multiple_pages_required` identifies totals above the single-page limit. |
+| `deferred_pages`, `final_rows`, `zero_based_order` | On the observed layout, the first two pages carried 126 rows each with total zero. The last 13 rows carried the total of 265. The order check compares byte 5 to a zero-based index and does not determine completeness. |
+| `total_adapter` | The checkout SDK reference buffered intermediate pages and used the final total in copies of their headers. This preserves all record bytes. The unmodified service cannot process these pages yet. |
+| `card_records_equal`, `card_padded_equal` | Compare all record identities to the card for the selection and padded request. `card_only` and `reader_only` count selected differences. Investigate these separately even when both readers agree. Only the established still check gates the second session. |
 | `selected`, `at_begin`, `at_end` | The first second is included. The end second is excluded. The latter count comes from the padded response. For the wider check expect both edge counts to be positive and `card_stills_equal` to be true. |
 | `motion_stills`, `network_stills`, `cloud_candidates` | Type 4 and type 3 stills are separate. A cloud candidate needs one exclusive motion still within two seconds. Missing and ambiguous candidates remain explicit. Coverage depends on the earlier field samples. |
 | `comparison.equal` | Both the selected and padded sets match on start second, length, decoded type and both raw bytes. Differences inside and outside the window are counted separately. `order_changed` alone is acceptable. A matching empty selection provides no positive photo evidence. |

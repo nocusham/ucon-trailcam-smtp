@@ -31,6 +31,8 @@ Historical technical acceptance covers S1–S5.5. Each row describes the tested 
 | DL04 SD comparison · step 5 of #41 | CPython 3.12.16 and 3.13.5, `a16774f2b70a` | 201/201 checks without the SDK and 757/757 application tests per interpreter. [Paired synthetic reads](development/TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) include a list larger than one page. Live comparison remains open. |
 | DL04 wide list · step 5 of #41 | Operator on CPython 3.14.4, `0e88268c214e` | [First attempt](development/TEST_EVIDENCE.md#dl04-wide-list-attempt-2026-12-13) stopped at native list validation. The 212-byte logout reply matched both route and binding. There is no paired result. |
 | DL04 list diagnostics · step 5 of #41 | CPython 3.12.16 and 3.13.5, `ace75d515940` | 206/206 SDK-free checks and 763/763 application tests per interpreter. [Synthetic failures](development/TEST_EVIDENCE.md#dl04-wide-list-attempt-2026-12-13) exercise bounded observations and cleanup. |
+| DL04 deferred total · step 5 of #41 | Operator on CPython 3.14.4, `38b018131b27` | [Three response summaries](development/TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13) showed two full pages with zero totals and a final page with the aggregate count. This diagnostic run stopped before SDK access. |
+| DL04 pagination update · step 5 of #41 | CPython 3.12.16 and 3.13.5, `2db2920d1f2c` | 213/213 checks without the SDK and 776/776 application tests per interpreter. Both readers handled synthetic deferred totals. A [paired hardware run](development/DL04_SD_INVENTORY.md) is pending. |
 
 [Detailed verification milestones and source links](development/TEST_EVIDENCE.md)
 

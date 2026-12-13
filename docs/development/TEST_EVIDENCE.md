@@ -404,7 +404,30 @@ The operator ran [`0e88268c214e`](https://github.com/nocusham/ucon-trailcam-smtp
 - The native read stopped at `list/invalid` with zero accepted pages and no known total. No SDK session followed. This revision did not distinguish a frame size rejection from a page header or length failure. The evidence cannot establish the cause, a camera limit, an empty result or a difference between the two readers.
 - The revised logout received a 212-byte reply with zero status and matching conversation, binding and route. The local socket closed. This establishes reply correlation for that layout. Relay resource release and a live check of the revised 124-byte case remain open.
 
-[`ace75d515940`](https://github.com/nocusham/ucon-trailcam-smtp/commit/ace75d5159404da07fb25a51b0cb8ec719317bc6) adds [bounded rejection diagnostics](DL04_SD_INVENTORY.md#diagnose-a-rejected-native-list) without changing the query, relaxing validation or retaining payloads. On both CPython 3.12.16 and 3.13.5, 206 SDK-free camera and tool checks, 763 application tests including those checks, 140 SDK-free wheel tests and 25 separate XG-23 tests passed. Loopback peers exercised a nonzero channel field and an oversized page, trailing responses, local closure and preservation of the first error. These are synthetic cases. The new diagnostics still need a live observation.
+[`ace75d515940`](https://github.com/nocusham/ucon-trailcam-smtp/commit/ace75d5159404da07fb25a51b0cb8ec719317bc6) adds [bounded rejection diagnostics](DL04_SD_INVENTORY.md#diagnose-a-rejected-native-list) without changing the query, relaxing validation or retaining payloads. On both CPython 3.12.16 and 3.13.5, 206 SDK-free camera and tool checks, 763 application tests including those checks, 140 SDK-free wheel tests and 25 separate XG-23 tests passed. Loopback peers exercised a nonzero channel field and an oversized page, trailing responses, local closure and preservation of the first error. These are synthetic cases. The [follow-up](#dl04-deferred-list-total-2026-12-13) exercised these diagnostics on the same interval.
+
+## DL04 deferred list total 2026-12-13
+
+The operator repeated the wide query on CPython 3.14.4 at [`38b018131b27`](https://github.com/nocusham/ucon-trailcam-smtp/commit/38b018131b2780545d8cf770b8f4f4bd21ff0792) after 54 focused tests. The native reader rejected the first page with `count_exceeds_total`. Its bounded diagnostic drain observed the following three coherent response shapes. The SDK session never opened.
+
+| Response | Body bytes | Rows | Reported total | Byte 6 | Distinct selected still keys found on this page |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 1,020 | 126 | 0 | 0 | 126 |
+| Second | 1,020 | 126 | 0 | 0 | 118 |
+| Last | 116 | 13 | 265 | 1 | 12 |
+
+Every apparent timestamp fell in the padded request. The row counts sum to 265. The independent index comparison predicts 256 selected stills, eight other entries and one excluded upper-edge still. The per-page matches agree with that distribution. They cannot establish uniqueness across pages or prove full record equality. The 212-byte logout reply again echoed the route and binding, with zero status. The socket closed locally. Relay resource release remains unconfirmed.
+
+The [pagination change](https://github.com/nocusham/ucon-trailcam-smtp/commit/2db2920d1f2c07c8d83a54e567fabbb994c24288) holds intermediate rows until a validated terminal total covers every distinct key. The checkout SDK adapter supplies the verified final total to copies of the intermediate headers for the staged reader. A regression test reproduces the rejection by the unadapted service. The installed service, SDK dependency and outbound commands remain unchanged.
+
+| Offline check | CPython 3.12.16 | CPython 3.13.5 |
+| --- | ---: | ---: |
+| Camera and checkout tools without the SDK | 213/213 | 213/213 |
+| Application including those checks | 776/776 | 776/776 |
+| Camera checks against the wheel without the SDK | 147/147 | 147/147 |
+| Separate XG-23 suite | 25/25 | 25/25 |
+
+Synthetic UDP loopback sessions on each interpreter returned 265 unique records and selected 264 after half-open filtering. Separate tests cover missing and malformed terminal pages, repeats, contradictory totals, byte preservation in the adapter and card differences on other recording types. The [paired hardware comparison](DL04_SD_INVENTORY.md) remains open. Compare both sets with the index and verify time boundaries separately.
 
 ## Decisions and original sources
 

@@ -4,6 +4,8 @@ Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https:/
 
 **Give the account to one client at a time.** The operator has seen the official app ask for a new login after a script signed in. Treat the whole account as exclusive, including its other cameras. The reverse direction and the server's precise invalidation rules are unverified. The guide cannot stop clients on other machines.
 
+**Record every network test.** Check [private packet capture](../INTERNAL_CAMERA_LIBRARY.md#required-private-captures) before any online command, including a directory-only check. The current commands require a separate recorder. Keep it running through process exit, even if the test fails.
+
 1. Rehearse locally. Prepare the owner account and camera UID. Relay selection is automatic.
 2. Pause every job using that account. Keep all phone apps closed through the last Ucon query and exit of the online process.
 3. Optionally switch to the phone. A **separate offline timer** records the operator's actions. Sign in on the phone with recording off.
@@ -36,7 +38,7 @@ Create a separate [private credential file](../CREDENTIALS.md) outside the check
 | `UCON_ACCOUNT`, `UCON_PASSWORD` | Owner's Ucon login. |
 | `DL04_UID` | Exact UID of the authorized DL04 in the existing camera profile. |
 
-These three values are sufficient. Leave the `DL04_RELAY_IPV4` key out for automatic operation. No phone, packet capture or manual address lookup is required. An empty override is a configuration error. The local check validates the file and value formats. It does not verify the account or the network.
+These three values are sufficient. Leave the `DL04_RELAY_IPV4` key out for automatic operation. Relay selection needs no phone or manual address lookup. An empty override is a configuration error. The local check validates the file and value formats. It does not verify the account or the network.
 
 Validate the private file without logging in. Save the commit next to your private notes.
 

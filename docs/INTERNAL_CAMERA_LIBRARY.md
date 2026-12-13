@@ -22,6 +22,7 @@ The [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) supplies a starting poi
 | 4 | Open a [read-only DL04 session](#dl04-read-only-session). | **Two live reads and reconnect verified.** The [field comparison](development/TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) confirmed local cleanup and camera disconnects. Timeouts were tested offline. The revised logout matched one 212-byte reply during step 5. Relay resource release remains unconfirmed. [Operator procedure](development/DL04_READ_SESSION.md) |
 | 5 | Compare [SD inventories](development/DL04_SD_INVENTORY.md). | **Paired DL04 read verified.** [Both readers](development/TEST_EVIDENCE.md#dl04-paired-sd-inventory-2026-12-13) returned the same 265 records in order, including both boundaries. All 256 selected stills matched the card index. Eight other keys differed only in the status byte during the step 6 check. [Synthetic checks](development/TEST_EVIDENCE.md#dl04-sd-inventory-2026-12-13) cover ambiguity and incomplete lists. |
 | 6 | Compare the same [motion-triggered original](development/DL04_ORIGINAL.md). | **Verified for one DL04 PIR original.** The [paired run](development/TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) matched the independent card copy and the SDK-backed download on recording identity, capture second, native name, bytes, size, JPEG dimensions, MD5 and SHA-256. |
+| 6.1 | [Align timing, host traffic and private packet capture](#dl04-measurement-plan). | **Planned.** Verify both readers against known offline traffic. Check the captures and reports during the next paired read before collecting step 7 samples. |
 | 7 | Measure reliability and cost. | Compare repeated reads under similar conditions. Record successes, errors, retries, latency and host traffic. Report SIM usage and battery readings separately when measured. |
 | 8 | Integrate the library into the service. | Choose one backend explicitly for automatic and historical downloads. Test rollback, grouped and single messages, restarts, retries and uncertain SMTP outcomes without duplicate submissions. |
 | 9 | Run a bounded endurance test. | Agree on the window and stop conditions before starting. Reconcile cloud events, verified originals, delivery receipts, inbox messages and alarms. Investigate gaps and record owner acceptance. |
@@ -119,6 +120,53 @@ The bulk request asks for the complete file once. The reader retains the 24-byte
 The [reference adapter](../tools/dl04_reference.py) uses a separate SDK session and the unchanged [service download function](../src/ucon_trailcam_smtp/h4_download.py) with native filename preservation required. It checks observed transfer identity, reads the temporary result and removes it. No digest or size override is supplied. The [operator comparison](development/DL04_ORIGINAL.md) checks both results against the physical card copy and each other. The [paired hardware run](development/TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) verified one 260-block transfer against both references. The installed service still uses the SDK.
 
 Use the fixed `CameraError.stage` and `reason` fields for diagnostics. A timeout, an incomplete inventory and a confirmed missing match are distinct outcomes. Cloud polling, queue selection, retry scheduling, retention and SMTP remain application decisions. The [offline checks](../tests/README.md#camera-interface-without-the-sdk) cannot establish wire-level identity, list completeness on a live camera or byte equality with a physical card.
+
+## DL04 measurement plan
+
+**Step 6.1 · planned.** The [step 6 pair](development/TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) verified one file. It cannot rank the readers. The [SDK report](../tools/dl04_inventory.py) omits partial traffic counters. The independent reader returns from `open()` after the settings response. The [SDK reference](../tools/dl04_reference.py) returns after the first media and reads settings during listing. Comparing `ready_ms` would charge that wait to only one reader.
+
+### Required private captures
+
+Record both directions of every network test, including successful runs, failed attempts, directory-only checks and both readers. Keep the whole exchange so the first anomaly can be studied offline without repeating a wake. Leave the installed worker unchanged.
+
+The current checkout commands do not start a recorder. Until step 6.1 automates capture, use an isolated test environment with a verified private recorder. Skip live access if recording is unavailable.
+
+1. **Before access**, create a unique private directory outside the checkout and all worker paths. Use mode `0700` for directories and `0600` for files. Check space, the capture scope and recorder readiness before the first DNS query or login. Capture only the test's own traffic. Exclude SSH and unrelated applications.
+2. **During the test**, save full packets in PCAP or PCAPNG from both directions through logout and socket closure. Include test DNS, encrypted HTTPS, directory queries and every relay attempt, including rejected or repeated packets. Keep TLS intact. Never export keys or log plaintext credentials. Record the revision, reader, attempt, phase changes and clock alignment in a private timeline so the operator needs no stopwatch.
+3. **On failure**, preserve the original error and partial recording. If the recorder fails, stop new work, perform bounded cleanup and mark coverage incomplete. Never overwrite the start of the run or repeat a test automatically.
+4. **After exit**, check readability, time coverage, packet lengths, drops and truncation. Flag unknown coverage explicitly. Link anomalies to packet ranges locally. Protect raw files like credentials because relay encoding is reversible and images may be recoverable. Keep captures and timelines local, out of Git, build artifacts and shared summaries.
+
+Offline preflight and simulations without network traffic have no packets to record. For synthetic UDP loopback tests, retain both directions of the raw test payloads and label the capture layer. A socket trace cannot establish full network capture coverage.
+
+For a separate [phone test](development/DL04_READ_SESSION.md#optional-phone-observation), sign in with recording off. Start an app-filtered PCAPdroid capture before the test action and save it after closing the app. Stop recording before any reauthentication. The phone capture covers a different client and time window.
+
+### Measure the same work
+
+Extend the [checkout comparison](development/DL04_ORIGINAL.md) with automatic monotonic timing. Report elapsed time from account access through local close and separately from the first relay attempt through local close. Exclude the scheduled idle gap. Record reader order and distinguish a fresh login from reuse.
+
+| Scope | Observations for both readers |
+| --- | --- |
+| Account and [relay directory](../src/ucon_trailcam_smtp/camera/dl04_discovery.py) | Time account access and device selection, DNS and parallel directory queries separately. Mark the first valid reply, the third peer agreeing on the final ordered list and the end of collection. Count timeouts and rejected replies. Preserve all checks, including the strict majority. |
+| Session setup | Record wake attempts, wake acknowledgement, binding requests, successful binding, first media and initial settings response. Keep polling counts separate from whole-session retries. |
+| SD inventory | Mark the existing live-stream stop request, list request and complete validated list including the final drain. Count decoded live frames and bytes before and after the stop request. Preserve the command order and waits. |
+| Original | For each file, mark metadata receipt, the last required block and completed verification. Time SDK temporary file handling separately. Report verified JPEG bytes and duplicate blocks. Keep shared session costs separate for a future comparison using both indexed PIR originals. |
+| Closure | Record logout timing and reply shape, local closure and any primary failure. Keep remote resource release unconfirmed. |
+
+Count UDP datagrams and payload bytes by phase and direction at the host socket. Cover `send`, `recv`, `sendto` and `recvfrom` on every relay candidate, including keepalives and rejected input. Count each successful operation once, in the phase active at the time. Flag potentially truncated reads. Report directory UDP separately. Exclude DNS and account HTTPS bytes from relay totals. Label any IPv4/UDP header estimate separately. Decoded media and JPEG bytes overlap socket traffic and must never be added to it.
+
+### Check the measurements
+
+1. Use synthetic clocks, known datagrams and local UDP peers for both readers. Reconcile phase totals in each direction. Read the capture back and check the original packet bytes and order. Explain differences between packets observed on the network and data delivered to a socket. Exercise recorder startup failure, disk exhaustion, interrupted writes and a recoverable partial file. Check permissions and confirm that no raw data reaches public output.
+2. Cover delayed and missing directory replies, relay changes, repeats, timeouts and failed cleanup. Preserve partial results and mark unavailable measurements as unknown. Check that observation leaves requests, deadlines, validation and error handling unchanged.
+3. Use the next guided paired read to check the captures and reports against the same fixed interval and private HD reference. Retain the [step 6 safeguards](development/DL04_ORIGINAL.md#4-run-once), including exclusive account use, separate sessions 300 seconds apart, verified bytes and no automatic retry. No extra wake, PIR walk, phone session or card removal is needed for instrumentation. Review incomplete captures, missing counters or unexplained differences before step 7.
+
+### SIM and battery observations
+
+Keep the operator's own SIM and custom APN unchanged. If available, compare carrier totals for the test window with a similar idle window. Record the reporting interval, possible delay and unrelated camera activity. Never split a combined carrier total between readers without independent evidence. Keep battery and signal readings separate from host traffic and carrier totals.
+
+The operator occasionally sees a recommendation to use the supplied SIM. The trigger and source are unknown. If it recurs naturally, note where it appeared (Android notification or in the app), the approximate stage (overview, camera selection, live view, TF list or unknown) and whether it blocked use. No exact time is needed. Leave notifications untouched during scripted access. Open the app only in a [separate account window](development/DL04_READ_SESSION.md#optional-phone-observation). Timing alone cannot distinguish app logic, a cloud response or camera state. Reproducing the message is optional.
+
+Publish only reviewed aggregates. Keep carrier details, APN values, identifiers, times of activity, screenshots, payloads, logs and card data private.
 
 ## Test discipline and release decisions
 

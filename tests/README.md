@@ -2,6 +2,8 @@
 
 Run from a separate repository checkout with a dedicated environment. The tests use synthetic credentials, temporary locations and mocks. Review any verification script for side effects before use, especially when invoking an optional systemd local-probe mode.
 
+Follow the [private capture procedure](../docs/INTERNAL_CAMERA_LIBRARY.md#required-private-captures) for tests that exchange packets, including UDP loopback. Keep the raw exchange private even on failure. Purely in-memory tests generate no network packets.
+
 ```sh
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -t . -v

@@ -4,6 +4,8 @@ The [step 5 tool](../../tools/dl04_inventory.py) compares a fixed historical int
 
 **Status** · The [paired DL04 run](TEST_EVIDENCE.md#dl04-paired-sd-inventory-2026-12-13) confirmed the same 265 records in order with a [total on the final page](TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13). Both readers selected 264 entries. All 256 selected stills matched the index. The [paired original run](TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) found eight distinct seconds with exactly one other entry on each side. Only the raw status differed. Its meaning remains open. The worker continues to use SDK 0.1.16 without the checkout adapter.
 
+**Before live access**, verify [private packet capture](../INTERNAL_CAMERA_LIBRARY.md#required-private-captures) for the entire run, including failed attempts. The current command requires a separate recorder.
+
 ## 1. Prepare an isolated comparison
 
 Use Bash in a clean checkout on Linux as a regular user. Keep this environment separate from the worker and the SDK-free field environment. Use Python 3.12 or later with a compiler and Python headers for KCP if needed. Installation needs access to a package source.

@@ -6,8 +6,11 @@ Run these developer tools from the matching repository root in a dedicated test 
 python -m tools.probe --help
 python -m tools.cloud_probe --help
 python -m tools.dl04_session --help
+python -m tools.dl04_field --help
 python -m tools.smtp_probe --help
 ```
+
+Start the [guided DL04 field check](../docs/development/DL04_READ_SESSION.md) with `python -m tools.dl04_field --rehearse` for simulated walks and reconnects. A live run requires an exclusive account window and explicit private file. Only after that process exits may the operator open the app with `--app-after`. That timer, `--app-only`, `--capture` and `--card` are offline on the computer. Power down the camera before card removal. Keep all evidence outside the checkout.
 
 The [DL04 session probe](../docs/development/DL04_READ_SESSION.md) runs only as a checkout module. Its default action validates an explicit private test file locally. Only `--live` can authenticate and wake the camera. Treat remote closure as unconfirmed.
 

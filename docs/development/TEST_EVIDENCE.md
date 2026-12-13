@@ -301,6 +301,26 @@ Both wheels matched all 56 runtime Python files and passed 91 SDK-free camera te
 
 No live Ucon login, camera wake or SMTP submission occurred. The actual DL04 relay, firmware replies, close correlation, battery cost and reconnect after real idle remain unverified. Keep step 4 open for the [authorized hardware check](DL04_READ_SESSION.md).
 
+## Guided DL04 field checks (2026-12-13)
+
+Step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) continued at [`252372edbb90`](https://github.com/nocusham/ucon-trailcam-smtp/commit/252372edbb90cb2c36d290e38de395cf5d3ea1fa) on Debian 13.7 x86-64. [Test commands](../../tests/README.md#camera-interface-without-the-sdk) · [Operator guide](DL04_READ_SESSION.md)
+
+| Suite | CPython 3.12.16 | CPython 3.13.5 | Scope |
+| --- | ---: | ---: | --- |
+| Interface and Ucon account | 73/73 | 73/73 | No SDK, KCP or network. |
+| Camera and checkout tools | 132/132 | 132/132 | Includes the 73 above. In-memory KCP, synthetic HTTP, no SDK or network. |
+| Full application | 676/676 | 676/676 | Includes the 132 above. Reference SDK and local UDP allowed. External access blocked. |
+| Camera tests against the built wheel | 95/95 | 95/95 | No SDK. Checkout tools excluded. |
+| Separate XG-23 suite | 25/25 | 25/25 | No SDK or sockets. |
+
+The [guided tests](../../tests/test_dl04_field.py) exercise single-login operation, two sessions, overlapping observations, an unknown trigger, multiple same-second events, clock changes, expiry and a separate phone phase. The handoff test ends the online command before entering the offline timer. It checks that the timer neither reads credentials nor constructs the probe and that the request and socket counts stay unchanged. It covers renewed, existing and failed phone sessions with synthetic operator input. The [account tests](../../tests/test_ucon_account.py) cover bounded samples, invalid rows, snapshot revocation and unique device readings.
+
+The [SD fixtures](../../tests/test_dl04_card.py) include generated JPEGs, log markers, opaque duplicates, SQLite and sidecars. Checks cover shutdown confirmation, a read-only mount requirement for the original card, a separate copy, ambiguous matches and time zones. [Capture fixtures](../../tests/test_dl04_capture.py) cover classic PCAP and PCAPNG, both byte orders, clock offsets, ambiguous packet times, payload skipping and malformed captures. The two local UDP loopback sessions on each interpreter again checked readiness, fresh binding after one second and local cleanup.
+
+Both wheels matched the 56 runtime Python files. Both development ZIPs passed the 12-file payload checks. A clean Python 3.12.16 installation passed `deploy/check-package.sh`, including all 676 tests. The worker and SDK pin are unchanged.
+
+The operator reported an invalid app login after a script signed in. No live account was used to reproduce this or determine the reverse behavior. No hardware, real card, phone traffic, APK or SMTP service was used. Keep remote closure, reconnect after real idle and field acceptance open.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

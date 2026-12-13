@@ -36,6 +36,19 @@ Ucon populates `DeviceInfo.uconmode` from zero-based byte 333 of the P4P login d
 
 The DL04 motion tests on firmware `2167.0.13.46` verified the recording-mode changes and captured identical advanced-settings replies (`961`) for both modes. The login callback is a separate source. Its equivalence to a device-info payload exposed through the project's pinned Python SDK remains open. The expected device values `1` for picture and `0` for video still need a comparison of fresh callback buffers on that firmware. Compare the value in separate sessions and restore the starting mode afterward. [DL04 mode and preview evidence](TEST_EVIDENCE.md#deatti-dl04-recording-mode-and-preview-2026-12-05)
 
+## Questions for a separate operator run
+
+The operator reports that Ucon can request a new login after a script signs in. For [DL04 field checks](DL04_READ_SESSION.md#optional-phone-observation), keep the whole account exclusive. End all scripted access before opening the phone app. Manual comparison with PCAPdroid is optional. Leave recording off during sign-in and accept partial or absent TLS visibility. Treat each app and camera combination separately.
+
+Any further APK analysis requires its own assignment on the operator's separate test machine. Record the app build and architecture locally. Prioritize the following questions for SDK replacement.
+
+- Which app response triggers the expired-login prompt, and does the client discard a token or the entire account context?
+- How does the app associate the device-info callback, settings reply 961 and current session? Which event indicates actual remote release?
+- Which clock and identifiers connect a motion event, SD listing, native filename, preview and original? How does the UI handle two events in the same second?
+- Which device-list or dynamic-info fields represent cached battery and signal observations? Can a read wake the camera?
+
+Keep app packages, account data, raw captures and proprietary material private. Share only reviewed behavioral findings and synthetic examples. These are open questions. No new APK inspection was performed for the field guide.
+
 ## Source builds
 
 These APK digests are recorded in the supplied app analysis, `analysis.zip`. The follow-up report `UBOX_UCON_APP_FOLLOWUP_PRUEFBERICHT.md` records the selected verification points and compares them with project commit [`5f51adc0fdd2`](https://github.com/nocusham/ucon-trailcam-smtp/commit/5f51adc0fdd257586f22820a19ef41f29701302e).

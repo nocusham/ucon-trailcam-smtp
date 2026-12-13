@@ -18,7 +18,7 @@ def recover_control(before, remaining_length, kind, payload):
     start = end - len(payload) - 32
     if start < 0 or end > len(before):
         return kind, payload
-    marker, reserved, size, command = struct.unpack_from('<IIII', before, start)
+    marker, _, size, command = struct.unpack_from('<IIII', before, start)
     if marker != 4 or size != len(payload) + 16:
         return kind, payload
     if command not in (257, 521, 961):
@@ -29,13 +29,13 @@ def recover_control(before, remaining_length, kind, payload):
     return command, body
 
 
-def is_alive_response(plain):
+def is_alive_response(plain: bytes) -> bool:
     """H4 KCP binding comes from the compact 36-byte alive reply only."""
     return (len(plain) == 36 and plain[:4] == b'\x07\x18\x10\x00'
             and struct.unpack_from('<I', plain, 8)[0] == 0x00421406)
 
 
-def matches_requested_conv(plain, requested):
+def matches_requested_conv(plain: bytes, requested: bytes | None) -> bool:
     """H4 captures echo the four proposed conversation bytes at alive offset 24.
 
     Fail closed if the request is not known or the reply belongs to a

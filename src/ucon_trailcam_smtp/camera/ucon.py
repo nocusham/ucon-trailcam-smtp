@@ -20,6 +20,7 @@ from .contracts import CameraError, Device, Reader, Reason, Stage
 _ORIGIN = 'https://portal-uni-acc.ubiam.com'
 _LOGIN = '/api/v3/login'
 _DEVICES = '/api/v2/user/device_list'
+_EVENTS = '/api/user/qry/cloudvideo/list/v2'
 _VERSION = '2.0.10'
 _TIMEOUT = 30.0
 type ReaderFactory = Callable[[str, str], Reader]
@@ -37,6 +38,14 @@ class _Session:
     uuid: str
 
 
+@dataclass(frozen=True, repr=False)
+class PhotoSample:
+    """Transient type-1 observations. The caller must strip IDs before recording evidence."""
+    photos: tuple[tuple[str, int], ...]
+    rejected: int
+    other_types: int
+
+
 async def _post(client: httpx.AsyncClient, path: str, uuid: str, body: dict[str, object],
                 token: str | None = None) -> dict[str, object]:
     headers = {
@@ -48,7 +57,7 @@ async def _post(client: httpx.AsyncClient, path: str, uuid: str, body: dict[str,
         headers['X-Ubia-Auth-Usertoken'] = token
     client.cookies.clear()
     response = await client.post(_ORIGIN + path, headers=headers, json=body)
-    if path == _DEVICES and response.status_code in (401, 403):
+    if path != _LOGIN and response.status_code in (401, 403):
         raise CameraError(Stage.ACCOUNT, Reason.EXPIRED)
     if response.status_code != 200:
         raise CameraError(Stage.ACCOUNT, Reason.FAILED)
@@ -105,6 +114,7 @@ class UconAccount:
         self._lock = asyncio.Lock()
         self._session: _Session | None = None
         self._passwords: dict[str, str | None] = {}
+        self._readings: dict[str, tuple[int | None, int | None]] = {}
         self._blocked = False
         self._delay = 0
         self._next_due = 0.0
@@ -136,6 +146,7 @@ class UconAccount:
             raise CameraError(Stage.ACCOUNT, Reason.INVALID)
         devices = []
         passwords: dict[str, str | None] = {}
+        readings: dict[str, tuple[int | None, int | None]] = {}
         for info in infos:
             if not isinstance(info, dict):
                 raise CameraError(Stage.ACCOUNT, Reason.INVALID)
@@ -147,14 +158,25 @@ class UconAccount:
             # Keep duplicates visible to select_device and refuse either factory.
             if uid in passwords:
                 passwords[uid] = None
+                readings.pop(uid, None)
             else:
                 passwords[uid] = password if isinstance(password, str) else ''
+                info_data = info.get('dynamic_info')
+                if isinstance(info_data, dict) and info_data.get('device_uid', uid) == uid:
+                    battery, signal = info_data.get('battery'), info_data.get('signal')
+                    readings[uid] = (battery if type(battery) is int and 0 <= battery <= 100 else None,
+                                     signal if type(signal) is int and 0 <= signal <= 255 else None)
             devices.append(Device(uid, _bind_reader(uid, passwords, self._factory),
                                   name if isinstance(name, str) else ''))
         self._passwords = passwords
+        self._readings = readings
         return tuple(devices)
 
-    async def _refresh(self) -> tuple[Device, ...]:
+    def readings(self, uid: str) -> tuple[int | None, int | None]:
+        """Battery and raw signal from the latest unique device record, without extra I/O."""
+        return self._readings.get(uid, (None, None))
+
+    async def _query(self, path: str, body: dict[str, object]) -> dict[str, object]:
         try:
             transport = self._transport_factory() if self._transport_factory else None
             async with (asyncio.timeout(_TIMEOUT),
@@ -162,32 +184,76 @@ class UconAccount:
                                           trust_env=False, follow_redirects=False) as client):
                 if self._session is None:
                     self._session = await self._login(client)
-                data = await _post(client, _DEVICES, self._session.uuid, {}, self._session.token)
+                return await _post(client, path, self._session.uuid, body, self._session.token)
         except (TimeoutError, httpx.TimeoutException):
             raise CameraError(Stage.ACCOUNT, Reason.TIMEOUT) from None
         except (httpx.HTTPError, httpx.InvalidURL):
             raise CameraError(Stage.ACCOUNT, Reason.FAILED) from None
-        return self._devices(data)
+
+    def _check_due(self) -> None:
+        if self._blocked:
+            raise CameraError(Stage.ACCOUNT, Reason.LOGIN_BLOCKED)
+        if self.retry_after:
+            raise CameraError(Stage.ACCOUNT, Reason.BACKOFF)
+
+    def _failed(self, reason: Reason) -> None:
+        if reason == Reason.LOGIN_BLOCKED:
+            self._blocked = True
+            return
+        if reason == Reason.EXPIRED:
+            self._session = None
+            self._passwords.clear()
+            self._readings.clear()
+        self._delay = min(900, 2 * self._delay) if self._delay else 120
+        self._next_due = self._clock() + self._delay
+
+    async def photo_sample(self, uid: str, begin: int, end: int) -> PhotoSample:
+        """One bounded, inclusive observation for an already discovered device."""
+        async with self._lock:
+            self._check_due()
+            if self._session is None or uid not in self._passwords:
+                raise CameraError(Stage.SELECT, Reason.MISSING)
+            if self._passwords[uid] is None:
+                raise CameraError(Stage.SELECT, Reason.AMBIGUOUS)
+            if (type(begin) is not int or type(end) is not int or not 0 < begin < end
+                    or end - begin > 3600):
+                raise CameraError(Stage.ACCOUNT, Reason.INVALID)
+            try:
+                data = await self._query(_EVENTS, {'device_uids': [uid], 'begin': begin, 'end': end})
+                items = data.get('items')
+                if not isinstance(items, list):
+                    raise CameraError(Stage.ACCOUNT, Reason.INVALID)
+            except CameraError as error:
+                self._failed(error.reason)
+                raise
+            photos: list[tuple[str, int]] = []
+            rejected = other = 0
+            for item in items:
+                if (not isinstance(item, dict) or item.get('uid', item.get('device_uid')) != uid
+                        or item.get('device_uid', uid) != uid or type(item.get('type')) is not int):
+                    rejected += 1
+                    continue
+                if item['type'] != 1:
+                    other += 1
+                    continue
+                key, stamp = item.get('itemid'), item.get('et_utc')
+                if (type(stamp) is not int or not begin <= stamp <= end
+                        or not isinstance(key, str) or not key.strip() or len(key) > 512):
+                    rejected += 1
+                    continue
+                photos.append((key, stamp))
+            return PhotoSample(tuple(photos), rejected, other)
 
     async def discover(self) -> tuple[Device, ...]:
         """Refresh the device list once. A failed refresh never serves stale devices."""
         async with self._lock:
-            if self._blocked:
-                raise CameraError(Stage.ACCOUNT, Reason.LOGIN_BLOCKED)
-            if self.retry_after:
-                raise CameraError(Stage.ACCOUNT, Reason.BACKOFF)
+            self._check_due()
             self._passwords.clear()
+            self._readings.clear()
             try:
-                devices = await self._refresh()
+                devices = self._devices(await self._query(_DEVICES, {}))
             except CameraError as error:
-                if error.reason == Reason.LOGIN_BLOCKED:
-                    self._blocked = True
-                else:
-                    if error.reason == Reason.EXPIRED:
-                        self._session = None
-                    # Match the default cloud intake schedule without sleeping or retrying.
-                    self._delay = min(900, 2 * self._delay) if self._delay else 120
-                    self._next_due = self._clock() + self._delay
+                self._failed(error.reason)
                 raise
             self._delay = 0
             self._next_due = 0.0

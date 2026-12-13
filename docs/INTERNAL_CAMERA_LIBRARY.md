@@ -19,7 +19,7 @@ The [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) supplies a starting poi
 | 1 | Import the XG-23 offline tests. | **Complete.** [25 synthetic tests](development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) passed on Python 3.12.16 and 3.13.5 without network access or the SDK. The [import record](../research/xg23/README.md#provenance-and-privacy) covers source verification, notices and excluded private artifacts. |
 | 2 | Define the [read-only interface](#read-only-interface). | **Verified offline.** The same tests exercised two simulated readers. The [test and package checks](development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) covered the source, wheel and development ZIP. |
 | 3 | Add [SDK-independent Ucon account access](#ucon-account-discovery). | **Verified offline.** [Synthetic tests](development/TEST_EVIDENCE.md#ucon-account-discovery-2026-12-12) cover login, UID selection, expiry, backoff, account separation and private diagnostics. The SDK comparison used mocked HTTP responses. |
-| 4 | Open a read-only DL04 session. | On an authorized test camera, record readiness, timeouts, closure and reconnect after idle. Distinguish successful reads from a confirmed close. |
+| 4 | Open a [read-only DL04 session](#dl04-read-only-session). | **Two live reads and reconnect verified.** The [field comparison](development/TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) confirmed local cleanup and camera disconnects. Timeouts and the revised logout were tested offline. Relay resource release remains unconfirmed. [Operator procedure](development/DL04_READ_SESSION.md) |
 | 5 | Compare SD inventories. | Use the same fixed window in separate sessions. Reconcile counts, timestamps, types, durations and flags. Test pagination, boundary events and incomplete or changing lists. |
 | 6 | Compare the same motion-triggered original. | Match the event and camera filename. Verify complete bytes, size, JPEG dimensions, camera MD5 and SHA-256 across both paths. Retain an independent card copy for comparison where available. |
 | 7 | Measure reliability and cost. | Compare repeated reads under similar conditions. Record successes, errors, retries, latency and host traffic. Report SIM usage and battery readings separately when measured. |
@@ -53,18 +53,45 @@ The reader runs sequentially like the [automatic](../src/ucon_trailcam_smtp/trai
 
 The [Ucon provider](../src/ucon_trailcam_smtp/camera/ucon.py) implements `Account`. Construct one `UconAccount(values)` per account from the application's [credential mapping](CREDENTIALS.md). It reads only `UCON_ACCOUNT` and `UCON_PASSWORD`. It trims the account name and preserves the literal password. Construction performs no I/O. A call to `await discover(account)` makes real HTTPS requests unless the caller supplies a test transport.
 
-The provider uses the [bridge's Ucon protocol](UBOX_RESEARCH.md#1-rest-cloud-api-high-reuse-potential) with app context 2.0.10. It sends login and device-list requests to one fixed HTTPS origin. It ignores assigned hosts, disables redirects and keeps tokens and UUIDs local to the account. The [Android app comparison](development/UBOX_UCON_APP_ANALYSIS.md#cloud-calls-and-device-sessions) and [UBox investigation](development/XG23_UBOX_EVIDENCE.md#account-cloud-api-and-telemetry) describe other routes. There is no UBox fallback.
+The provider uses the [bridge's Ucon protocol](UBOX_RESEARCH.md#1-rest-cloud-api-high-reuse-potential) with app context 2.0.10. It sends login, device-list and optional photo observation requests to one fixed HTTPS origin. It ignores assigned hosts, disables redirects and keeps tokens and UUIDs local to the account. The [Android app comparison](development/UBOX_UCON_APP_ANALYSIS.md#cloud-calls-and-device-sessions) and [UBox investigation](development/XG23_UBOX_EVIDENCE.md#account-cloud-api-and-telemetry) describe other routes. There is no UBox fallback.
 
-Use `select_device(devices, uid=configured_uid)` on the returned snapshot. A reader factory receives only the selected UID and its relay password. A duplicate UID or missing relay password prevents opening that camera. Starting a new device-list refresh invalidates all older factories, even if the request fails. Without an explicit reader factory, opening a session reports `unavailable`. Step 4 will supply and test a DL04 reader.
+Use `select_device(devices, uid=configured_uid)` on the returned snapshot. A reader factory receives only the selected UID and its relay password. A duplicate UID or missing relay password prevents opening that camera. Starting a new device-list refresh invalidates all older factories, even if the request fails. Without an explicit reader factory, opening a session reports `unavailable`. The [checkout probe](../tools/dl04_session.py) supplies the DL04 reader explicitly.
 
 | Observation | Next call on the same account |
 | --- | --- |
 | Successful discovery | Reuse the token and UUID and request a fresh device list. |
-| Device list returns HTTP 401 or 403 | Discard the authorization. Log in again on the first permitted call after cooldown. The server's token lifetime remains unknown. |
+| Device list or photo sample returns HTTP 401 or 403 | Discard the authorization. Log in again on the first permitted call after cooldown. The server's token lifetime remains unknown. |
 | Login returns API code 20005 | Block further requests on this instance. Correct the credentials before creating a replacement. The same code on the device list does not block login. |
 | Other request failure | Defer requests for 120, 240, 480 and then 900 seconds on successive failures. A successful discovery resets the delay. |
 
 The provider serializes discovery and bounds login plus device lookup to 30 seconds. It never schedules a retry. `retry_after` reports the remaining seconds on a monotonic clock or `None` when blocked. These checks are in memory. The running service retains its [persistent retry and login controls](../src/ucon_trailcam_smtp/cloud_intake.py).
+
+The [field guide](development/DL04_READ_SESSION.md) uses two optional Ucon observations. `readings(uid)` returns battery and raw signal from the latest unique device snapshot without additional I/O. `await account.photo_sample(uid, begin, end)` uses the existing authorization and a single cloud list request for a discovered UID. The inclusive query span is limited to one hour. The provider returns transient type-1 IDs and capture times, rejected row counts and a count of other types. The guide assigns local aliases and records timing conflicts. This sample has no completeness guarantee. It cannot certify a PIR trigger or change queue state.
+
+Use one active client for the **whole account**. The operator has seen a phone login invalidated after script login. The guide makes one login and stops on expiry. Any optional phone check starts after process exit with a separate offline timer. The operator must keep other clients and scheduled jobs paused until the phone comparison ends.
+
+### DL04 read-only session
+
+The [directory client](../src/ucon_trailcam_smtp/camera/dl04_discovery.py) runs after unique owner-account selection and before each automatic open. It resolves the six published master names, validates public IPv4 answers against the reviewed bootstrap set and sends one UID-only query per distinct matching peer. Each peer has a separate connected UDP socket. The bootstrap pins are SHA-256 values of the public network-order addresses in [the upstream endpoint reference](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/ENDPOINTS.md). A [test](../tests/test_sdk_relay_reference.py) independently compares them with the current SDK. A change to that set requires review.
+
+Accept a known 152-byte response with a valid envelope, command and exact padded UID. Read the ordered public unicast slots, omit zero and duplicate entries, and reject responses containing an unsafe target. Require three or more independent peers agreeing on one ordered list and a strict majority of valid responses. The probe has no static relay fallback. These controls limit redirection. UDP still lacks cryptographic authentication and requires a trusted network. No directory peer receives an account token or password.
+
+The [DL04 reader](../src/ucon_trailcam_smtp/camera/dl04_relay.py) opens a fresh connected UDP socket per wake candidate. It uses the selected Ucon UID and device password without truncation. Each attempt proposes a fresh four-byte KCP conversation. The UID returned by `open()` identifies the authenticated account selection. The compact binding echoes the conversation. It provides no independent UID or model attestation.
+
+| Phase | Deadline | Required observation |
+| --- | ---: | --- |
+| Directory | 2 s per DNS lookup, then 2 s per query | Parallel DNS resolution followed by parallel directory reads. Count one valid reply per distinct peer. The system resolver itself may finish later. |
+| Wake | 4 s total | Share at most eight wake requests among up to four candidates. Require a 68-byte wake reply from the connected peer echoing the selected UID. Once a relay acknowledges, send the credential-bearing request only to that peer. |
+| Binding | 8 s | [Compact 36-byte alive response](development/DEVELOPMENT_HISTORY.md#download-tests-op-and-compact-relay-binding) with the requested conversation. Ignore the larger relay candidate and mismatched conversations. |
+| Media | 20 s | A complete unsolicited video frame on the bound KCP conversation. Discard its content. |
+| Settings | 15 s | Transport acknowledgement of the single read command `960` and a complete [native reply `961` with 368 body bytes](development/DEVELOPMENT_HISTORY.md#h4-live-validation-and-staged-sd-request-2026-11-25). |
+| Logout | 1.5 s | Place the two-byte return route before the eight-byte binding pair in the logout body. For 124- and 212-byte replies compare both fields at fixed offsets and record the status word separately. Release the local socket even on timeout or failure. |
+
+The reader drains queued KCP data and reassembles frames across messages. It ignores settings replies already buffered before acknowledgement. It sends no recording, mode, playback, SD-list, download or deletion commands. SD pages and original retrieval report `unavailable` until the later comparison steps.
+
+Keep three observations separate. The host can verify its own socket closure. The camera log can show the client count returning to zero. Echoes can correlate a relay reply with a session. None establishes that the relay released its resources. The reader returns `False` on close, preserving `close/unconfirmed` separately from readiness. A primary read error remains primary. The [XG-23 results](development/XG23_UBOX_FOLLOWUP.md#relay-readiness-and-reconnects) motivate recording reply size and raw status separately.
+
+The [wire codec](../src/ucon_trailcam_smtp/camera/_p4p.py) adapts the [MIT-licensed upstream protocol code](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/p4p_crypto.py) with its notice and disclaimer included. It applies the DL04 tail permutations, Ucon request byte 82 value 2 and full outbound envelope encoding. The [reference comparison](../tests/test_sdk_relay_reference.py) uses the SDK only in tests. Native `kcp==0.1.6` is now a direct dependency at the existing [reference version](../deploy/requirements-reference.txt). The reader imports no XG-23 research modules.
 
 ### SD inventory and DL04 originals
 

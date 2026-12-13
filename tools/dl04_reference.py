@@ -1,15 +1,25 @@
-"""Checkout-only reference. Run the existing SDK list path over a verified DL04 binding."""
+"""Checkout-only reference. Run the SDK list and optional original path over a verified DL04 binding."""
 import struct
 from collections.abc import Iterator
 from importlib.metadata import version
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 from kcp.extension import KCP
 
-from ucon_trailcam_smtp.camera import CameraError, Reason, Recording, SDPage, Stage
+from ucon_trailcam_smtp.camera import (
+    CameraError,
+    Reason,
+    Recording,
+    SDPage,
+    Stage,
+    Transfer,
+)
 from ucon_trailcam_smtp.camera import _p4p as wire
 from ucon_trailcam_smtp.camera.dl04_relay import DL04Reader
 from ucon_trailcam_smtp.camera.dl04_sd import DRAIN_SECONDS, ListEvidence, query_bounds
+from ucon_trailcam_smtp.h4_download import download_photo, native_photo_filename
 from ucon_trailcam_smtp.h4_events import list_events_staged
 from ucon_trailcam_smtp.sdk_relay import DiagnosticRelay, relay_compat
 
@@ -29,6 +39,10 @@ class _Reference(DiagnosticRelay):
         self.write_failed = False
         self.rows_seen = 0
         self._pending: list[bytes] = []
+        self.photo: Recording | None = None
+        self.expected_name: str | None = None
+        self.metadata: bytes | None = None
+        self.observed_type: int | None = None
 
     def _clock(self):
         return int((monotonic() - self.started) * 1000)
@@ -39,6 +53,22 @@ class _Reference(DiagnosticRelay):
                 raise CameraError(Stage.LIST, Reason.FAILED)
             if kind == 961 and len(body) != 368:
                 raise CameraError(Stage.LIST, Reason.INVALID)
+            if self.photo is not None and kind in (261, 263):
+                # Observe what the service receives. Never substitute card or native-reader data.
+                if kind == 261:
+                    if self.phase != 'photo metadata' or self.metadata is not None or len(body) < 28:
+                        raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+                    if native_photo_filename(body) != self.expected_name:
+                        raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+                    self.metadata = body
+                else:
+                    if self.phase != 'photo data' or len(body) < 24:
+                        raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+                    if int.from_bytes(body[4:8], 'little') != self.photo.start_time:
+                        raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+                    if body[10] != 3:
+                        raise CameraError(Stage.DOWNLOAD, Reason.NOT_ORIGINAL)
+                    self.observed_type = body[10]
             if kind != 257:
                 yield kind, body
                 continue
@@ -152,6 +182,39 @@ class ReferenceReader(DL04Reader):
         stream.pages.duplicates = stream.rows_seen - len(rows)
         self.evidence.phase = 'listed'
         return (SDPage(stream.pages.total, rows),)
+
+    def _original(self, recording: Recording) -> Transfer:
+        stream = self._reference
+        if stream is None:
+            raise CameraError(Stage.DOWNLOAD, Reason.CLOSED)
+        stream.photo = recording
+        stream.expected_name = self._expected_original
+        # The unchanged service writes the verified file exclusively. Give it
+        # a private temporary directory and never provide a reference override.
+        try:
+            with TemporaryDirectory(prefix='dl04-reference-') as folder, relay_compat(stream):
+                path = download_photo(stream, recording, 3, Path(folder, 'candidate.jpg'),
+                                      preserve_filename=True, require_native_filename=True)
+                name, data = path.name, path.read_bytes()
+                if stream.metadata is None or stream.observed_type is None or stream.write_failed:
+                    raise CameraError(Stage.DOWNLOAD, Reason.INCOMPLETE)
+                # The SDK stops as soon as the last distinct block has arrived.
+                for code, body in stream.poll_ioctrl(timeout=DRAIN_SECONDS):
+                    if code == 263:
+                        offset, length = struct.unpack_from('<II', body, 16)
+                        if (offset >= len(data) or offset % 1200 or length != min(1200, len(data) - offset)
+                                or body[24:24 + length] != data[offset:offset + length]):
+                            raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+                if stream.write_failed:
+                    raise CameraError(Stage.DOWNLOAD, Reason.FAILED)
+                size = int.from_bytes(stream.metadata[8:12], 'little')
+                return Transfer(recording, stream.observed_type, name, size,
+                                stream.metadata[12:28], (data,))
+        except ValueError:
+            raise CameraError(Stage.DOWNLOAD, Reason.INVALID) from None
+        finally:
+            stream.stage_notes.clear()
+            stream.photo = stream.metadata = stream.expected_name = None
 
     def close(self) -> bool:
         if self._reference is not None:

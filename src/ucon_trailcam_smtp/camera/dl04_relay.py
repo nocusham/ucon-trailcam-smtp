@@ -1,4 +1,4 @@
-"""Single-use DL04 connection for a settings read and an optional SD inventory."""
+"""Single-use DL04 connection for settings, an optional SD list and one opt-in original."""
 import secrets
 import struct
 from collections.abc import Iterator
@@ -10,7 +10,7 @@ from kcp.extension import KCP
 
 from ..h4_compat import matches_requested_conv
 from . import _p4p as wire
-from . import dl04_sd
+from . import dl04_original, dl04_sd
 from .contracts import CameraError, Reason, Recording, SDPage, Stage, Transfer
 from .dl04_discovery import relay_address
 
@@ -47,11 +47,12 @@ class SessionEvidence:
 
 
 def _frames(buffer: bytearray, message: bytearray,
-            listing: dl04_sd.ListEvidence | None = None) -> Iterator[tuple[int, int, int, bytes]]:
+            listing: dl04_sd.ListEvidence | None = None, *,
+            downloading: bool = False) -> Iterator[tuple[int, int, int, bytes]]:
     """Drain complete RDT headers, retaining only an unfinished frame across messages."""
     buffer.extend(message)
     while len(buffer) >= 16:
-        kind, _, size, code = struct.unpack_from('<4I', buffer)
+        kind, channel, size, code = struct.unpack_from('<4I', buffer)
         if size + 16 > _MAX_FRAME:
             if listing is not None and listing.rejection is None:
                 cause = 'list_frame_size_limit' if (kind, code) == (4, 257) else 'other_frame_size_limit'
@@ -59,7 +60,10 @@ def _frames(buffer: bytearray, message: bytearray,
             raise CameraError(Stage.OPEN, Reason.INVALID)
         if len(buffer) < size + 16:
             return
-        body = bytes(buffer[16:size + 16]) if (kind, code) == (4, 257) else b''
+        file_frame = downloading and kind in (4, 0x1000004) and code in (261, 263)
+        if file_frame and (channel or (kind == 0x1000004 and code != 263)):
+            raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+        body = bytes(buffer[16:size + 16]) if file_frame or (kind, code) == (4, 257) else b''
         del buffer[:size + 16]
         yield kind, code, size, body
 
@@ -68,7 +72,8 @@ class DL04Reader:
     """Single-use Reader. Construction performs no I/O. Use through ReadSession."""
 
     def __init__(self, uid: str, password: str, *, relay: str, alternatives: tuple[str, ...] = (),
-                 listing: bool = False, diagnostic_keys: dl04_sd.RecordKeys | None = None):
+                 listing: bool = False, expected_original: str | None = None,
+                 diagnostic_keys: dl04_sd.RecordKeys | None = None):
         if len(alternatives) > 3 or len({relay, *alternatives}) != 1 + len(alternatives):
             raise CameraError(Stage.OPEN, Reason.INVALID)
         self._peer = (str(relay_address(relay)), 20001)
@@ -80,6 +85,9 @@ class DL04Reader:
         self._used = False
         self._start = 0.0
         self._listing = listing
+        self._expected_original = expected_original
+        self._selection: tuple[int, int] | None = None
+        self.download = dl04_original.DownloadEvidence()
         self._diagnostic_keys = diagnostic_keys
         self._kcp: KCP | None = None
         self._outgoing: list[bytes] = []
@@ -198,9 +206,15 @@ class DL04Reader:
             self.evidence.settings_acked = True
         if self.evidence.phase == 'listing' and acked:
             self.evidence.list_acked = True
+        downloading = self.evidence.phase in ('metadata', 'data')
+        if self.evidence.phase == 'metadata' and acked:
+            self.download.metadata_acked = True
+        if self.evidence.phase == 'data' and acked:
+            self.download.data_acked = True
         frames = []
         while message := self._kcp.get_received():
-            for frame in _frames(self._buffer, message, self.evidence.listing):
+            for frame in _frames(self._buffer, message, None if downloading else self.evidence.listing,
+                                 downloading=downloading):
                 if acked and not self._predates_ack:
                     frames.append(frame)
                 self._predates_ack = False
@@ -262,7 +276,9 @@ class DL04Reader:
 
     def pages(self, begin: int, end: int) -> tuple[SDPage, ...]:
         self.inventory = ()
+        self._selection = None
         pages = self._list(begin, end)
+        self._selection = begin, end
         # Preserve the complete pre-filter set only until the connection closes.
         self.inventory = tuple(row for page in pages for row in page.records)
         return pages
@@ -320,7 +336,60 @@ class DL04Reader:
                 raise
 
     def original(self, recording: Recording) -> Transfer:
-        raise CameraError(Stage.DOWNLOAD, Reason.UNAVAILABLE)
+        if not self._expected_original:
+            raise CameraError(Stage.DOWNLOAD, Reason.UNAVAILABLE)
+        if self._selection is None or self.evidence.phase != 'listed':
+            raise CameraError(Stage.DOWNLOAD, Reason.CLOSED)
+        begin, end = self._selection
+        self._selection = None
+        # The bulk request distinguishes files by second and file type only.
+        if (not isinstance(recording, Recording) or not recording.valid()
+                or not begin <= recording.start_time < end
+                or [r for r in self.inventory if r.start_time == recording.start_time] != [recording]):
+            raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+        if recording.length != 65535 or recording.event_type != 4 or recording.src_status != 1:
+            raise CameraError(Stage.DOWNLOAD, Reason.NOT_ORIGINAL)
+        self.evidence.phase = 'metadata'
+        result = self._original(recording)
+        self.evidence.phase = 'transferred'
+        return result
+
+    def _original(self, recording: Recording) -> Transfer:
+        self._batch(dl04_original.metadata_request(recording))
+        blocks = None
+        deadline = monotonic() + 15
+        while blocks is None and monotonic() < deadline:
+            for kind, code, _, body in self._poll(deadline):
+                if kind not in (4, 0x1000004):
+                    continue
+                if code == 261 and blocks is None:
+                    blocks = dl04_original.OriginalBlocks(recording, body, self.download)
+                elif code in (257, 261, 263):
+                    raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+        if blocks is None or monotonic() >= deadline:
+            raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
+
+        if blocks.name != self._expected_original:
+            self.download.reject('card_filename', Reason.IDENTITY)
+        self.evidence.phase = 'data'
+        self._batch(blocks.request())
+        deadline = monotonic() + 45
+        drain = None
+        while monotonic() < (drain or deadline):
+            for kind, code, _, body in self._poll(drain or deadline):
+                if kind not in (4, 0x1000004):
+                    continue
+                if code == 263:
+                    blocks.add(body)
+                elif code in (257, 261):
+                    raise CameraError(Stage.DOWNLOAD, Reason.INVALID)
+            if blocks.complete and drain is None:
+                if monotonic() >= deadline:
+                    raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
+                drain = min(deadline, monotonic() + dl04_sd.DRAIN_SECONDS)
+        if not self.download.blocks:
+            raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
+        return blocks.transfer()
 
     def _logout(self, alive: bytes) -> None:
         self.evidence.close = 'send_error'
@@ -346,6 +415,8 @@ class DL04Reader:
         self._used = True
         self._password = b''
         self._diagnostic_keys = None
+        self._expected_original = None
+        self._selection = None
         self.inventory = ()
         self._kcp = None
         self._buffer.clear()

@@ -2,7 +2,7 @@
 
 The [step 5 tool](../../tools/dl04_inventory.py) compares a fixed historical interval in two separate sessions with the same authorized DL04. Reuse an existing [field run](DL04_READ_SESSION.md) and its private card copy. No new walk, phone recording, stopwatch or card removal is needed.
 
-**Status** · The [paired DL04 run](TEST_EVIDENCE.md#dl04-paired-sd-inventory-2026-12-13) confirmed the same 265 records in order with a [total on the final page](TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13). Both readers selected 264 entries. All 256 selected stills matched the index. Eight other keys on each side differed. The worker continues to use SDK 0.1.16 without the checkout adapter.
+**Status** · The [paired DL04 run](TEST_EVIDENCE.md#dl04-paired-sd-inventory-2026-12-13) confirmed the same 265 records in order with a [total on the final page](TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13). Both readers selected 264 entries. All 256 selected stills matched the index. The [paired original run](TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) found eight distinct seconds with exactly one other entry on each side. Only the raw status differed. Its meaning remains open. The worker continues to use SDK 0.1.16 without the checkout adapter.
 
 ## 1. Prepare an isolated comparison
 
@@ -89,7 +89,7 @@ printf 'Exit code %s\n' "$result"
 | `selected`, `at_begin`, `at_end` | The first second is included. The end second is excluded. The latter count comes from the padded response. For the wider check expect both edge counts to be positive and `card_stills_equal` to be true. |
 | `motion_stills`, `network_stills`, `cloud_candidates` | Type 4 and type 3 stills are separate. A cloud candidate needs one exclusive motion still within two seconds. Missing and ambiguous candidates remain explicit. Coverage depends on the earlier field samples. |
 | `comparison.equal` | Both the selected and padded sets match on start second, length, decoded type and both raw bytes. Differences inside and outside the window are counted separately. `order_changed` alone is acceptable. A matching empty selection provides no positive photo evidence. |
-| `close`, `reply_bytes`, `status_zero`, `route_echo`, `binding_echo`, `local_closed` | Compare logout correlation separately for each session. The revised logout checks two reply sizes. Even matching echoes and successful local closure leave remote resource release unconfirmed. |
+| `close`, `reply_bytes`, `status_zero`, `route_echo`, `binding_echo`, `local_closed` | Compare logout correlation separately for each session. The reader checks route and binding for 124- and 212-byte replies. These fields remain unset for a 68-byte reply. Even matching echoes and successful local closure leave remote resource release unconfirmed. |
 
 Read the results separately. `comparison.equal=true` establishes agreement between readers. `card_stills_equal=true` checks the selected still keys and any required upper edge against the index. A false `card_records_equal` or `card_padded_equal` indicates a difference from the index in the corresponding set. Equal counts of differing keys alone cannot tell whether records are missing. Field counters describe the two representations without establishing that they refer to the same file.
 

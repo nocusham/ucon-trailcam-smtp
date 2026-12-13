@@ -1,6 +1,6 @@
 # Compare one DL04 motion original
 
-[Step 6 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) compares the same existing still through the independent reader and the installed service's SDK download function. Both results must match the HD file in the private card copy. [Offline tests](TEST_EVIDENCE.md#dl04-motion-original-offline-2026-12-13) passed. The paired hardware comparison remains open.
+[Step 6 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) compares the same existing still through the independent reader and the installed service's SDK download function. Both results must match the HD file in the private card copy. [Offline tests](TEST_EVIDENCE.md#dl04-motion-original-offline-2026-12-13) passed. The [paired hardware run](TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) verified one motion-triggered original.
 
 Use the same authorized DL04, installed card, [completed field run](DL04_READ_SESSION.md) and unchanged private copy used for the [SD-list comparison](DL04_SD_INVENTORY.md). No new PIR walk, phone session, card removal or manual timestamp is needed. The stored timeline omits the camera UID. The operator must confirm the camera and card before the live run.
 
@@ -86,6 +86,7 @@ Type `START` only when ready. An empty line cancels before login. Each wake may 
 | `against_card_hd` | Each result must match the private HD file, its expected camera name and its indexed recording. No original size or hash is supplied to fill missing metadata. |
 | `comparison` | Direct comparison of both verified transfers on recording identity, UTC capture second, native name, byte count, dimensions, camera MD5, SHA-256 and exact bytes. |
 | `both_match_card_hd` | Requires agreement between both paths and the independently read HD file. |
+| `close`, `reply_bytes`, `status_zero` | Both 68-byte replies in the paired run contained a nonzero word. Its meaning is unknown. A conversation byte match alone cannot confirm remote release. The reader leaves the route and binding checks unset for this length. |
 
 Successful preflight exits `0`. For a live pass require both `against_card_hd.equal` values, `comparison.equal` and `both_match_card_hd` to be true. Exit `2` with this result preserves unconfirmed relay resource release. A usage error can also exit `2` without any result. Exit `1` means cancellation, failure or a difference. Stop and review the first failure. Never retry automatically or accept a preview.
 

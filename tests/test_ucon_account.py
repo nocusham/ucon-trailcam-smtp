@@ -23,6 +23,7 @@ from ucon_trailcam_smtp.camera.ucon import UconAccount
 ORIGIN = 'https://portal-uni-acc.ubiam.com'
 LOGIN = '/api/v3/login'
 DEVICES = '/api/v2/user/device_list'
+EVENTS = '/api/user/qry/cloudvideo/list/v2'
 TOKEN = 'X-Ubia-Auth-Usertoken'
 CONTEXT = 'X-Ubiaapi-Callcontext'
 ACCOUNT = 'fixture@example.invalid'
@@ -106,6 +107,72 @@ class UconAccountTests(unittest.IsolatedAsyncioTestCase):
         with ReadSession(device):
             self.factory.assert_called_once_with(CAMERA['device_uid'], CAMERA['device_pwd'])
         self.reader.close.assert_called_once_with()
+
+    async def test_sampling_needs_an_existing_unique_device_and_bounded_interval(self):
+        uid = CAMERA['device_uid']
+        with self.assertRaises(CameraError) as caught:
+            await self.account.photo_sample(uid, 10, 20)
+        self.assertEqual(caught.exception.reason, Reason.MISSING)
+        self.assert_paths()
+        self.replies = [success(AUTH), listing(CAMERA, CAMERA), listing(CAMERA)]
+        await discover(self.account)
+        with self.assertRaises(CameraError) as caught:
+            await self.account.photo_sample(uid, 10, 20)
+        self.assertEqual(caught.exception.reason, Reason.AMBIGUOUS)
+        await discover(self.account)
+        for key, begin, end, reason in (
+                ('absent', 10, 20, Reason.MISSING), (uid, 10, 10, Reason.INVALID),
+                (uid, True, 30, Reason.INVALID), (uid, 1, 3602, Reason.INVALID)):
+            with self.assertRaises(CameraError) as caught:
+                await self.account.photo_sample(key, begin, end)
+            self.assertEqual(caught.exception.reason, reason)
+        self.assert_paths(LOGIN, DEVICES, DEVICES)
+
+    async def test_expired_sample_revokes_device_snapshot_and_cannot_trigger_login(self):
+        device = dict(CAMERA, dynamic_info={'battery': 77, 'signal': 14})
+        uid = device['device_uid']
+        self.replies = [success(AUTH), listing(device), httpx.Response(403)]
+        old, = await discover(self.account)
+        self.assertEqual(self.account.readings(uid), (77, 14))
+        for delay, reason in ((0, Reason.EXPIRED), (0, Reason.BACKOFF), (120, Reason.MISSING)):
+            self.now += delay
+            with self.assertRaises(CameraError) as caught:
+                await self.account.photo_sample(uid, 1, 3601)
+            self.assertEqual(caught.exception.reason, reason)
+        self.assertEqual(self.account.readings(uid), (None, None))
+        with self.assertRaises(CameraError) as caught:
+            old.new_reader()
+        self.assertEqual(caught.exception.reason, Reason.EXPIRED)
+        self.assert_paths(LOGIN, DEVICES, EVENTS)
+
+    async def test_sample_uses_original_token_and_rejects_malformed_results(self):
+        uid = CAMERA['device_uid']
+        photo = {'device_uid': uid, 'type': 1, 'itemid': 'private-item', 'et_utc': 20}
+        self.replies = [success(AUTH), listing(CAMERA),
+                        success({'items': [photo, dict(photo, et_utc=21), None]}), success({})]
+        await discover(self.account)
+        sample = await self.account.photo_sample(uid, 10, 20)
+        self.assertEqual(sample.photos, (('private-item', 20),))
+        self.assertNotIn('private-item', repr(sample))
+        self.assertEqual(sample.rejected, 2)
+        self.assertEqual(self.requests[-1].headers[TOKEN], AUTH['Token'])
+        self.assertEqual(json.loads(self.requests[-1].content), {'device_uids': [uid], 'begin': 10, 'end': 20})
+        with self.assertRaises(CameraError) as caught:
+            await self.account.photo_sample(uid, 10, 20)
+        self.assertEqual(caught.exception.reason, Reason.INVALID)
+        self.assertEqual(self.account.retry_after, 120)
+        self.assert_paths(LOGIN, DEVICES, EVENTS, EVENTS)
+
+    async def test_readings_never_cross_device_or_snapshot_boundaries(self):
+        uid = CAMERA['device_uid']
+        good = dict(CAMERA, dynamic_info={'battery': 0, 'signal': 0})
+        wrong = dict(CAMERA, dynamic_info={'device_uid': 'another', 'battery': 10, 'signal': 12})
+        bad = dict(CAMERA, dynamic_info={'battery': True, 'signal': 256})
+        self.replies = [success(AUTH), listing(good), listing(good, good), listing(wrong), listing(bad)]
+        for expected in [(0, 0)] + [(None, None)] * 3:
+            await discover(self.account)
+            self.assertEqual(self.account.readings(uid), expected)
+        self.assert_paths(LOGIN, DEVICES, DEVICES, DEVICES, DEVICES)
 
     async def test_only_ucon_keys_are_accepted(self):
         for missing in ('UCON_ACCOUNT', 'UCON_PASSWORD'):

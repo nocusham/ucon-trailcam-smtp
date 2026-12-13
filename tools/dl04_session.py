@@ -33,49 +33,66 @@ class Attempt:
     error_stage: Stage | None = None
     error_reason: Reason | None = None
 
+    @property
+    def can_reconnect(self) -> bool:
+        return (self.ready_ms is not None and self.session is not None and self.session.local_closed
+                and self.error_reason in (None, Reason.UNCONFIRMED))
 
-async def run(values: dict[str, str], *, live: bool, reconnect_after: int | None) -> int:
-    uid = values.get('DL04_UID', '')
-    if not uid.isascii() or not uid.isprintable() or uid != uid.strip() or not 1 <= len(uid) <= 20:
-        raise ValueError
-    relay = str(relay_address(values.get('DL04_RELAY_IPV4', '')))
-    attempts: list[Attempt] = []
 
-    def factory(selected: str, password: str) -> DL04Reader:
-        reader = DL04Reader(selected, password, relay=relay)
-        attempts[-1].session = reader.evidence
+class SessionProbe:
+    """Share one account between sequential observations, never a live reader."""
+
+    def __init__(self, values: dict[str, str]):
+        uid = values.get('DL04_UID', '')
+        if not uid.isascii() or not uid.isprintable() or uid != uid.strip() or not 1 <= len(uid) <= 20:
+            raise ValueError
+        self.uid = uid
+        self.relay = str(relay_address(values.get('DL04_RELAY_IPV4', '')))
+        self.account = UconAccount(values, reader_factory=self._factory)
+        self.previous_end: float | None = None
+        self.attempt = Attempt()
+
+    def _factory(self, selected: str, password: str) -> DL04Reader:
+        reader = DL04Reader(selected, password, relay=self.relay)
+        self.attempt.session = reader.evidence
         return reader
 
-    account = UconAccount(values, reader_factory=factory)
-    if not live:
-        print(json.dumps({'preflight': 'ok', 'network': False}))
-        return 0
-
-    previous_end = None
-    for _ in range(2 if reconnect_after is not None else 1):
-        if previous_end is not None and reconnect_after is not None:
-            await asyncio.sleep(reconnect_after)
-        attempt = Attempt()
-        attempts.append(attempt)
+    async def once(self) -> Attempt:
+        attempt = self.attempt = Attempt()
         start = None
         try:
-            device = select_device(await discover(account), uid=uid)
+            device = select_device(await discover(self.account), uid=self.uid)
             start = monotonic()
-            if previous_end is not None:
-                attempt.idle_ms = round((start - previous_end) * 1000)
+            if self.previous_end is not None:
+                attempt.idle_ms = round((start - self.previous_end) * 1000)
             with ReadSession(device):
                 attempt.ready_ms = round((monotonic() - start) * 1000)
         except CameraError as error:
             attempt.error_stage = error.stage
             attempt.error_reason = error.reason
         if start is not None:
-            previous_end = monotonic()
-            attempt.elapsed_ms = round((previous_end - start) * 1000)
-        print(json.dumps({'attempt': len(attempts), **asdict(attempt)}), flush=True)
-        if (attempt.ready_ms is None or not attempt.session or not attempt.session.local_closed
-                or attempt.error_reason not in (None, Reason.UNCONFIRMED)):
+            self.previous_end = monotonic()
+            attempt.elapsed_ms = round((self.previous_end - start) * 1000)
+        return attempt
+
+
+async def run(values: dict[str, str], *, live: bool, reconnect_after: int | None) -> int:
+    probe = SessionProbe(values)
+    if not live:
+        print(json.dumps({'preflight': 'ok', 'network': False}))
+        return 0
+
+    result = 0
+    for index in range(2 if reconnect_after is not None else 1):
+        if index and reconnect_after is not None:
+            await asyncio.sleep(reconnect_after)
+        attempt = await probe.once()
+        print(json.dumps({'attempt': index + 1, **asdict(attempt)}), flush=True)
+        if not attempt.can_reconnect:
             return 1
-    return 2 if any(a.error_reason == Reason.UNCONFIRMED for a in attempts) else 0
+        if attempt.error_reason == Reason.UNCONFIRMED:
+            result = 2
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -83,7 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--secrets-file', type=Path, required=True,
                         help='Private test file. The default action only validates this file locally.')
     parser.add_argument('--live', action='store_true',
-                        help='Use the owner account and wake the selected DL04 for one read-only session.')
+                        help='Pause all other clients for this account first. Login may invalidate app sessions. '
+                             'Wake the selected DL04 for a read-only session.')
     parser.add_argument('--reconnect-after', type=int, metavar='SECONDS',
                         help='Opt into one more session after local closure and this idle interval.')
     args = parser.parse_args(argv)

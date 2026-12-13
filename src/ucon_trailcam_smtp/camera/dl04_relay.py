@@ -23,10 +23,20 @@ class SessionEvidence:
     phase: str = 'initial'
     wakes: int = 0
     requests: int = 0
+    udp_sent_bytes: int = 0
+    udp_received_bytes: int = 0
+    oversized_datagrams: int = 0
+    kcp_datagrams: int = 0
+    rejected_kcp: int = 0
+    wake_ack_ms: int | None = None
+    bound_ms: int | None = None
+    first_media_ms: int | None = None
     settings_acked: bool = False
     close: str = 'not_bound'
     reply_bytes: int | None = None
     status_zero: bool | None = None
+    close_ms: int | None = None
+    conversation_echo: bool | None = None
     local_closed: bool = False
 
 
@@ -64,6 +74,7 @@ class DL04Reader:
         self._udp: socket | None = None
         self._alive: bytes | None = None
         self._used = False
+        self._start = 0.0
         self.evidence = SessionEvidence()
 
     def _send(self, packet: bytes) -> None:
@@ -71,6 +82,7 @@ class DL04Reader:
         self._udp.settimeout(0.1)
         if self._udp.send(packet) != len(packet):
             raise CameraError(Stage.OPEN, Reason.FAILED)
+        self.evidence.udp_sent_bytes += len(packet)
 
     def _receive(self, deadline: float, *, poll_until: float | None = None) -> bytes | None:
         assert self._udp is not None
@@ -82,6 +94,9 @@ class DL04Reader:
             packet = self._udp.recv(wire.MAX_PACKET + 1)
         except TimeoutError:
             return None
+        self.evidence.udp_received_bytes += len(packet)
+        if len(packet) > wire.MAX_PACKET:
+            self.evidence.oversized_datagrams += 1
         return wire.decode(packet) if monotonic() < deadline else None
 
     def _bind(self, conv: bytes) -> bytes:
@@ -97,6 +112,7 @@ class DL04Reader:
             while monotonic() < until:
                 reply = self._receive(deadline, poll_until=until)
                 if reply and wire.command(reply) == wire.WAKE_REPLY:
+                    self.evidence.wake_ack_ms = round((monotonic() - self._start) * 1000)
                     acknowledged = True
                     break
         if not acknowledged:
@@ -112,6 +128,7 @@ class DL04Reader:
             while monotonic() < until:
                 reply = self._receive(deadline, poll_until=until)
                 if reply and matches_requested_conv(reply, conv):
+                    self.evidence.bound_ms = round((monotonic() - self._start) * 1000)
                     return reply
         raise TimeoutError
 
@@ -149,8 +166,10 @@ class DL04Reader:
             if not reply or wire.command(reply) != wire.RELAY_DATA:
                 continue
             if not wire.valid_segments(reply[16:], conv):
+                self.evidence.rejected_kcp += 1
                 continue
             kcp.receive(reply[16:])
+            self.evidence.kcp_datagrams += 1
             flush()  # Acknowledge even the datagram that completes readiness.
             if requested and kcp.get_outbound_packets() == 0:
                 self.evidence.settings_acked = True
@@ -172,6 +191,7 @@ class DL04Reader:
                 # Ignore older replies even if the remaining bytes arrive after the ACK.
                 predates_ack = bool(buffer)
             if media and not requested:
+                self.evidence.first_media_ms = round((monotonic() - self._start) * 1000)
                 if monotonic() >= deadline:
                     raise TimeoutError
                 self.evidence.phase = 'settings'
@@ -185,6 +205,7 @@ class DL04Reader:
         if self._used:
             raise CameraError(Stage.OPEN, Reason.CLOSED)
         self._used = True
+        self._start = monotonic()
         self._udp = socket(AF_INET, SOCK_DGRAM)
         self._udp.settimeout(1)
         self._udp.connect(self._peer)  # Kernel filters inbound datagrams to this peer.
@@ -207,6 +228,8 @@ class DL04Reader:
             reply = self._receive(deadline)
             if reply and wire.command(reply) == wire.CLOSE_REPLY:
                 self.evidence.reply_bytes = len(reply)
+                # Record only a comparison, never the identifier or raw reply.
+                self.evidence.conversation_echo = alive[24:28] in reply[16:]
                 if len(reply) in (52, 68):
                     self.evidence.status_zero = reply[16:20] == bytes(4)
                 self.evidence.close = 'reply'
@@ -217,6 +240,7 @@ class DL04Reader:
         self._used = True
         self._password = b''
         if self._udp is not None:
+            closing = monotonic()
             try:
                 if self._alive is not None:
                     self._logout(self._alive)
@@ -224,5 +248,6 @@ class DL04Reader:
                 udp, self._udp, self._alive = self._udp, None, None
                 udp.close()
                 self.evidence.local_closed = True
+                self.evidence.close_ms = round((monotonic() - closing) * 1000)
         # No DL04 capture establishes a session-correlated positive close yet.
         return False

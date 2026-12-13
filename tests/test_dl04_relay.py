@@ -153,11 +153,13 @@ class DL04RelayTests(unittest.TestCase):
         self.assertEqual(binding[6:8], b'RT')
         self.assertTrue(all(p[12:14] == b'TG' for p in self.peer.sent_for(0x00241409)))
         logout, = self.peer.sent_for(0x00241207)
-        self.assertEqual(logout[24:28], bytes(4))
-        self.assertEqual(logout[76:84], b'peer' + CONV)
-        self.assertEqual(len(logout), 100)
+        self.assertEqual(logout[6:8], bytes(2))
+        self.assertEqual(logout[12:14], b'TG')
+        self.assertEqual(logout[16:], b'\x01' + bytes(57) + b'RTpeer' + CONV + bytes(16))
         self.assertEqual(self.reader.evidence.reply_bytes, 52)
         self.assertTrue(self.reader.evidence.status_zero)
+        self.assertIsNone(self.reader.evidence.route_echo)
+        self.assertIsNone(self.reader.evidence.binding_echo)
         self.assertEqual(self.reader.evidence.close, 'reply')
 
     def test_wake_timeout_never_submits_password(self):
@@ -289,11 +291,35 @@ class DL04RelayTests(unittest.TestCase):
         self.udp.assert_called_once()
 
     def test_correlated_close_is_evidence_but_still_unconfirmed(self):
-        self.peer.logout = bytes(44) + b'peer' + CONV + bytes(144)
+        self.peer.logout = bytes(42) + b'RTpeer' + CONV + bytes(144)
         self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
         self.assertTrue(self.reader.evidence.binding_echo)
+        self.assertTrue(self.reader.evidence.route_echo)
         self.assertTrue(self.reader.evidence.status_zero)
         self.assertEqual(self.reader.evidence.reply_bytes, 212)
+
+    def test_short_native_close_echo_does_not_confirm_release(self):
+        self.peer.logout = bytes(42) + b'RTpeer' + CONV + bytes(56)
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertEqual(self.reader.evidence.reply_bytes, 124)
+        self.assertTrue(self.reader.evidence.status_zero)
+        self.assertTrue(self.reader.evidence.route_echo)
+        self.assertTrue(self.reader.evidence.binding_echo)
+
+    def test_short_native_reply_checks_status_and_route_separately(self):
+        self.peer.logout = b'\x01' + bytes(41) + b'XXpeer' + CONV + bytes(56)
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertFalse(self.reader.evidence.status_zero)
+        self.assertFalse(self.reader.evidence.route_echo)
+        self.assertTrue(self.reader.evidence.binding_echo)
+
+    def test_unrecognized_length_with_matching_bytes_is_not_a_known_layout(self):
+        self.peer.logout = bytes(42) + b'RTpeer' + CONV + bytes(55)
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertTrue(self.reader.evidence.conversation_echo)
+        self.assertIsNone(self.reader.evidence.status_zero)
+        self.assertIsNone(self.reader.evidence.binding_echo)
+        self.assertIsNone(self.reader.evidence.route_echo)
 
     def test_conversation_alone_is_insufficient_for_close_correlation(self):
         self.peer.logout = bytes(44) + b'else' + CONV + bytes(144)

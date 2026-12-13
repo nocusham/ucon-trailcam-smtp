@@ -18,6 +18,9 @@ from ucon_trailcam_smtp.camera.dl04 import TOLERANCE
 from .dl04_evidence import utc, window_for, write_json
 
 _TIME = re.compile(r'(?<!\d)(20\d{2})[-/]?(\d\d)[-/]?(\d\d)[ T_-](\d\d)[:_-]?(\d\d)[:_-]?(\d\d)(?!\d)')
+_STILL = re.compile(r'(?:(20\d{6})_)?(\d{6})_\d{3}_65535_([PN]H?)', re.IGNORECASE)
+_ROLES = {'P': 'pir_preview', 'PH': 'pir_hd', 'N': 'network_preview', 'NH': 'network_hd'}
+_INDEX_NAMES = {'ubia_record.db', 'ubia_record.dup'}
 _LIMIT = 16 * 1024 * 1024
 _BUDGET = 512 * 1024 * 1024
 _MAX_FILES = 50000
@@ -35,6 +38,21 @@ def _times(text: str, zone: ZoneInfo) -> list[int]:
     # Keep both folds and reject nonexistent local times during a daylight-saving gap.
     stamps = {int(local.replace(tzinfo=zone, fold=fold).timestamp()) for fold in (0, 1)}
     return sorted(t for t in stamps if datetime.fromtimestamp(t, zone).replace(tzinfo=None) == local)
+
+
+def _photo(path: Path, zone: ZoneInfo) -> tuple[list[int], str]:
+    """Keep filename hints separate from proof of the transferred media type."""
+    match = _STILL.fullmatch(path.stem)
+    if not match:
+        return _times(path.stem, zone), 'unclassified'
+    date, clock, suffix = match.groups()
+    role = _ROLES[suffix.upper()]
+    if date is None:
+        folder = 'hdpic' if role.endswith('_hd') else 'snaps'
+        if path.parent.parent.name.lower() != folder or not re.fullmatch(r'\d{6}', path.parent.name):
+            return [], 'unclassified'
+        date = '20' + path.parent.name
+    return _times(f'{date}_{clock}', zone), role
 
 
 def _kind(path: Path) -> str | None:
@@ -79,7 +97,7 @@ def _inventory(root: Path, skipped: Counter, data: dict, zone: ZoneInfo):
                 skipped['other_files'] += 1
                 continue
             if kind == 'jpeg' and windows and data['clock_stable']:
-                times = _times(path.stem, zone)
+                times, _ = _photo(path.relative_to(root), zone)
                 if times and not any(
                         any(w['start'] - 120 <= t <= w['end'] + 120 for w in windows)
                         or any(t + delta in targets for delta in range(-TOLERANCE, TOLERANCE + 1))
@@ -125,7 +143,7 @@ def _jpeg(payload: bytes) -> dict:
 
 def _database(payload: bytes, sidecars: bool, targets: set[int]) -> dict:
     result = {'format': 'unidentified', 'sidecars': sidecars}
-    # Search for possible epoch words only. No DL04 record layout is established.
+    # Keep generic byte hits separate from the observed DL04 record layout.
     for endian, tag in (('<', 'little'), ('>', 'big')):
         result[tag + '_epoch_hits'] = sum(struct.pack(endian + 'I', stamp) in payload
                                           for stamp in sorted(targets)[:128])
@@ -146,11 +164,53 @@ def _database(payload: bytes, sidecars: bool, targets: set[int]) -> dict:
     return result
 
 
+def _index(payload: bytes, data: dict) -> dict | None:
+    """Accept only the observed linear, zero-padded layout. Index seconds are UTC."""
+    if len(payload) != 512 * 1024:
+        return None
+    start, end, count = struct.unpack_from('<III', payload)
+    limit = 12 + count * 12
+    if start or not count or end != count or limit > len(payload) or any(payload[limit:]):
+        return None
+    photos: Counter[str] = Counter()
+    previous = 0
+    for stamp, ms, length, _, event, flag in struct.iter_unpack('<IHHHBB', payload[12:limit]):
+        if not stamp or stamp < previous or ms >= 1000:
+            return None
+        previous = stamp
+        if length == 65535 and flag == 1 and event in (3, 4):
+            kind = 'pir' if event == 4 else 'network'
+            photos[f'{window_for(stamp, data)}_{kind}'] += 1
+    return {'records': count, 'still_by_window': dict(photos), 'other_records': count - sum(photos.values())}
+
+
+def _index_pair(databases: list[dict]) -> dict:
+    copies = [db for db in databases if Path(db['path']).name.lower() in _INDEX_NAMES]
+    if not copies:
+        return {'state': 'absent'}
+    paths = [Path(db['path']) for db in copies]
+    if (len(copies) != 2 or {p.name.lower() for p in paths} != _INDEX_NAMES
+            or paths[0].parent != paths[1].parent or any(c['sidecars'] for c in copies)):
+        return {'state': 'unresolved'}
+    if copies[0]['sha256'] != copies[1]['sha256']:
+        return {'state': 'conflict'}
+    if copies[0].get('linear_index') is None:
+        return {'state': 'unsupported'}
+    return {'state': 'identical', **copies[0]['linear_index']}
+
+
 def _log(payload: bytes, zone: ZoneInfo, data: dict) -> dict:
     totals: Counter[str] = Counter()
     for line in io.BytesIO(payload):
         text = line[:4096].decode('utf-8', errors='replace')
         markers = set(re.findall(r'(?<![a-z])(?:pir|wake|relay)', text.lower()))
+        # Count specific observations separately from mentions in configuration dumps.
+        if 'ubia_power_network_push' in text and re.search(r'\bispirevent:1\b', text):
+            markers.add('pir_wake')
+        if 'quicksleep_thread' in text and 'skip add' in text:
+            markers.add('skipped_save')
+        if 'ubia_hal_set_onlinenum' in text and (m := re.search(r'\bonline_client_num=([01])\b', text)):
+            markers.add('clients_' + m[1])
         if not markers:
             continue
         stamps = _times(text, zone)
@@ -163,8 +223,11 @@ def _log(payload: bytes, zone: ZoneInfo, data: dict) -> dict:
 def _compare(images: list[dict], data: dict) -> dict:
     """Compare every neighbor in both directions. Never select an original by time."""
     results: Counter[str] = Counter()
-    candidates = []
+    candidates: list[list[dict]] = []
     for image in images:
+        if image['role'] not in ('pir_hd', 'unclassified'):
+            candidates.append([])
+            continue
         times = image['times']
         choices = [p for p in data['photos'] if any(abs(t - p['stamp']) <= TOLERANCE for t in times)]
         candidates.append(choices)
@@ -172,6 +235,10 @@ def _compare(images: list[dict], data: dict) -> dict:
     for image, choices in zip(images, candidates):
         if not data['clock_stable'] or len(image['times']) != 1 or image['header'] != 'jpeg':
             status = 'unresolved'
+        elif image['role'].endswith('_preview'):
+            status = 'preview'
+        elif image['role'] == 'network_hd':
+            status = 'network_wake'
         elif not choices:
             status = 'no_cloud_candidate'
         elif (len(choices) != 1 or uses[choices[0]['alias']] != 1 or choices[0]['conflict']
@@ -205,15 +272,17 @@ def review(source: Path, directory: Path, data: dict, *, copy: bool, zone_name: 
         item = {'path': str(path.relative_to(root)), 'kind': kind, 'bytes': len(payload),
                 'sha256': hashlib.sha256(payload).hexdigest()}
         if kind == 'jpeg':
-            times = _times(path.stem, zone)
+            times, role = _photo(path.relative_to(root), zone)
             item.update(_jpeg(payload))
-            item.update(times=times, filename_utc=[utc(t) for t in times],
+            item.update(times=times, role=role, filename_utc=[utc(t) for t in times],
                         window=window_for(times[0], data) if len(times) == 1 else 'unknown_time')
             images.append(item)
         elif kind == 'database':
             sidecars = any(os.path.lexists(path.with_name(path.name + suffix))
                            for suffix in ('-wal', '-shm', '-journal'))
             item.update(_database(payload, sidecars, targets))
+            if path.name.lower() in _INDEX_NAMES and not sidecars:
+                item['linear_index'] = _index(payload, data)
         elif kind == 'log':
             item['markers'] = _log(payload, zone, data)
         files.append(item)
@@ -222,6 +291,8 @@ def review(source: Path, directory: Path, data: dict, *, copy: bool, zone_name: 
     summary = {
         'files_by_kind': dict(Counter(f['kind'] for f in files)), 'skipped': dict(skipped),
         'jpeg_by_window': dict(Counter(i['window'] for i in images if i['header'] == 'jpeg')),
+        'jpeg_roles': dict(Counter(i['role'] for i in images if i['header'] == 'jpeg')),
+        'sd_index': _index_pair(databases),
         'provisional_comparison': _compare(images, data),
         'identical_database_groups': sum(n > 1 for n in duplicate_sets.values()),
         'sqlite_headers': sum(db['format'] == 'sqlite_header' for db in databases),

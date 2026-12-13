@@ -39,6 +39,79 @@ class CardTests(unittest.TestCase):
     def inspect(self):
         return card.review(self.source, self.root, self.data, copy=True)
 
+    def test_split_card_names_use_wall_time_and_separate_previews_and_wakes(self):
+        self.photo.unlink()
+        for folder, suffix in (('snaps', 'P'), ('HDPIC', 'PH'), ('snaps', 'N'), ('HDPIC', 'NH')):
+            day = self.source / folder / '260101'
+            day.mkdir(parents=True, exist_ok=True)
+            second = 10 if suffix.startswith('P') else 11
+            (day / f'0100{second}_000_65535_{suffix}.jpg').write_bytes(self.image)
+        old = self.source / 'HDPIC/251229'
+        old.mkdir()
+        (old / '010010_000_65535_PH.jpg').write_bytes(self.image)
+        report = card.review(self.source, self.root, self.data, copy=True, zone_name='Europe/Berlin')
+        self.assertEqual(report['skipped'], {'outside_time_range': 1})
+        self.assertEqual(report['jpeg_by_window'], {'motion_1': 4})
+        self.assertEqual(report['jpeg_roles'], {'pir_hd': 1, 'pir_preview': 1,
+                                                'network_hd': 1, 'network_preview': 1})
+        self.assertEqual(report['provisional_comparison'], {'time_candidate': 1, 'preview': 2, 'network_wake': 1})
+        self.assertEqual(report['capture_confirmation'], 'open')
+        self.assertNotIn('260101', json.dumps(report))
+
+    def test_split_folder_and_dst_validation(self):
+        zone = ZoneInfo('Europe/Berlin')
+        for name in ('HDPIC/260229', 'HDPIC/260329', 'HDPIC/2601010', 'snaps/260101', 'else/260101'):
+            self.assertEqual(card._photo(Path(name, '023000_000_65535_PH.jpg'), zone)[0], [])
+        self.assertEqual(len(card._photo(Path('HDPIC/261025/023000_000_65535_PH.jpg'), zone)[0]), 2)
+
+    def test_one_preview_without_an_original_stays_a_preview(self):
+        self.photo.rename(self.source / '20260101_000010_000_65535_P.jpg')
+        self.assertEqual(self.inspect()['provisional_comparison'], {'preview': 1})
+
+    def test_pir_and_skipped_save_are_observations_without_confirming_a_photo(self):
+        self.photo.unlink()
+        events = ['ubia_power_network_push[1] ispirevent:1', 'quicksleep_thread skip add',
+                  'ubia_hal_set_onlinenum[2] online_client_num=1',
+                  'ubia_hal_set_onlinenum[2] online_client_num=0', 'other online_client_num=1',
+                  'ubia_power_network_push[1] ispirevent:10']
+        (self.source / 'device.log').write_text(''.join(f'2026-01-01 01:00:10 {s}\n' for s in events))
+        report = card.review(self.source, self.root, self.data, copy=True, zone_name='Europe/Berlin')
+        self.assertEqual(report['log_marker_counts'], {'motion_1_pir_wake': 1, 'motion_1_skipped_save': 1,
+                                                       'motion_1_clients_1': 1, 'motion_1_clients_0': 1})
+        self.assertEqual(report['capture_confirmation'], 'open')
+        self.assertNotIn('ispirevent', json.dumps(report))
+
+    @staticmethod
+    def index():
+        return (struct.pack('<III', 0, 3, 3)
+                + struct.pack('<IHHHBB', T + 10, 0, 65535, 60, 4, 1)
+                + struct.pack('<IHHHBB', T + 15, 0, 65535, 60, 3, 1)
+                + struct.pack('<IHHHBB', T + 20, 12, 9, 60, 4, 0)).ljust(512 * 1024, b'\0')
+
+    def test_linear_index_requires_matching_twins_and_uses_utc_once(self):
+        primary = self.source / 'ubia_record.db'
+        backup = primary.with_suffix('.dup')
+        primary.write_bytes(self.index())
+        self.assertEqual(self.inspect()['sd_index'], {'state': 'unresolved'})
+        backup.write_bytes(self.index())
+        result = card.review(self.source, self.root, self.data, copy=True, zone_name='Europe/Berlin')
+        self.assertEqual(result['sd_index'], {'state': 'identical', 'records': 3, 'other_records': 1,
+                                              'still_by_window': {'motion_1_pir': 1, 'motion_1_network': 1}})
+        self.assertNotIn(str(T + 10), json.dumps(result))
+        backup.write_bytes(self.index()[:-1])
+        self.assertEqual(self.inspect()['sd_index'], {'state': 'conflict'})
+        primary.write_bytes(self.index()[:-1])
+        self.assertEqual(self.inspect()['sd_index'], {'state': 'unsupported'})
+        (self.source / 'ubia_record.db-wal').write_bytes(b'pending')
+        self.assertEqual(self.inspect()['sd_index'], {'state': 'unresolved'})
+
+    def test_do_not_guess_wrapped_corrupt_or_out_of_order_indexes(self):
+        for offset, fmt, value in ((0, 'I', 1), (4, 'I', 2), (8, 'I', 0xffffffff), (16, 'H', 1000),
+                                   (24, 'I', T), (12, 'I', 0), (48, 'I', 1)):
+            payload = bytearray(self.index())
+            struct.pack_into('<' + fmt, payload, offset, value)
+            self.assertIsNone(card._index(bytes(payload), self.data))
+
     def test_jpeg_and_log_markers_and_binary_twins_are_private(self):
         payload = b'fixture' + struct.pack('<I', T + 10)
         for suffix in ('.db', '.dup'):

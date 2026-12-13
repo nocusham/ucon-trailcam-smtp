@@ -228,7 +228,7 @@ class FieldTests(unittest.TestCase):
         args = ['--app-after', str(self.run_dir)]
         with (patch.object(probe, 'SessionProbe', side_effect=AssertionError),
               patch.object(field, 'read_secret_values', side_effect=AssertionError)):
-            self.assertEqual(self.invoke(['ready', 'renewed', 'list'] + [''] * 9, args), 0, self.output)
+            self.assertEqual(self.invoke(['ready', 'renewed', 'list'] + [''] * 11, args), 0, self.output)
             self.assertEqual(self.invoke([], args), 1)
         self.assertEqual(self.requests, requests)
         self.assertEqual(self.udp.call_count, 2)
@@ -236,9 +236,26 @@ class FieldTests(unittest.TestCase):
         self.assertEqual(phone['app']['login'], 'renewed')
         self.assertEqual(phone['mode'], 'app_after')
         self.assertEqual(phone['status'], 'network_finished')
-        self.assertEqual(phone['windows'][0]['label'], 'app_login')
-        self.assertEqual(phone['windows'][1]['label'], 'app_start')
+        self.assertEqual([w['label'] for w in phone['windows']],
+                         ['app_login', 'app_start', 'app_live', 'app_action', 'app_stop'])
         self.assertNotIn('fixture-token', json.dumps(phone))
+
+    def test_skip_live_window_if_ucon_already_exposes_the_card(self):
+        args = ['--app-only', 'ucon', '--output', str(self.run_dir)]
+        replies = ['ready', 'active', 'list', '', '', 'skip'] + [''] * 6
+        self.assertEqual(self.invoke(replies, args), 0)
+        windows = self.read('timeline.private.json')['windows']
+        self.assertEqual([w['label'] for w in windows], ['app_login', 'app_start', 'app_action', 'app_stop'])
+        self.assertFalse(self.requests)
+        self.udp.assert_not_called()
+
+    def test_tf_never_enabled_stops_before_list_without_logging_in(self):
+        args = ['--app-only', 'ucon', '--output', str(self.run_dir)]
+        self.assertEqual(self.invoke(['ready', 'active', 'list', '', '', '', 'q'], args), 1)
+        self.assertEqual(self.read()['status'], 'interrupted')
+        self.assertNotIn('app_action', [w['label'] for w in self.read('timeline.private.json')['windows']])
+        self.assertFalse(self.requests)
+        self.udp.assert_not_called()
 
     def test_failed_manual_sign_in_stops_before_capture(self):
         args = ['--app-only', 'ucon', '--output', str(self.run_dir)]

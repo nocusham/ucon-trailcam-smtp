@@ -74,12 +74,21 @@ def observe_app(journal: Journal, app: str) -> bool:
         ('app_start', 'Press Enter BEFORE starting the recording on the phone.',
          'Start PCAPdroid now. Return here and press Enter when recording is active.'),
         ('app_action', 'Press Enter BEFORE the chosen action. Take as long as needed.',
-         {'list': 'Open the SD list once, wait for the result, then return and press Enter.',
+         {'list': 'Open the TF/SD list once. Let automatic playback and previews load. '
+                  'Do not select or save a file. Return and press Enter.',
           'view': 'Open live view once, wait for the result, then return and press Enter.',
           'walk': 'Walk through the zone, return and press Enter, even without a notification.'}[action]),
         ('app_stop', 'Press Enter BEFORE closing the app and stopping the capture.',
          'Close the app, stop PCAPdroid and save privately. Return and press Enter.'),
     ):
+        if label == 'app_action' and action == 'list' and app == 'ucon':
+            step = ask('Press Enter BEFORE selecting the camera for live view. '
+                       'Type skip if TF/SD is already available.', '', 'skip')
+            if not step:
+                start = journal.now()
+                ask('Select the camera and wait for live view. Press Enter once TF/SD is enabled, '
+                    'before opening it. Type q if unavailable.', '')
+                journal.window('app_live', start, journal.now())
         ask(before, '')
         start = journal.now()
         ask(during, '')
@@ -200,8 +209,11 @@ class Guide:
                 if self.probe.compare_relays:
                     print('First choice matches the private reference.' if report.reference_rank == 1
                           else 'No first-choice match. No relay contacted for this attempt.')
-            if attempt.session and attempt.session.binding_echo is not None:
-                print(f'Logout reply echoed the session binding: {attempt.session.binding_echo}.')
+            if attempt.session and attempt.session.reply_bytes is not None:
+                result = attempt.session
+                print(f'Logout reply bytes: {result.reply_bytes}.')
+                if result.binding_echo is not None:
+                    print(f'Binding pair echoed: {result.binding_echo}. Return route echoed: {result.route_echo}.')
             if not attempt.can_reconnect:
                 if attempt.error_reason:
                     print(f'Check stopped at {attempt.error_stage} ({attempt.error_reason}).')
@@ -296,7 +308,8 @@ def card_phase(directory: Path, data: dict) -> None:
             print('Resume offline:', command('--card', directory))
             return
         mode = ask('Type CARD for a read-only mount or COPY for a separate private copy.', 'card', 'copy')
-        zone = input('Assumed filename and log time zone, e.g. Europe/Berlin (Enter to try UTC): ').strip()
+        print('Use the camera wall-clock zone for SD folders and logs. A UTC computer can differ.')
+        zone = input('Camera time zone, e.g. Europe/Berlin (Enter to try UTC): ').strip()
         summary = review(Path(location), directory, data, copy=mode == 'copy', zone_name=zone or 'UTC')
         print(json.dumps(summary, indent=2))
     finally:

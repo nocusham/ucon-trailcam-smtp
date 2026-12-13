@@ -39,6 +39,7 @@ class SessionEvidence:
     close_ms: int | None = None
     conversation_echo: bool | None = None
     binding_echo: bool | None = None
+    route_echo: bool | None = None
     local_closed: bool = False
 
 
@@ -239,9 +240,10 @@ class DL04Reader:
                 self.evidence.reply_bytes = len(reply)
                 # Record only a comparison, never the identifier or raw reply.
                 self.evidence.conversation_echo = alive[24:28] in reply[16:]
-                if len(reply) == 212:
+                if len(reply) in (124, 212):
+                    self.evidence.route_echo = reply[58:60] == alive[12:14]
                     self.evidence.binding_echo = reply[60:68] == alive[20:28]
-                if len(reply) in (52, 68, 212):
+                if len(reply) in (52, 68, 124, 212):
                     self.evidence.status_zero = reply[16:20] == bytes(4)
                 self.evidence.close = 'reply'
                 return

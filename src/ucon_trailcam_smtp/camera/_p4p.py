@@ -137,9 +137,9 @@ def bind(alive: bytes) -> bytes:
 
 
 def logout(alive: bytes) -> bytes:
-    # DL04 native close copies the complete binding pair, including the conversation.
-    body = struct.pack('<B59x8s16x', 1, alive[20:28])
-    return encode(0x00241207, body, tag=alive[12:14], route=alive[6:8])
+    # Unlike bind, logout places the return route just before the binding pair.
+    body = struct.pack('<B57x2s8s16x', 1, alive[12:14], alive[20:28])
+    return encode(0x00241207, body, route=alive[6:8])
 
 
 def valid_segments(data: bytes, conversation: int) -> bool:

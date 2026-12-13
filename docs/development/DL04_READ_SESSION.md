@@ -1,6 +1,6 @@
 # Guided DL04 read-only field check
 
-Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). It checks one read, local release and a fresh session after idle. The same visit can supply evidence about photo timing, relay traffic and SD files. [Offline tests](TEST_EVIDENCE.md#dl04-relay-discovery-and-close-correlation-2026-12-13) used synthetic inputs. **Hardware acceptance is pending.** The installed worker still uses SDK 0.1.16.
+Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). The [first field comparison](TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads and a fresh session after idle. The camera recorded both disconnects. The revised logout has offline coverage and relay resource release remains unconfirmed. The installed worker still uses SDK 0.1.16.
 
 **Give the account to one client at a time.** The operator has seen the official app ask for a new login after a script signed in. Treat the whole account as exclusive, including its other cameras. The reverse direction and the server's precise invalidation rules are unverified. The guide cannot stop clients on other machines.
 
@@ -94,7 +94,7 @@ run="$HOME/dl04-field-REPLACE_WITH_RUN_DIRECTORY"
 
 1. **With PCAPdroid off**, type `READY` after the live process has exited. Open Ucon. If asked, sign in once on the phone. Type `active` for an existing session, `renewed` after sign-in, or `failed` to stop before recording. This separate time window covers app launch and possible reauthentication. Keep prompts, credentials, codes and screenshots private.
 2. Select only this app in PCAPdroid. Choose **one** observation. Prefer `list` to open the SD playback list once. Alternatives are `view` for a single live view or `walk` for motion with live view closed. Leave the account, device enrollment and camera settings unchanged.
-3. Press Enter **before and after** starting a fresh recording, performing the action and stopping the capture. Follow the prompts on each return to the computer. Closing the app and stopping PCAPdroid are part of the final window. If a new login is requested, stop recording, close the app and enter `q`. Do not record sign-in or attempt to bypass protection.
+3. Press Enter **before and after** starting a fresh recording, performing the action and stopping the capture. For Ucon `list`, mark camera selection and the wait for live view separately. Press Enter when TF/SD becomes available, before opening it. Use `skip` if it is already available. Open the list once and let automatic playback and previews load. Avoid manual file selection or saving. The app can transfer a full image automatically. If TF/SD remains unavailable or a new login is requested, stop recording, close the app and enter `q`. Keep sign-in outside the recording.
 4. Report only the observed outcome and whether TLS visibility was partial, absent or unknown. Enter means unknown. Encrypted traffic is usable for timing and volume. No key, certificate or decryption step is required. Keep the capture private even when encrypted.
 5. Continue to shutdown. There is no return to the online script. Never run another login just to check the phone result.
 
@@ -115,7 +115,7 @@ The [reader](../../tools/dl04_capture.py) uses timing and original packet length
 1. Close the phone app and stop recording. Leave the card in the camera. Switch the camera **OFF**, wait for shutdown, then type `OFF`. Approaching the camera may itself produce another capture. Enter defers review. Never remove the card from a powered camera.
 2. Remove the card. Use a read-only mount. Decline repair and format prompts. Preserve the **whole directory tree** in a private copy if possible, including images, logs, small databases, duplicates, indexes and sidecars. Keep the run directory and the card copy separate and outside the checkout.
 3. Enter the source directory. Use `CARD` for a read-only mount or `COPY` only for a separate copy. The tool checks the read-only mount flag for `CARD`. Keep the source unchanged throughout the scan.
-4. Choose the assumed filename and log time zone. Enter tries UTC. If needed, repeat offline with a different supported zone such as `Europe/Berlin`. A repeated wall-clock hour can have two candidates. A nonexistent local time remains unresolved.
+4. Enter the camera's wall-clock zone for filenames and logs. Use `Europe/Berlin` for the tested setup even on a UTC host. Enter alone tries UTC. Repeat offline with another zone if needed. A repeated hour can have two candidates. A nonexistent local time remains unresolved. Numeric SD index timestamps always use UTC seconds.
 5. Safely unmount and eject. Reinsert the card only while the camera is off. Restore power and resume normal operation after the test. The guide never restarts a worker or performs another login.
 
 To defer or repeat the review, copy the private run directory intact with owner-only permissions (directory mode `0700`). Use the top-level run directory, including `app/` when present. A partial run with recorded windows requires confirmation that the online process has stopped. A delayed shutdown confirmation records only the operator's review window.
@@ -124,7 +124,9 @@ To defer or repeat the review, copy the private run directory intact with owner-
 "$py" -m tools.dl04_field --card "$run"
 ```
 
-The [card reader](../../tools/dl04_card.py) checks JPEG headers and dimensions, records hashes locally and counts timestamped PIR, wake and relay markers where recognizable. It looks for duplicate databases, SQLite headers and possible 32-bit epoch values for up to 128 distinct cloud timestamps. Where supported, it counts tables using an in-memory copy of standalone SQLite files. Sidecars disable that schema check. A byte match cannot establish a DL04 database layout.
+The [card reader](../../tools/dl04_card.py) checks JPEG headers and dimensions and records hashes locally. It combines the six-digit date folder with the six-digit filename time under the observed preview and HD folders. A PIR preview and its HD file count as two files. Only the HD path of this pair enters the provisional cloud comparison. Unknown naming schemes retain the generic timestamp check.
+
+The `sd_index` summary counts the observed linear layout once when the primary and duplicate agree. A missing twin, conflicting copies, sidecars, an unexpected size, a wrapped header or inconsistent records leave that comparison open. Other database checks cover duplicates, SQLite headers and possible 32-bit epoch values for up to 128 distinct cloud timestamps. Where supported, the reader counts tables using an in-memory copy of standalone SQLite files. Sidecars disable that schema check.
 
 The scan is bounded to 50,000 file entries, 16 MiB per file and 512 MiB of selected content. Recognized JPEG names far outside the observation windows and cloud candidates are skipped when the host clock is stable. Check skipped counts. Preserve unrecognized material for future investigation. No remote SD query, original download or database modification occurs.
 
@@ -138,8 +140,9 @@ Keep the entire run directory private. Review only aggregate fields from `summar
 | `directory.masters`, `replies`, `agreeing`, `eligible` | Reviewed DNS matches, valid responses, size of the largest group agreeing on the ordered list, and usable candidates. `reference_rank` starts at 1. `relay_rank` in the session records which candidate acknowledged the wake. |
 | Battery and raw signal | Snapshots from the device list. Their freshness and units need field validation. |
 | Wake, binding, first media, readiness and close timings | Which stage took time or failed. UDP payload byte counts are host observations. An oversized datagram can be truncated. Accepted and rejected KCP counts help distinguish traffic from usable responses. |
-| Logout reply, status and conversation bytes | For a 212-byte reply, `binding_echo` checks both binding words at the expected position. `conversation_echo` records only a byte occurrence. A matching reply or a successful reconnect alone cannot prove remote release. |
-| JPEG, cloud, log and database candidates | Filename time uses a provisional ±2 s comparison. Several candidates in either direction remain ambiguous. Keep PIR attribution, original identity and database semantics open pending independent verification. |
+| Logout reply, status and conversation bytes | For 124- and 212-byte replies, `binding_echo` checks both binding words and `route_echo` checks the return route. `conversation_echo` records only a byte occurrence. An echo cannot prove remote release. |
+| JPEG, cloud and index candidates | Filename time uses a provisional ±2 s comparison. Multiple candidates in either direction remain ambiguous. Previews and network wakes with recognized filenames are excluded from PIR matching. Counts and names alone cannot prove original identity. |
+| Camera log | Compare the specific `pir_wake`, `skipped_save`, `clients_1` and `clients_0` counts within each window. Generic keyword totals can include configuration entries. Counts alone give no event order. A PIR wake can end before a picture is saved. |
 | Phone timing | A separate observation of the official client, possibly after a new login. Keep login, action and shutdown windows separate from the Python relay sessions. |
 
 For step 4 record the commit, Python version, firmware if known, chosen idle interval, both read outcomes, local cleanup and remote reply or timeout. Resolve remote release separately. See the [session design and limits](../INTERNAL_CAMERA_LIBRARY.md#dl04-read-only-session).
@@ -162,7 +165,7 @@ Each live attempt prints one JSON line. Record the commit, Python version, chose
 | `ready_ms`, `elapsed_ms` | Time from session start to readiness and through local cleanup, excluding account discovery. Missing readiness remains visible after a timeout. |
 | `idle_ms` | Measured gap from previous context exit to the next session start, including the requested wait and device refresh. It does not measure camera sleep. |
 | `session.local_closed` | The local socket was released. |
-| `session.close`, `reply_bytes`, `status_zero` | Logout outcome, reply length and whether the raw status was zero for a recognized reply layout. For the native long reply also review `binding_echo`. Remote release remains unconfirmed. |
+| `session.close`, `reply_bytes`, `status_zero` | Logout outcome, reply length and whether the raw status was zero for a recognized reply layout. Review the binding and route comparisons where present. Remote release remains unconfirmed. |
 | `error_stage`, `error_reason` | Primary failure or `close` / `unconfirmed`. A failed read remains the primary failure if cleanup also fails. |
 
 Exit **0** indicates successful local preflight. The current reader reports exit **2** after readiness and local cleanup because remote release is unconfirmed. Exit **1** indicates a failed check. Invalid command-line usage produces help text and exit 2 without a JSON attempt.

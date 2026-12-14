@@ -20,7 +20,7 @@ from ucon_trailcam_smtp.camera import CameraError, Reason, Stage
 from . import dl04_pcap as pcap
 from .dl04_evidence import write_json
 
-_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original')
+_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original', 'dl04_service')
 _DNS = '169.254.1.1'  # Namespace-only translation to the host's configured resolver.
 _NS = Path('/proc/self/ns/net')
 _ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +45,17 @@ def attempt(data: dict) -> None:
 def check() -> None:
     if not _ACTIVE or not _ACTIVE.healthy():
         raise CameraError(Stage.OPEN, Reason.FAILED)
+
+
+def service_workspace() -> Path:
+    """Never use an existing queue, media root or installed service configuration."""
+    if _ACTIVE is None or not _ACTIVE.healthy(force=True):
+        raise ValueError
+    root = _ACTIVE.directory / 'service'
+    root.mkdir(mode=0o700)
+    if not _private(root):
+        raise ValueError
+    return root
 
 
 def _private(directory: Path) -> bool:
@@ -313,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--worker']:
-        # Import the canonical instance also used by the four CLI modules.
+        # Import the canonical instance also used by the CLI modules.
         dl04_record = importlib.import_module("tools.dl04_record")
         raise SystemExit(dl04_record._worker(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5:]))
     raise SystemExit(main())

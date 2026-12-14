@@ -38,7 +38,7 @@ from .test_dl04_sd import T, page, split_list
 from .test_dl04_session_probe import PRIVATE
 
 
-class PairedOriginalTests(InventoryFixture, unittest.TestCase):
+class OriginalFixture(InventoryFixture):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(h4_receive, 'time', SimpleNamespace(monotonic=self.clock)))
@@ -61,6 +61,8 @@ class PairedOriginalTests(InventoryFixture, unittest.TestCase):
         self.temp.mkdir()
         self.enterContext(patch.object(tempfile, 'tempdir', str(self.temp)))
 
+
+class PairedOriginalTests(OriginalFixture, unittest.TestCase):
     def invoke_photo(self, *, live=True, answer='START', expected=2):
         history = self.run_dir / 'timeline.private.json'
         history.write_text(json.dumps(self.history))

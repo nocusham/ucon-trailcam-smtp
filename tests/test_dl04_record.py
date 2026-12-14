@@ -329,9 +329,17 @@ class RecorderTests(unittest.TestCase):
             command.assert_not_called()
 
     def test_live_commands_always_go_through_capture_before_private_inputs(self):
-        from tools import dl04_field, dl04_inventory, dl04_original, dl04_session
+        from tools import (
+            dl04_field,
+            dl04_inventory,
+            dl04_original,
+            dl04_service,
+            dl04_session,
+        )
         base = ['--live', '--secrets-file', 'absent']
         for module, extra in ((dl04_session, []), (dl04_session, ['--directory-only']),
+                              (dl04_service, ['--field-run', 'absent', '--sd-copy', 'absent', '--zone', 'UTC',
+                                              '--mode', 'automatic']),
                               (dl04_field, []), (dl04_inventory, ['--field-run', 'absent']),
                               (dl04_original, ['--field-run', 'absent', '--sd-copy', 'absent', '--zone', 'UTC']),
                               (dl04_original, ['--field-run', 'absent', '--sd-copy', 'absent', '--zone', 'UTC',

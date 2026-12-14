@@ -94,13 +94,22 @@ def review(directory: Path) -> list[dict]:
             attempts.append(_Attempt())
         if attempts and 'event' in row:
             attempts[-1].mark(row['event'], row['utc_ns'])
+    for index, stamp, incoming, flow, datagram in relay_packets(directory, starts):
+        if incoming:
+            attempts[index].observe(stamp, flow, datagram)
+    return [asdict(attempt.counts) for attempt in attempts]
+
+
+def relay_packets(directory: Path, starts: list[int]):
+    """Pair both directions using the relay endpoint first, then the local endpoint."""
     with pcap.private_file(directory / pcap.RAW) as stream:
         for stamp, frame, _ in pcap.packets(stream):
             info = pcap.classify(frame)
             index = bisect.bisect_right(starts, stamp) - 1
-            if index < 0 or not info or info[:2] != ('relay', 'received'):
+            if index < 0 or not info or info[0] != 'relay':
                 continue
             udp = 14 + (frame[14] & 15) * 4
-            flow = frame[26:34] + frame[udp:udp + 4]
-            attempts[index].observe(stamp, flow, frame[udp + 8:udp + 8 + info[2]])
-    return [asdict(attempt.counts) for attempt in attempts]
+            src = frame[26:30] + frame[udp:udp + 2]
+            dst = frame[30:34] + frame[udp + 2:udp + 4]
+            incoming = info[1] == 'received'
+            yield index, stamp, incoming, src + dst if incoming else dst + src, frame[udp + 8:udp + 8 + info[2]]

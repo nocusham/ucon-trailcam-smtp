@@ -4,7 +4,7 @@ Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https:/
 
 **Give the account to one client at a time.** The operator has seen the official app ask for a new login after a script signed in. Treat the whole account as exclusive, including its other cameras. The reverse direction and the server's precise invalidation rules are unverified. The guide cannot stop clients on other machines.
 
-**Record every network test.** Check [private packet capture](../INTERNAL_CAMERA_LIBRARY.md#required-private-captures) before any online command, including a directory-only check. The current commands require a separate recorder. Keep it running through process exit, even if the test fails.
+**Before any live command**, complete the [recorder setup and DNS check](DL04_MEASUREMENTS.md#prepare-once-on-the-test-vm) using `$py` from the rehearsal. Both commands with `--live` automatically record a private PCAP, including a directory-only check. The phone needs its own separate capture.
 
 1. Rehearse locally. Prepare the owner account and camera UID. Relay selection is automatic.
 2. Pause every job using that account. Keep all phone apps closed through the last Ucon query and exit of the online process.
@@ -74,7 +74,7 @@ Pause the normal worker, service timers, scheduled jobs and other scripts on the
 printf 'Field exit code %s\n' "$?"
 ```
 
-The guide prints the private run directory under your home directory. Keep that path. The default idle interval is 300 seconds. Use a different positive interval only for a planned comparison.
+Keep both printed paths private. Use `dl04-field-*` for phone and card review and `dl04-packets-*` for [offline packet review](DL04_MEASUREMENTS.md#review-offline). The default idle interval is 300 seconds. Use a different positive interval only for a planned comparison.
 
 1. **Start.** Type `START` once the account is free. The guide signs in once, selects the exact camera, records available battery and signal readings, and samples the preceding two minutes of cloud activity.
 2. **Walk.** Press Enter before leaving the computer. Walk through the detection zone at a normal pace. Return and press Enter even if you have no idea whether the camera fired. Stay clear for the automatic 30-second allowance. The computer records the whole interval. No stopwatch, timestamp, trigger count or notification is required.
@@ -83,7 +83,7 @@ The guide prints the private run directory under your home directory. Keep that 
 5. **Leave the phone alone.** Press Enter for a final cloud sample at least 15 minutes after the last walk window, or type `now` for an earlier sample. Time spent in the sessions counts. No walk means no 15-minute wait. Cloud errors, clock jumps or a query span exceeding one hour can limit the evidence. An expired login stops further account requests. Respect the [account cooldown and login block](../INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery). Starting another process loses those in-memory controls.
 6. **Choose the next phase.** Enter goes to [shutdown](#shut-down-and-review-the-card). Type `app` for a separate Ucon comparison. In that case leave the camera **on**, wait for the command to exit, then use the exact `--app-after` command it prints. The script makes no further account calls. Process exit does not confirm server logout.
 
-After a ready read and local closure, **exit 2 is expected** because remote release remains unconfirmed. Exit 1 indicates failure or interruption. A command-line usage error can also produce exit 2, without a session result. Check the private summary before drawing conclusions. A pending phone comparison is recorded as `app_pending` in the online report. Its own report lives under `app/`. If you decide to skip it, use the printed `--card` command.
+After a ready read and local closure, **exit 2 is expected** because remote release remains unconfirmed. Exit 1 indicates failure or interruption. A command-line usage error can also produce exit 2, without a session result. Require `capture.status=checked` and check the private field summary before drawing conclusions. A pending phone comparison is recorded as `app_pending` in the online report. Its own report lives under `app/`. If you decide to skip it, use the printed `--card` command.
 
 ## Optional phone observation
 

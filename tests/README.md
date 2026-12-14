@@ -2,7 +2,7 @@
 
 Run from a separate repository checkout with a dedicated environment. The tests use synthetic credentials, temporary locations and mocks. Review any verification script for side effects before use, especially when invoking an optional systemd local-probe mode.
 
-Follow the [private capture procedure](../docs/INTERNAL_CAMERA_LIBRARY.md#required-private-captures) for tests that exchange packets, including UDP loopback. Keep the raw exchange private even on failure. Purely in-memory tests generate no network packets.
+Follow the [private capture procedure](../docs/INTERNAL_CAMERA_LIBRARY.md#required-private-captures) for tests that exchange packets, including UDP loopback. The [loopback test](test_h4_traffic.py) retains the exact synthetic UDP payloads for send and receive as hex in a fresh private `dl04-loopback-*/udp-payloads.private.jsonl` under the system temporary directory. Keep that directory outside the checkout. This socket trace omits network headers. Purely in-memory tests generate no network packets.
 
 ```sh
 python -m pip install -r requirements.txt
@@ -16,6 +16,7 @@ python -m unittest discover -s tests -t . -v
 | DL04 session and checkout probe | [In-memory KCP peers](test_dl04_relay.py) and [probe tests](test_dl04_session_probe.py) run without the SDK. The full suite also [compares synthetic packets](test_sdk_relay_reference.py) to the current DL04 path. |
 | DL04 SD inventories | [Native KCP and page tests](test_dl04_sd.py) and [offline operator checks](test_dl04_inventory.py) run without the SDK. [Paired reference checks](test_sdk_inventory_reference.py) exercise the pinned SDK and the service list parser against synthetic peers. |
 | DL04 motion original | [Native KCP and block tests](test_dl04_original.py) run without the SDK. [Paired checks](test_sdk_original_reference.py) exercise the SDK download function, temporary file cleanup and a generated HD and preview pair. [Hardware procedure](../docs/development/DL04_ORIGINAL.md) |
+| DL04 recording and timing | [Synthetic PCAP, isolation and failure tests](test_dl04_record.py) require no recorder installation. [Paired measurement tests](test_sdk_original_reference.py) reconcile socket totals and phase counts. [Live verification](../docs/development/DL04_MEASUREMENTS.md) is separate. |
 | Source layout and SDK boundaries | `tests.test_package_layout`, `tests.test_runtime_boundaries`, `tests.test_sdk_boundaries` and `tests.test_cli_help`. |
 | XG-23 SD reads, KCP and simulated sessions | Run the [separate offline suite](../research/xg23/README.md) with `python3 -B -m unittest discover -s research/xg23/tests -t . -v`. It needs a C compiler and runs without the camera SDK. |
 | Packaging and disposable maintenance | The development scripts in [deployment](../deploy/README.md). |
@@ -32,8 +33,8 @@ Use a fresh virtual environment from the repository root. The [interface](../doc
 python -m pip install -c deploy/requirements-reference.txt Pillow httpx kcp
 python -c "from importlib.util import find_spec; assert find_spec('p4p_camera_sdk') is None"
 python -B -m unittest -v tests.test_camera_interface tests.test_ucon_account tests.test_dl04_relay tests.test_dl04_session_probe \
-  tests.test_dl04_field tests.test_dl04_card tests.test_dl04_capture tests.test_dl04_discovery \
+  tests.test_dl04_field tests.test_dl04_card tests.test_dl04_capture tests.test_dl04_discovery tests.test_dl04_record \
   tests.test_dl04_sd tests.test_dl04_inventory tests.test_dl04_original
 ```
 
-The [simulations](test_camera_interface.py) use single and repeated pages, whole and split transfers, and injected failures. The [account tests](test_ucon_account.py) use HTTPX mock transports, synthetic credentials and a controlled clock. These two suites also run without KCP. The DL04 tests use native KCP 0.1.6 with in-memory datagrams. Use Linux with a time zone database for SD mount checks and ambiguous local times. The [relay directory tests](test_dl04_discovery.py) supply simulated DNS records and connected UDP replies. All eleven suites run without a real account, camera, research modules or SMTP access. The [live procedure](../docs/development/DL04_READ_SESSION.md) is a separate operator action.
+The [simulations](test_camera_interface.py) use single and repeated pages, whole and split transfers, and injected failures. The [account tests](test_ucon_account.py) use HTTPX mock transports, synthetic credentials and a controlled clock. These two suites also run without KCP. The DL04 tests use native KCP 0.1.6 with in-memory datagrams. Use Linux with a time zone database for SD mount checks and ambiguous local times. The [relay directory tests](test_dl04_discovery.py) supply simulated DNS records and connected UDP replies. All twelve suites run without a real account, camera, research modules or SMTP access. The [live procedure](../docs/development/DL04_READ_SESSION.md) is a separate operator action.

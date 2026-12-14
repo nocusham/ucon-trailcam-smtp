@@ -4,7 +4,7 @@ The [step 5 tool](../../tools/dl04_inventory.py) compares a fixed historical int
 
 **Status** · The [paired DL04 run](TEST_EVIDENCE.md#dl04-paired-sd-inventory-2026-12-13) confirmed the same 265 records in order with a [total on the final page](TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13). Both readers selected 264 entries. All 256 selected stills matched the index. The [paired original run](TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) found eight distinct seconds with exactly one other entry on each side. Only the raw status differed. Its meaning remains open. The worker continues to use SDK 0.1.16 without the checkout adapter.
 
-**Before live access**, verify [private packet capture](../INTERNAL_CAMERA_LIBRARY.md#required-private-captures) for the entire run, including failed attempts. The current command requires a separate recorder.
+**Before live access**, follow the [recorder setup and DNS check](DL04_MEASUREMENTS.md#prepare-once-on-the-test-vm) using `$compare_py` from step 1. Every `--live` run automatically records a private PCAP, including failed attempts. Keep it outside the checkout.
 
 ## 1. Prepare an isolated comparison
 
@@ -76,9 +76,11 @@ printf 'Exit code %s\n' "$result"
 ```
 
 4. The independent reader opens first. If it succeeds, closes locally and agrees with any supplied still reference, the tool waits 300 seconds. No action is required. The same account session selects the camera again and checks the relay directory afresh. A fresh socket and conversation carry the SDK list request. There is no automatic login retry or third session.
-5. Wait for process exit before resuming account clients. The tool leaves the worker paused. It never requests playback, a file, a setting change or email. The camera can stream unsolicited data. The tool discards media and prints aggregate results without writing a report.
+5. Wait for process exit before resuming account clients. The tool leaves the worker paused. It never requests playback, a file, a setting change or email. The camera can stream unsolicited data. The reader discards decoded media. The automatic recording may still contain recoverable media and credentials.
 
 ## 4. Interpret the result
+
+Review the [measurements and capture](DL04_MEASUREMENTS.md#review-offline). Require `capture.status=checked` and `attempts_reconciled=true` alongside the reader results.
 
 | Observation | Meaning |
 | --- | --- |

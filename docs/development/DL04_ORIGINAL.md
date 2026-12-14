@@ -4,7 +4,7 @@
 
 Use the same authorized DL04, installed card, [completed field run](DL04_READ_SESSION.md) and unchanged private copy used for the [SD-list comparison](DL04_SD_INVENTORY.md). No new PIR walk, phone session, card removal or manual timestamp is needed. The stored timeline omits the camera UID. The operator must confirm the camera and card before the live run.
 
-**Before live access**, verify [private packet capture](../INTERNAL_CAMERA_LIBRARY.md#required-private-captures) for the entire run, including failed attempts. The current command requires a separate recorder.
+**Before live access**, follow the [recorder setup and DNS check](DL04_MEASUREMENTS.md#prepare-once-on-the-test-vm) using `$py` from step 1. Every `--live` run automatically records a private PCAP, including failed attempts. Keep it outside the checkout.
 
 ## 1. Prepare the checkout
 
@@ -75,10 +75,12 @@ Type `START` only when ready. An empty line cancels before login. Each wake may 
 
 1. The independent reader opens a fresh binding, checks the complete list against the indexed stills and requests the chosen type-3 original in memory. An invalid or incomplete read, card mismatch or failed local close stops the run before the second wake.
 2. Wait for 300 seconds without opening any app. The tool prints progress. It reuses the account, repeats exact device selection and checks the relay directory again.
-3. The reference opens a new binding. Both list sets must agree before it requests the same original. The unchanged SDK-backed function writes its result inside a private temporary directory. The tool reads it back and removes the directory on normal exit and handled failures. A forced kill can leave temporary data behind. Keep it private.
+3. The reference opens a new binding. Both list sets must agree before it requests the same original. The SDK-backed function writes its result inside a private temporary directory. The tool reads it back and removes the directory on normal exit and handled failures. A forced kill can leave temporary data behind. Keep it private.
 4. Wait for process exit. The tool leaves workers paused. Use only one account client at a time. No settings, queue, SMTP or service changes occur.
 
 ## 5. Review the summary
+
+Require the [capture checks](DL04_MEASUREMENTS.md#review-offline) to pass as well as the comparison. Look for `capture.status=checked` and `attempts_reconciled=true`. Compare [common timing milestones and traffic](DL04_MEASUREMENTS.md#read-the-measurements) on both attempts. Keep the PCAP private even after the SDK removes the temporary file.
 
 | Output | Meaning |
 | --- | --- |

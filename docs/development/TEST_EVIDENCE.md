@@ -522,6 +522,26 @@ All eight previously differing entries outside the still set had one index key a
 | Camera tests against the wheel without the SDK | 165/165 | 165/165 |
 | Separate XG-23 suite | 25/25 | 25/25 |
 
+## DL04 measurements and private capture 2026-12-14
+
+[Step 6.1](../INTERNAL_CAMERA_LIBRARY.md#dl04-measurement-plan) follows the [paired motion original](#dl04-paired-motion-original-2026-12-13). The [measurement code](https://github.com/nocusham/ucon-trailcam-smtp/commit/7442cf0fca1254b9213eb0bcdbd2ae9fdd5b90fd) covers account selection, directory collection, both relay readers and local cleanup. The [review follow-up](https://github.com/nocusham/ucon-trailcam-smtp/commit/ddf1e5571fbd282795202a6f0e2f2f97c54e4281) checks individual attempts and preserves incomplete capture results on later review.
+
+| Check on `ddf1e5571fbd` | CPython 3.12.16 | CPython 3.13.5 |
+| --- | ---: | ---: |
+| Focused DL04 and SDK reference tests | 228/228 | 228/228 |
+| Camera and checkout tools without the SDK | 257/257 | 257/257 |
+| Application including the checks above | 842/842 | 842/842 |
+| Camera tests against the wheel without the SDK | 167/167 | 167/167 |
+| Separate XG-23 suite | 25/25 | 25/25 |
+
+**Controlled traffic.** An additional local UDP check on both interpreters used synthetic peers, three list pages, a generated 260-block image and 68-byte logout replies. Both readers reproduced the test file and closed locally. Each run sent 1,094 datagrams carrying 699,416 payload bytes across the two sessions and both directions. Private send and receive traces matched byte for byte and in order per direction. These are socket payloads. The [recorder tests](../../tests/test_dl04_record.py) separately exercise synthetic Ethernet PCAPs, clock jumps, failed startup, insufficient space, stalled or replaced files, damaged tails, a missing packet hidden by a surplus in the next session and failed offline review. [Paired checks](../../tests/test_sdk_original_reference.py) reconcile all relay phase counters and cover a recorder failure during transfer. An additional in-memory comparison wrote synthetic Ethernet frames alongside real KCP processing. On each interpreter the live checks and offline review both accepted 76 frames, with all 34 sent and 30 received relay datagrams accounted for. The DNS and HTTPS frames in this comparison were synthetic.
+
+**Distribution.** Wheel and development ZIP checks passed on both interpreters. A fresh CPython 3.12.16 environment also passed `deploy/check-package.sh`. Ruff and mypy checks passed over the camera and checkout measurement code. The optional [resolver](../../tools/requirements-capture.txt) and capture commands stay out of the worker dependencies and package.
+
+**VM check.** On Ubuntu 26.04.1 with Python 3.14.4 and Ubuntu's `passt` package, an unprivileged namespace started and wrote a private mode-`0600` PCAP. On `7442cf0fca12` all 50 selected recorder, directory and SDK original tests passed. The [DNS check](DL04_MEASUREMENTS.md#check-the-recorder-without-a-login) returned exit `0` and six frames, including one DNS request and one reply. The capture was readable, aligned and complete through process exit with no detected truncation or malformed frames. The drop count is unknown. No HTTPS, directory or relay traffic occurred. Local preflight verified the same historical interval, 256 stills, two cloud candidates and one exclusive target with its private HD and preview references.
+
+**Open check.** A paired hardware read with recording is still required. The earlier step 6 transfer predates this instrumentation. Neither DNS success nor a synthetic transfer establishes live capture coverage, repeatability, SIM consumption or remote resource release.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

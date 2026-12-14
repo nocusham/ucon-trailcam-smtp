@@ -589,6 +589,26 @@ The SDK socket consumed 12 datagrams during close, including one logout reply. T
 
 **Closure and limits.** Both local sockets closed. Both 212-byte replies contained the conversation, binding and route echoes and a zero status word. The [previous original pair](#dl04-paired-motion-original-2026-12-13) instead had two 68-byte replies. Neither response layout establishes remote resource release. The command returned `2` with `both_match_card_hd=true`, `capture.status=checked` and `close/unconfirmed`. The two device snapshots reported the same battery and signal readings. There is no independent carrier measurement or evidence about the source of a SIM recommendation in this run.
 
+## DL04 reader order and series review 2026-12-14
+
+The [step 7 checkout changes](https://github.com/nocusham/ucon-trailcam-smtp/commit/725ff1de25066b28e088e91122ab20116d3322f7) support the [bounded comparison](DL04_SERIES.md). The [step 6.1 pair](#recorded-dl04-original-comparison) remains the only recorded hardware baseline here. The following results use synthetic inputs.
+
+| Offline checks | CPython 3.12.16 | CPython 3.13.5 |
+| --- | ---: | ---: |
+| Application | 862/862 | 862/862 |
+| DL04 and SDK reference tests | 248/248 | 248/248 |
+| Camera and checkout tools without the SDK | 267/267 | 267/267 |
+| Camera tests from the unpacked wheel without the SDK | 167/167 | 167/167 |
+| Separate XG-23 suite | 25/25 | 25/25 |
+
+These suites overlap. The application baseline passed 844 tests on each interpreter before the changes. Both development wheels and ZIPs passed inspection. A clean Python 3.12 package check also passed all 862 tests. Ruff and mypy passed on the changed tools. An extra mypy run checking untyped bodies in imported modules reported the same 14 findings in five unchanged files on the baseline and the test commit.
+
+**Two reader orders.** The [paired tests](../../tests/test_sdk_original_reference.py) exercise the independent reader and SDK 0.1.16 against separate in-memory KCP peers. In each order they use one mock login, two device selections, fresh directory checks, a controlled 300-second wait and two locally closed sockets. Tests wrap both readers' actual synthetic datagrams in generated Ethernet frames. The recorder, live review and offline series review agree on the verified JPEG and exact UDP totals. DNS, HTTPS and directory traffic in these recordings is synthetic. The regular UDP loopback test records its payloads privately.
+
+**Failure handling.** A wrong card image, incomplete SDK file, local close error or failed recorder after the first read prevents the second session. A different second list blocks file retrieval and preserves the reader labels. A changed first-choice relay blocks the second wake. [Offline capture tests](../../tests/test_dl04_series.py) cover missing proof, changed KCP data, incomplete and surplus traffic, mixed inputs, duplicate recordings and failed attempts. Synthetic differences in both orders exercise the sign and sample count of each contrast.
+
+**Limits.** No new live login or wake is established by these checks. Hardware repeatability, order effects, SIM use, battery consumption and the cause of the repeated traffic remain open. No transport deadlines, drains, acknowledgements, file validation, installed dependencies or service behavior changed.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

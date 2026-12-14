@@ -1,6 +1,6 @@
 # Release roadmap
 
-**Status as of 2026-12-12.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
+**Status as of 2026-12-14.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
 
 ## Baselines and phases
 
@@ -42,7 +42,9 @@ Step 5 verified a [paired SD-list read](development/TEST_EVIDENCE.md#dl04-paired
 
 Step 6 verified [one PIR original](development/TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) through both readers. Both transfers matched the independent HD card copy byte for byte. The [wide comparison](development/DL04_ORIGINAL.md) also isolated the eight index differences to the status byte. Preserve that byte in comparisons until its meaning is understood. Both local sockets closed. The two 68-byte logout replies leave remote release unconfirmed.
 
-[Step 6.1](INTERNAL_CAMERA_LIBRARY.md#dl04-measurement-plan) adds [automatic private packet capture](development/DL04_MEASUREMENTS.md) to all four live DL04 checkout probes and aligns timing and host traffic measurements for both readers. In a [recorded pair](development/TEST_EVIDENCE.md#dl04-measurements-and-private-capture-2026-12-14), directory and relay UDP totals matched the capture in both directions. Both readers reproduced the same original. The [offline review](development/DL04_MEASUREMENTS.md#check-repeated-traffic) found substantial repeated KCP traffic even though neither application saw a duplicate file block. Step 7 will compare repeatability, latency, retries and data use under comparable conditions, recording reader order and transport repeats. Carrier and battery observations remain separate.
+[Step 6.1](INTERNAL_CAMERA_LIBRARY.md#dl04-measurement-plan) adds [automatic private packet capture](development/DL04_MEASUREMENTS.md) to all four live DL04 checkout probes and aligns timing and host traffic measurements for both readers. In a [recorded pair](development/TEST_EVIDENCE.md#dl04-measurements-and-private-capture-2026-12-14), directory and relay UDP totals matched the capture in both directions. Both readers reproduced the same original. The [offline review](development/DL04_MEASUREMENTS.md#check-repeated-traffic) found substantial repeated KCP traffic even though neither application saw a duplicate file block.
+
+[Step 7](development/DL04_SERIES.md) compared repeatability, latency, retries and host traffic in [four recorded pairs](development/TEST_EVIDENCE.md#recorded-dl04-reader-order-series), two per order. Both readers reproduced the same HD file on every attempt with no duplicate file blocks. The independent reader had more repeated KCP segments and more relay UDP bytes in each pair. Two directory lookups hit timeouts. Results depend on the timing interval and cannot establish a general speed advantage, SIM usage or battery cost. [Offline tests](development/TEST_EVIDENCE.md#dl04-reader-order-and-series-review-2026-12-14) cover both orders and failed captures.
 
 The service still requires `p4p-camera-sdk==0.1.16`. Keep it as the reference until the replacement passes DL04 comparisons, service regression and endurance testing. Phase D remains open under [#31](https://github.com/nocusham/ucon-trailcam-smtp/issues/31). Reassess the dependencies and notices for the actual release artifacts after SDK removal. Publication and a prebuilt installation remain separate decisions.
 

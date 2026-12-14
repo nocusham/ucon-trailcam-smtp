@@ -32,9 +32,9 @@ def isolated() -> bool:
     return _ACTIVE is not None
 
 
-def event(label: str, reader: str = 'field', number: int = 0) -> None:
+def event(label: str, reader: str = 'field', number: int = 0, **details) -> None:
     if _ACTIVE:
-        _ACTIVE.log(event=label, reader=reader, number=number)
+        _ACTIVE.log(event=label, reader=reader, number=number, **details)
 
 
 def attempt(data: dict) -> None:
@@ -218,8 +218,10 @@ def _supported() -> bool:
             and importlib.util.find_spec('dns') is not None and _NS.exists())
 
 
-def _report(directory: Path, process_exit: int | None = None) -> int:
-    """Only the live controller can confirm normal termination of the capture process."""
+def inspect_capture(directory: Path, process_exit: int | None = None) -> dict:
+    """Recheck a private capture. Only the live controller can record normal termination."""
+    if not _private(directory):
+        raise ValueError
     offline = process_exit is None
     code = None
     prior: dict = {}
@@ -249,10 +251,16 @@ def _report(directory: Path, process_exit: int | None = None) -> int:
             output['inbound_kcp'] = dl04_repeats.review(directory)
         except OverflowError:
             output['inbound_kcp'] = None
+    return output
+
+
+def _report(directory: Path, process_exit: int | None = None) -> int:
+    output = inspect_capture(directory, process_exit)
     print(json.dumps(output))
-    if report['status'] != 'checked' or code is None:
+    code = output['probe_exit']
+    if output['capture']['status'] != 'checked' or code is None:
         return 1
-    return 0 if offline else code
+    return 0 if process_exit is None else code
 
 
 def launch(program: str, argv: list[str] | None) -> int:
@@ -297,8 +305,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.check_dns:
         return launch('check_dns', [])
     try:
-        if not _private(args.review):
-            raise ValueError
         return _report(args.review)
     except (OSError, ValueError, KeyError, TypeError, struct.error):
         print(json.dumps({'capture': 'unreadable'}))

@@ -65,6 +65,8 @@ Expect `account_file_checked=true` and `network=false`. This checks local config
 
 ## 4. Run once
 
+The default is `--first native`. For [step 7](DL04_SERIES.md) select the agreed order at both preflight and live access. Use `--first sdk` for the reverse order. Run exactly one pair with one command.
+
 ```bash
 "$py" -E -s -B -m tools.dl04_original "${check[@]}" --secrets-file "$probe_file" --live
 result=$?
@@ -73,9 +75,9 @@ printf 'Exit code %s\n' "$result"
 
 Type `START` only when ready. An empty line cancels before login. Each wake may create a recording and use battery and mobile data. An audible click does not establish a PIR capture.
 
-1. The independent reader opens a fresh binding, checks the complete list against the indexed stills and requests the chosen type-3 original in memory. An invalid or incomplete read, card mismatch or failed local close stops the run before the second wake.
+1. The first reader opens a fresh binding, checks the complete list against the indexed stills and requests the chosen type-3 original. An invalid or incomplete read, card mismatch or failed local close stops the run before the second wake.
 2. Wait for 300 seconds without opening any app. The tool prints progress. It reuses the account, repeats exact device selection and checks the relay directory again.
-3. The reference opens a new binding. Both list sets must agree before it requests the same original. The SDK-backed function writes its result inside a private temporary directory. The tool reads it back and removes the directory on normal exit and handled failures. A forced kill can leave temporary data behind. Keep it private.
+3. The second reader opens a new binding. Both list sets must agree before it requests the same original. In either position the independent reader uses memory and the SDK-backed function writes inside a private temporary directory. The tool reads it back and removes the directory on normal exit and handled failures. A forced kill can leave temporary data behind. Keep it private.
 4. Wait for process exit. The tool leaves workers paused. Use only one account client at a time. No settings, queue, SMTP or service changes occur.
 
 ## 5. Review the summary

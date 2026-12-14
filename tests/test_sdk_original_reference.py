@@ -9,7 +9,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools import dl04_original as tool
+from tools import dl04_pcap as pcap
+from tools import dl04_record as record
 from tools import dl04_reference as sdk
+from tools import dl04_series as series
 from ucon_trailcam_smtp import h4_receive
 from ucon_trailcam_smtp.camera import dl04_original as native
 from ucon_trailcam_smtp.h4_download import bulk_request
@@ -29,6 +32,7 @@ from .test_dl04_original import (
     metadata,
     response,
 )
+from .test_dl04_record import HEADER, SECRET, entry, frame
 from .test_dl04_relay import CONV, PASSWORD
 from .test_dl04_sd import T, page, split_list
 from .test_dl04_session_probe import PRIVATE
@@ -87,6 +91,180 @@ class PairedOriginalTests(InventoryFixture, unittest.TestCase):
         self.invoke_photo(answer='', expected=1)
         self.assertFalse(self.requests)
         self.udp.assert_not_called()
+
+    def test_sdk_first_preflight_and_cancel_do_not_start_a_pair(self):
+        self.options.extend(['--first', 'sdk'])
+        preflight, = self.invoke_photo(live=False, expected=0)
+        self.assertEqual(preflight['first'], 'sdk')
+        self.invoke_photo(answer='', expected=1)
+        self.assertFalse(self.requests)
+        self.udp.assert_not_called()
+        self.capture.log.assert_not_called()
+
+    def test_sdk_first_uses_fresh_login_and_two_checked_sessions(self):
+        self.options.extend(['--first', 'sdk'])
+        _, sdk_report, native_report, result = self.invoke_photo()
+        self.assertEqual(self.requests, ['/api/v3/login'] + ['/api/v2/user/device_list'] * 2)
+        self.assertEqual(self.directories, 2)
+        self.assertEqual(sum(self.sleeps), 300)
+        self.assertEqual(self.first.operations, [960, 8474, 0, 256, 960, 260, 262])
+        self.assertEqual(self.first.controls, self.second.controls)
+        self.assertEqual((self.first.closed, self.second.closed), (1, 1))
+        for number, name, auth, report in ((1, 'sdk', 'login', sdk_report), (2, 'native', 'reuse', native_report)):
+            stats = report['attempt']['measurements']
+            self.assertEqual((stats['number'], stats['reader'], report['reader']), (number, name, name))
+            self.assertIn(auth, stats['at_ms'])
+            self.assertTrue(report['against_card_hd']['equal'])
+            self.assertEqual('download' in report, name == 'native')
+        self.assertTrue(native_report['lists']['equal'])
+        self.assertTrue(result['both_match_card_hd'])
+        rows = [c.kwargs for c in self.capture.log.call_args_list]
+        plan, = [r for r in rows if r.get('event') == 'pair_plan']
+        self.assertEqual(plan['reader'], 'sdk')
+        self.assertNotIn(hashlib.sha256(HD).hexdigest(), str(rows))
+        self.assertEqual([r['reader'] for r in rows if r.get('event') == 'original_checked'], ['sdk', 'native'])
+        self.assertTrue(rows[-1]['both_match_card_hd'])
+
+    def test_sdk_first_mismatched_card_stops_before_idle_and_native_access(self):
+        self.options.extend(['--first', 'sdk'])
+        self.hd.write_bytes(jpeg((480, 240), 'blue'))
+        _, first = self.invoke_photo(expected=1)
+        self.assertFalse(first['against_card_hd']['bytes'])
+        self.assertFalse(self.sleeps or self.second.contacts)
+        self.assertEqual(self.directories, 1)
+
+    def test_sdk_first_partial_file_does_not_start_native_session(self):
+        self.options.extend(['--first', 'sdk'])
+        self.first.files.pop()
+        _, first = self.invoke_photo(expected=1)
+        self.assertEqual(first['attempt']['error_stage'], 'download')
+        self.assertTrue(first['attempt']['session']['local_closed'])
+        self.assertFalse(self.sleeps or self.second.contacts)
+
+    def test_sdk_first_failed_local_close_stops_before_wait(self):
+        self.options.extend(['--first', 'sdk'])
+        with patch.object(self.first, 'close', side_effect=OSError('private transport detail')):
+            _, first = self.invoke_photo(expected=1)
+        self.assertTrue(first['against_card_hd']['equal'])
+        self.assertFalse(first['attempt']['session']['local_closed'])
+        self.assertFalse(self.sleeps or self.second.contacts)
+
+    def test_sdk_first_failed_recorder_after_close_stops_before_wait(self):
+        def fail(**fields):
+            if fields.get('event') == 'original_checked':
+                self.capture.healthy.return_value = False
+
+        self.capture.log.side_effect = fail
+        self.options.extend(['--first', 'sdk'])
+        _, first, stop = self.invoke_photo(expected=1)
+        self.assertEqual(stop['stopped'], 'live')
+        self.assertTrue(first['attempt']['session']['local_closed'])
+        self.assertFalse(self.sleeps or self.second.contacts)
+
+    def test_sdk_first_list_mismatch_keeps_native_only_label_and_blocks_second_transfer(self):
+        self.options.extend(['--first', 'sdk'])
+        self.second.pages = [page(2, ROW, (STAMP + 10, 9, 3, 0))]
+        _, _, second = self.invoke_photo(expected=1)
+        self.assertFalse(second['lists']['equal'])
+        self.assertEqual((second['lists']['native_only'], second['lists']['reference_only']), (1, 0))
+        self.assertNotIn(260, self.second.operations)
+
+    def test_sdk_first_rechecks_reference_before_native_wake(self):
+        self.options.extend(['--first', 'sdk'])
+        with patch('tools.dl04_session.discover_relays', side_effect=[(PRIVATE['DL04_RELAY_IPV4'],), ('192.0.2.88',)]):
+            _, _, second = self.invoke_photo(expected=1)
+        self.assertEqual(second['attempt']['error_reason'], 'identity_mismatch')
+        self.assertFalse(self.second.contacts)
+
+    def recorded_pair(self, first):
+        # Feed the actual two KCP peers' datagrams into synthetic Ethernet frames.
+        # Use the same controlled clock for the journal and the PCAP.
+        self.options.extend(['--first', first])
+        folder = self.home / 'recorded'
+        folder.mkdir(mode=0o700)
+        raw = folder / pcap.RAW
+        raw.write_bytes(HEADER)
+        raw.chmod(0o600)
+        record.write_json(folder, 'run.private.json', {'program': 'dl04_original', 'format': 1,
+                          'capture': 'pasta-tap-ipv4', 'revision': 'a' * 40})
+        writer = record.Recorder(folder)
+        self.addCleanup(writer.logfile.close)
+        self.enterContext(patch.object(record, '_ACTIVE', writer))
+        self.enterContext(patch.object(tool, 'monotonic', self.clock))
+
+        def now():
+            return round(self.clock() * 10**9)
+
+        self.enterContext(patch.object(record, 'time', SimpleNamespace(
+            time_ns=now, monotonic_ns=now, monotonic=self.clock)))
+
+        def packet(port, incoming, data=SECRET):
+            with raw.open('ab') as stream:
+                stream.write(entry(frame(port, incoming, data), stamp=now()))
+
+        def observe(peer):
+            send, recv = peer.send, peer.recv
+
+            def transmit(data):
+                packet(20001, False, data)
+                return send(data)
+
+            def receive(limit):
+                data = recv(limit)
+                packet(20001, True, data)
+                return data
+
+            peer.send, peer.recv = transmit, receive
+
+        for peer in self.first, self.second:
+            observe(peer)
+        respond = self.respond
+
+        def https(request):
+            for port in (53, 443):
+                packet(port, False)
+                packet(port, True)
+            return respond(request)
+
+        self.respond = https
+
+        async def directory(uid, report, *, reference, meter):
+            meter.mark('directory_dns')
+            report.dns_ms = report.queries_ms = 0
+            meter.mark('directory_queries')
+            report.agreeing = report.replies = 3
+            report.reference_rank = 1
+            for _ in range(3):
+                packet(10240, False)
+                report.udp.send(len(SECRET))
+                packet(10240, True)
+                report.udp.receive(len(SECRET), 153)
+            return await self.directory(uid, report, reference=reference, meter=meter)
+
+        writer.log(event='ready')
+        with patch('tools.dl04_session.discover_relays', directory):
+            self.invoke_photo()
+        writer.log(event='finished', exit_code=2)
+        self.assertFalse(writer.failed)
+        record.write_json(folder, 'result.private.json', {'exit': 2, 'recorder_failed': writer.failed})
+        with redirect_stdout(StringIO()):
+            self.assertEqual(record._report(folder, 0), 2)
+        report = series.summarize([folder])
+        self.assertEqual(report['eligible'], 1, report)
+        run, = report['runs']
+        self.assertEqual(run['first'], first)
+        self.assertTrue(run['exact_udp'])
+        for attempt in run['attempts']:
+            self.assertEqual(attempt['metrics']['verified_bytes'], len(HD))
+            self.assertGreater(attempt['metrics']['kcp_pushes'], 0)
+        for private in (NAME, str(STAMP), str(self.home), *PRIVATE.values(), hashlib.sha256(HD).hexdigest()):
+            self.assertNotIn(private, json.dumps(report))
+
+    def test_native_first_recording_end_to_end(self):
+        self.recorded_pair('native')
+
+    def test_sdk_first_recording_end_to_end(self):
+        self.recorded_pair('sdk')
 
     def test_offline_preflight_needs_no_secrets_but_live_requires_an_explicit_file(self):
         del self.options[:2]

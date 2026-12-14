@@ -589,6 +589,117 @@ The SDK socket consumed 12 datagrams during close, including one logout reply. T
 
 **Closure and limits.** Both local sockets closed. Both 212-byte replies contained the conversation, binding and route echoes and a zero status word. The [previous original pair](#dl04-paired-motion-original-2026-12-13) instead had two 68-byte replies. Neither response layout establishes remote resource release. The command returned `2` with `both_match_card_hd=true`, `capture.status=checked` and `close/unconfirmed`. The two device snapshots reported the same battery and signal readings. There is no independent carrier measurement or evidence about the source of a SIM recommendation in this run.
 
+## DL04 reader order and series review 2026-12-14
+
+The [step 7 checkout changes](https://github.com/nocusham/ucon-trailcam-smtp/commit/725ff1de25066b28e088e91122ab20116d3322f7) support the [bounded comparison](DL04_SERIES.md). The [step 6.1 pair](#recorded-dl04-original-comparison) is a separate historical baseline. The following automated checks use synthetic inputs.
+
+| Offline checks | CPython 3.12.16 | CPython 3.13.5 | CPython 3.14.4 |
+| --- | ---: | ---: | ---: |
+| Application | 862/862 | 862/862 | 862/862 |
+| DL04 and SDK reference tests | 248/248 | 248/248 | 248/248 |
+| Camera and checkout tools without the SDK | 267/267 | 267/267 | 267/267 |
+| Camera tests from the unpacked wheel without the SDK | 167/167 | 167/167 | 167/167 |
+| Separate XG-23 suite | 25/25 | 25/25 | 25/25 |
+
+These suites overlap. The application baseline passed 844 tests on 3.12 and 3.13 before the changes. Development wheels and ZIPs passed inspection on all three interpreters. Clean package checks also passed all 862 tests on each interpreter. Ruff and mypy passed on the changed tools. An extra mypy run checking untyped bodies in imported modules reported the same 14 findings in five unchanged files on the baseline and the test commit.
+
+**Two reader orders.** The [paired tests](../../tests/test_sdk_original_reference.py) exercise the independent reader and SDK 0.1.16 against separate in-memory KCP peers. In each order they use one mock login, two device selections, fresh directory checks, a controlled 300-second wait and two locally closed sockets. Tests wrap both readers' actual synthetic datagrams in generated Ethernet frames. The recorder, live review and offline series review agree on the verified JPEG and exact UDP totals. DNS, HTTPS and directory traffic in these recordings is synthetic. The regular UDP loopback test records its payloads privately.
+
+**Failure handling.** A wrong card image, incomplete SDK file, local close error or failed recorder after the first read prevents the second session. A different second list blocks file retrieval and preserves the reader labels. A changed first-choice relay blocks the second wake. [Offline capture tests](../../tests/test_dl04_series.py) cover missing proof, changed KCP data, incomplete and surplus traffic, mixed inputs, duplicate recordings and failed attempts. Synthetic differences in both orders exercise the sign and sample count of each contrast.
+
+**Additional controlled comparison.** On each interpreter, two separate four-pair simulations used the proposed orders, a generated 260-block JPEG and 265 list entries across three pages. Each simulated capture had 1,880 frames. In one series the first and second positions received 121 and 259 extra copies of single-PUSH file datagrams regardless of reader. The order-balanced contrasts recovered 138 extra PUSH segments for the second position and zero for the reader. Assigning the 259 repeats to the SDK in both positions instead gave 138 for the reader and zero for position. Neither application saw duplicate file blocks. These injections check the arithmetic and attribution of a known difference. They cannot establish why traffic repeated on hardware.
+
+**Operator setup.** The operator checked out [`7f85cb186b5a`](https://github.com/nocusham/ucon-trailcam-smtp/commit/7f85cb186b5a76e783a4cc47e4c2a478dfee18d2) in a separate environment running Python 3.14.4. Dependency checks and all 63 selected recording, series and original comparison tests passed. Offline preflight found the same 256 stills, two cloud candidates and one exclusive target with its HD and preview references. Reviewing the old 2,113-frame recording again returned 121 and 259 repeats. The series tool correctly excluded it from new pairs because the comparison evidence was only printed. The new isolated DNS check recorded five frames, including one query and one reply, with aligned clocks and no detected malformed or truncated frames. Drops remain unknown.
+
+### Recorded DL04 reader-order series
+
+**Result.** Four of four [planned pairs](DL04_SERIES.md#bounded-plan) passed offline review. Each reader verified the same 311,713-byte motion original on all four attempts. The independent reader received more repeated KCP PUSH segments and used more relay UDP payload bytes in **every pair**, including both orders. The extra traffic varied from 16,682 to 180,069 bytes per pair. Neither application saw a duplicate file block.
+
+**Conditions.** The operator started each pair separately on `7f85cb186b5a` with automatic private capture and reviewed it before any further access. All four runs used one DL04 in photo mode, the same card and the same wide historical window. The revision and private target matched across runs. Each first reader logged in. After the first verified read and local closure, the tool waited 300 seconds before the second reader reused authorization. Both readers refreshed device selection and directory results and opened separate bindings. The intervals between pairs varied.
+
+In the tables numbered by pair, cells show **first / second** in execution order. The gap runs from session exit to the next relay start, including the second account and directory checks. Session durations exclude the scheduled pause. Each original call includes verification.
+
+| Pair | First reader | PCAP frames | Gap, ms | Original, ms | Relay to local close, ms | Account to local close, ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | SDK | 1,989 | 300,968 | 1,403 / 1,284 | 8,027 / 7,904 | 8,923 / 8,586 |
+| 2 | Independent | 1,826 | 300,908 | 1,407 / 1,127 | 8,110 / 7,964 | 10,940 / 8,613 |
+| 3 | Independent | 2,162 | 300,900 | 1,279 / 1,244 | 7,720 / 7,911 | 8,830 / 8,617 |
+| 4 | SDK | 1,820 | 302,581 | 1,154 / 1,186 | 8,085 / 7,791 | 9,768 / 10,144 |
+
+**Read checks.** All lists had 265 entries on three pages with no duplicates. The two readers agreed within each pair. The 264 selected entries included 140 motion and 116 network stills matching the card index. The eight other entries showed status differences against the card. Their meaning remains open. All eight transfers delivered 260 blocks each. Both readers matched the HD card copy and one another on recording identity, capture second, native name, size, dimensions, MD5, SHA-256 and exact bytes.
+
+**Attempts and timeouts.** Each session sent one wake and five binding requests. No session needed a replacement or a second transfer. Wake acknowledgement took 16–35 ms and binding took 4,106–4,124 ms. All first choices matched the private relay reference. The first valid directory reply took 19–23 ms and the third agreeing one took 168–189 ms. Directory queries sent 48 datagrams (2,880 bytes) and received 45 (6,840 bytes). Every received reply agreed. No DNS timeout or rejected reply was reported.
+
+Two independent-reader sessions waited for missing directory replies. In pair 2 the reader went first and collected five replies in 2,002 ms. In pair 4 it went second and collected four in 2,004 ms. All other sessions received six replies in 279–377 ms. The shared discovery code retained the full collection window and majority checks. In pair 4 the independent session finished 294 ms sooner from relay access but took 376 ms longer from account access. The directory wait makes a ranking by total time misleading.
+
+#### Relay traffic and repeated data
+
+All four automatic recordings passed live and offline checks with 7,797 frames in total. Directory and relay UDP packet and byte counts reconciled per attempt and direction. No truncation, malformed frames, invalid relay batches or conflicting PUSH payloads were detected. The recorder supplied no drop count. The relay sockets sent 3,695 datagrams (178,152 bytes) and received 3,636 (4,360,041 bytes). The 4,538,193-byte total excludes directory, DNS, HTTPS and network headers.
+
+| Pair | Repeated PUSH segments | Repeat-only bytes | Other relay bytes | Total relay bytes | Total bytes, second − first |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 99 / 191 | 112,487 / 237,518 | 410,700 / 405,436 | 523,187 / 642,954 | +119,767 |
+| 2 | 165 / 32 | 205,296 / 35,150 | 411,888 / 401,965 | 617,184 / 437,115 | −180,069 |
+| 3 | 206 / 160 | 258,500 / 199,350 | 401,834 / 405,209 | 660,334 / 604,559 | −55,775 |
+| 4 | 87 / 102 | 92,497 / 121,501 | 425,592 / 413,270 | 518,089 / 534,771 | +16,682 |
+
+[Repeat-only bytes](DL04_MEASUREMENTS.md#check-repeated-traffic) count inbound UDP payloads made entirely of repeated PUSH segments. Mixed datagrams and all outbound traffic stay in the remainder. The independent reader had 383,331 more repeat-only bytes and 11,038 fewer other bytes. This accounts for the 372,293-byte net difference. Decoded media and the verified JPEG already contribute to the network totals.
+
+| Totals over four reads per reader | Independent | SDK |
+| --- | ---: | ---: |
+| Sent relay UDP bytes | 94,360 | 83,792 |
+| Received relay UDP bytes | 2,360,883 | 1,999,158 |
+| Total relay UDP bytes | 2,455,243 | 2,082,950 |
+| Of those, repeat-only bytes | 822,815 | 439,484 |
+| Repeated inbound KCP PUSH segments | 664 | 378 |
+| Decoded media frames before / after stop | 407 / 23 | 428 / 26 |
+| Decoded media bytes before / after stop | 150,453 / 8,881 | 162,302 / 16,150 |
+
+| Pair | All inbound PUSH | Repeats shaped like file responses | Repeat-only datagrams | Of those, captured after last block | Socket bytes from last block through close | Logout reply bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 483 / 569 | 83 / 182 | 88 / 186 | 10 / 71 | 13,512 / 94,032 | 212 / 212 |
+| 2 | 552 / 412 | 157 / 25 | 161 / 28 | 94 / 0 | 123,808 / 168 | 68 / 68 |
+| 3 | 576 / 540 | 199 / 152 | 202 / 156 | 73 / 56 | 96,512 / 74,232 | 52 / 212 |
+| 4 | 490 / 485 | 61 / 85 | 73 / 96 | 20 / 21 | 26,712 / 28,032 | 212 / 212 |
+
+Of 1,042 repeats, 944 had the shape of one complete file data response in a single PUSH. The capture showed 345 of 990 repeat-only datagrams arriving after the last block mark and none after the logout request mark. Socket processing can occur later than packet arrival. The socket column includes both directions, drain and closure. These observations overlap and cannot identify packet loss or achievable savings.
+
+**Closure.** All eight local sockets closed. Five 212-byte logout responses had zero status and matching conversation, binding and route echoes. The two 68-byte responses had a nonzero status word and a conversation echo. The 52-byte response had zero status without a matching conversation echo. The shorter responses did not establish the binding or route. Remote release remains unconfirmed. Every live pair returned `2` with `close/unconfirmed` on both sessions, `both_match_card_hd=true` and a checked capture. The final offline review returned `0` with four eligible pairs, no exclusions and no mixed inputs.
+
+#### Reader and position differences
+
+Each reader column shows the median and range of four observations. The last two columns use [paired differences with equal weight per order](DL04_SERIES.md#interpret-the-results). They are calculated from the individual pairs before rounding. Negative values mean a lower measurement for the SDK or for the second position, respectively. All 17 contrasts from the VM report matched a separate calculation from the individual measurements. Additional rows use the same arithmetic on the reported milestones.
+
+| Measurement | Independent | SDK | SDK − independent | Second − first |
+| --- | ---: | ---: | ---: | ---: |
+| Account to selection, ms | 441.5 (310–556) | 437 (300–1,029) | +113.5 | −344 |
+| Directory DNS, ms | 138 (4–293) | 10.5 (4–277) | −67.75 | −210.25 |
+| Directory queries, ms | 1,185 (279–2,004) | 355.5 (339–377) | −806.5 | +21.5 |
+| Relay to first media, ms | 4,210.5 (4,202–4,230) | 4,229.5 (4,193–4,252) | +12.75 | −15.75 |
+| First media to settings reply, ms | 1,672.5 (1,526–1,778) | 1,818.5 (1,560–1,953) | +125.25 | +41.25 |
+| List request to validation, ms | 269 (261–272) | 284 (275–364) | +34 | −19 |
+| Metadata, ms | 186 (176–195) | 183 (180–382) | +46.25 | −44.75 |
+| Data request to last block, ms | 911 (800–1,031) | 806.5 (755–871) | −103.5 | −56.5 |
+| Last block through verification, ms | 189.5 (188–190) | 190 (187–191) | +0.25 | −0.25 |
+| Original including verification, ms | 1,281.5 (1,186–1,407) | 1,199 (1,127–1,403) | −57 | −100.5 |
+| Local close phase, ms | 16.5 (15–20) | 17.5 (16–19) | +0.5 | +0.5 |
+| Relay through local close, ms | 7,847.5 (7,720–8,110) | 7,995.5 (7,911–8,085) | +115.5 | −93 |
+| Account through local close, ms | 9,487 (8,586–10,940) | 8,770 (8,613–9,768) | −644.75 | −625.25 |
+| Inbound KCP PUSH segments | 560.5 (485–576) | 486.5 (412–540) | −64.25 | −23.75 |
+| Repeated PUSH segments | 178 (102–206) | 93 (32–160) | −71.5 | −18 |
+| Repeat-only UDP bytes | 221,407 (121,501–258,500) | 102,492 (35,150–199,350) | −95,832.75 | −18,815.25 |
+| Other relay UDP bytes | 408,662 (401,834–413,270) | 407,954.5 (401,965–425,592) | +2,759.5 | −6,033.5 |
+| Relay UDP bytes, both directions | 630,069 (534,771–660,334) | 520,638 (437,115–604,559) | −93,073.25 | −24,848.75 |
+| Socket UDP bytes after last block | 95,272 (28,032–123,808) | 20,112 (168–74,232) | −56,940 | −16,020 |
+
+**Order.** With the independent reader first, the median SDK minus independent difference was −89.5 repeats and −117,922 bytes. With the SDK first it was −53.5 repeats and −68,224.5 bytes. The second session had more traffic in pairs 1 and 4 and less in pairs 2 and 3. A consistent penalty for going second does not explain this series. The [older pair](#recorded-dl04-original-comparison) showed the opposite reader difference on another revision and stays separate.
+
+**Timing.** Fresh account access took 538–1,029 ms against 300–345 ms with reuse. Directory DNS took 16–293 ms first and 4–5 ms second. The SDK original call included 464–557 µs of temporary file handling. The SDK call was shorter in three pairs, while the independent reader had the shorter relay session in three pairs. First media and settings, list validation, transfer and verification contribute differently to those intervals. Use common milestones and avoid adding overlapping durations.
+
+**SIM and battery.** The operator had a daily carrier total covering both test and unrelated traffic. There was no separate test interval, known reporting delay or comparable idle measurement. No part of the total can be attributed to this series or either reader. Battery and signal snapshots were unchanged and may be stale. Host traffic cannot establish billed SIM usage or energy consumption.
+
+**Limits and decision.** One camera, one historical target and two pairs per order give a bounded repeatability check. Login reuse remains tied to position. DNS caching, network conditions, camera state and time can still influence the results. The cause of repeated traffic and long-term reliability remain open. Keep the existing timeouts, acknowledgements, drains and file validation. The service and SDK dependency remain unchanged.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

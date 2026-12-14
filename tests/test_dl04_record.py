@@ -15,7 +15,8 @@ from unittest.mock import Mock, patch
 
 from tools import dl04_pcap as pcap
 from tools import dl04_record as record
-from ucon_trailcam_smtp.camera import CameraError
+from tools import dl04_repeats as repeats
+from ucon_trailcam_smtp.camera import CameraError, _p4p
 
 HEADER = struct.pack('<IHHIIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1)
 SECRET = b'private-test-data'
@@ -38,6 +39,11 @@ def entry(data, extra=0, stamp=None):
 
 def pair(port):
     return entry(frame(port)) + entry(frame(port, True))
+
+
+def segment(sequence=1, payload=SECRET, *, clock=0, conv=31, fragment=0):
+    kind = 81 if payload else 82
+    return struct.pack('<IBBHIIII', conv, kind, fragment, 100, clock, sequence, 0, len(payload)) + payload
 
 
 class RecorderTests(unittest.TestCase):
@@ -94,6 +100,48 @@ class RecorderTests(unittest.TestCase):
         for data in (b'', HEADER[:13], HEADER[:-4] + bytes(4), HEADER + b'\0', HEADER + entry(SECRET)[:-1]):
             with self.subTest(length=len(data)), self.assertRaises((ValueError, struct.error)):
                 list(pcap.packets(BytesIO(data)))
+
+    def test_offline_review_counts_transport_repeats_without_identifiers(self):
+        body = struct.pack('<4I', 0x1000004, 0, 1224, 263) + SECRET.ljust(1224, b'\0')
+        recorder = self.start()
+        self.append(pair(53))
+        for number in (1, 2):
+            recorder.log(event='account', number=number)
+            for tick in range(3):
+                if tick == 1:
+                    recorder.log(event='last_block')
+                if tick == 2:
+                    recorder.log(event='logout')
+                data = _p4p.encode(_p4p.RELAY_DATA, segment(payload=body, clock=tick))
+                self.append(entry(frame(20001, True, data)))
+            udp = {'sent': 0, 'received': 3, 'sent_bytes': 0, 'received_bytes': 3840, 'possibly_truncated': 0}
+            recorder.log(attempt={'measurements': {'number': number, 'relay_udp': udp}})
+        recorder.log(event='finished')
+        record.write_json(self.home, 'result.private.json', {'exit': 2, 'recorder_failed': False})
+        with redirect_stdout(StringIO()) as live:
+            self.assertEqual(record._report(self.home, 0), 2)
+        self.assertNotIn('inbound_kcp', live.getvalue())
+        with redirect_stdout(StringIO()) as offline:
+            self.assertEqual(record.main(['--review', str(self.home)]), 0)
+        self.assertNotIn(SECRET.decode(), offline.getvalue())
+        self.assertEqual(json.loads(offline.getvalue())['inbound_kcp'], [{
+            'pushes': 3, 'repeats': 2, 'changed': 0, 'repeated_263': 2, 'invalid': 0,
+            'repeat_only_datagrams': 2, 'repeat_only_udp_bytes': 2560, 'after_last_block': 2,
+            'after_logout_request': 1,
+        }] * 2)
+
+    def test_repeats_separate_flows_conversations_and_mixed_packets(self):
+        sample = repeats._Attempt()
+        for flow, data in ((b'a', segment()), (b'b', segment()), (b'a', segment(conv=32)),
+                           (b'a', segment(fragment=1)), (b'a', segment(payload=b'different')),
+                           (b'a', segment() + segment(payload=b'')), (b'a', segment() + segment(2)),
+                           (b'a', segment() + b'broken'), (b'a', segment() + segment(conv=45))):
+            sample.observe(0, flow, _p4p.encode(_p4p.RELAY_DATA, data))
+        result = sample.counts
+        self.assertEqual((result.pushes, result.repeats, result.changed, result.invalid), (8, 2, 2, 2))
+        self.assertEqual((result.repeated_263, result.repeat_only_udp_bytes), (0, 0))
+        self.assertIsNone(result.after_last_block)
+        self.assertIsNone(result.after_logout_request)
 
     def test_truncated_packets_and_damaged_final_write_preserve_prefix(self):
         recorder = self.start()

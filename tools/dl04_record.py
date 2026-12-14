@@ -241,7 +241,15 @@ def _report(directory: Path, process_exit: int | None = None) -> int:
     report = pcap.review(directory, save=not offline, recorder_ok=healthy)
     if offline and healthy and any(prior.get(key) != report[key] for key in ('packets', 'captured')):
         report['status'] = 'incomplete'
-    print(json.dumps({'capture': report, 'probe_exit': code}))
+    output = {'capture': report, 'probe_exit': code}
+    if offline and report['status'] == 'checked' and report['attempts_reconciled']:
+        from . import dl04_repeats
+
+        try:
+            output['inbound_kcp'] = dl04_repeats.review(directory)
+        except OverflowError:
+            output['inbound_kcp'] = None
+    print(json.dumps(output))
     if report['status'] != 'checked' or code is None:
         return 1
     return 0 if offline else code

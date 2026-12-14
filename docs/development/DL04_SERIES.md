@@ -8,9 +8,11 @@ Does a difference persist when each reader runs first and second? The [recorded 
 
 Keep this baseline separate. Its private journal recorded attempts but the final image and list comparisons were printed only. The new [offline report](../../tools/dl04_series.py) can show its available measurements. It reports missing checks and leaves the original call duration unknown. Never reconstruct a successful comparison from exit code 2 or the file size.
 
+The [four recorded pairs](TEST_EVIDENCE.md#recorded-dl04-reader-order-series) completed this plan on one revision. Each reader verified the same original four times. The independent reader received more repeats in both positions. The cause remains open.
+
 ## Bounded plan
 
-Start with pair 1 only. After offline review, agree on time, data and remaining pairs with the operator before any further access. The proposed four-pair order gives each reader two first positions and two second positions. The first and last pairs use the same order to reduce sensitivity to a linear trend across pairs.
+Start with pair 1 only. After offline review, agree on time, data and remaining pairs with the operator before any further access. The four-pair order gives each reader two first positions and two second positions. The first and last pairs use the same order to reduce sensitivity to a linear trend across pair numbers.
 
 | Pair | Fresh login | Reused authorization | Condition |
 | --- | --- | --- | --- |

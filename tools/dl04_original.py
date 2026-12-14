@@ -1,4 +1,4 @@
-"""Step 6. Compare one DL04 motion original with a private card copy in two sessions."""
+"""Compare one DL04 motion original with a private card copy in either reader order."""
 import argparse
 import asyncio
 import hashlib
@@ -111,21 +111,33 @@ class OriginalProbe(InventoryProbe):
         self.chosen = chosen
         self.expected_original = chosen.card.filename
 
+    def private_target(self) -> str:
+        """Group identical inputs locally without putting their values in the report."""
+        span, photo = self.span, self.chosen.card
+        fields = [self.uid, self.reference, span.begin, span.end, sorted(span.card_padded or ()),
+                  self.chosen.capture, sorted(self.chosen.others), photo.recording.key,
+                  photo.filename, photo.sha256]
+        return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
     async def photo(self, name: str, reader: type[DL04Reader],
                     first: Snapshot | None = None) -> tuple[Snapshot, Original] | None:
         self.reader_type = reader
         snapshot = None
         image = None
         verified_ms = None
+        lists = None
         chosen, span = self.chosen, self.span
 
         def read(session: ReadSession) -> None:
-            nonlocal snapshot, image, verified_ms
+            nonlocal snapshot, image, verified_ms, lists
             assert self.current is not None
             rows = session.list_events(span.begin, span.end)
             self.current.meter.start('list_validated')
             snapshot = Snapshot(self.current.inventory, rows)
-            if snapshot.card_agrees(span) is not True or (first and not compare(first, snapshot)['equal']):
+            if first is not None:
+                # Keep native_only and reference_only tied to the reader, even with SDK first.
+                lists = compare(snapshot, first) if name == 'native' else compare(first, snapshot)
+            if snapshot.card_agrees(span) is not True or (lists and not lists['equal']):
                 raise CameraError(Stage.LIST, Reason.IDENTITY)
             if match_photo(span.begin, span.end, rows, chosen.capture, chosen.others) != chosen.card.recording:
                 raise CameraError(Stage.MATCH, Reason.IDENTITY)
@@ -144,11 +156,13 @@ class OriginalProbe(InventoryProbe):
             self.current = None
         if snapshot is not None:
             report['inventory'] = snapshot.counts(span)
-            if first is not None:
-                report['lists'] = compare(first, snapshot)
+            if lists is not None:
+                report['lists'] = lists
         if image is not None:
             report['original_ms'] = verified_ms
             report['against_card_hd'] = agreement(chosen.card, image)
+        record.event('original_checked', name, self.number, original_ms=verified_ms,
+                     inventory=report.get('inventory'), lists=lists, against_card_hd=report.get('against_card_hd'))
         print(json.dumps(report), flush=True)
         if (not attempt.can_reconnect or snapshot is None or image is None
                 or (first is None and not report['against_card_hd']['equal'])):
@@ -156,20 +170,26 @@ class OriginalProbe(InventoryProbe):
         return snapshot, image
 
 
-async def run(probe: OriginalProbe, reference: type[DL04Reader]) -> int:
-    print('1. Independent reader. Checking the list, then requesting one PIR original.', flush=True)
-    native = await probe.photo('native', DL04Reader)
-    if native is None:
-        print('Stopped before the SDK session. No retry or substitute photo.')
+async def run(probe: OriginalProbe, reference: type[DL04Reader], first: str = 'native') -> int:
+    readers: dict[str, type[DL04Reader]] = {'native': DL04Reader, 'sdk': reference}
+    second = 'native' if first == 'sdk' else 'sdk'
+    record.event('pair_plan', first, target=probe.private_target())
+    print(f'1. {first} reader. Checking the list, then requesting one PIR original.', flush=True)
+    left = await probe.photo(first, readers[first])
+    if left is None:
+        print(f'Stopped before the {second} session. No retry or substitute photo.')
         return 1
+    record.check()
     await wait_for_reference(300)
-    print('3. SDK reader. Checking the list and the same original.', flush=True)
-    sdk = await probe.photo('sdk', reference, native[0])
-    if sdk is None:
-        print('Reference or card check failed. No retry or substitute photo.')
+    record.check()
+    print(f'3. {second} reader. Checking the list and the same original.', flush=True)
+    right = await probe.photo(second, readers[second], left[0])
+    if right is None:
+        print('Second reader or card check failed. No retry or substitute photo.')
         return 1
-    result = agreement(native[1], sdk[1])
-    both_match = result['equal'] and agreement(probe.chosen.card, sdk[1])['equal']
+    result = agreement(left[1], right[1])
+    both_match = result['equal'] and agreement(probe.chosen.card, right[1])['equal']
+    record.event('pair_checked', comparison=result, both_match_card_hd=both_match)
     print(json.dumps({'comparison': result, 'both_match_card_hd': both_match, 'relay_release': 'unconfirmed'}))
     return 2 if both_match else 1
 
@@ -181,6 +201,8 @@ def main(argv=None) -> int:
     parser.add_argument('--sd-copy', type=Path, required=True)
     parser.add_argument('--zone', required=True, help='Camera wall clock zone, e.g. Europe/Berlin.')
     parser.add_argument('--page-check', action='store_true', help='Reuse the wider step 5 list interval.')
+    parser.add_argument('--first', choices=('native', 'sdk'), default='native',
+                        help='Reader with a fresh login. The other reader follows after 300 s.')
     parser.add_argument('--live', action='store_true', help='Ask for confirmation before login.')
     args = parser.parse_args(argv)
     if args.live and args.secrets_file is None:
@@ -201,7 +223,7 @@ def main(argv=None) -> int:
         probe = None
         if args.secrets_file is not None:
             probe = OriginalProbe(read_secret_values({}, path=args.secrets_file), chosen)
-        print(json.dumps({'preflight': 'ok', 'network': False, 'page_check': args.page_check,
+        print(json.dumps({'preflight': 'ok', 'network': False, 'page_check': args.page_check, 'first': args.first,
                           'account_file_checked': probe is not None,
                           'cloud_samples': len(chosen.span.samples), 'card_stills': len(chosen.span.card or ()),
                           'exclusive_motion_match': True, 'card_hd_and_preview_checked': True}))
@@ -211,7 +233,7 @@ def main(argv=None) -> int:
         print('Keep the card installed, camera on and scene clear. No walk or phone needed.')
         print('Close Ucon and UBox on every device. Pause all account workers, jobs and scripts.')
         print('Keep them paused until exit. A login can invalidate another device.')
-        print('Two read-only sessions 300 s apart. Each wake can create a photo and use data.')
+        print(f'Two read-only sessions 300 s apart, {args.first} first. Each wake can create a photo and use data.')
         print('The SDK writes a private temporary file. No settings change, queue or mail.')
         if input('Type START to proceed, or press Enter to cancel. ').strip() != 'START':
             print('Cancelled before login.')
@@ -223,7 +245,7 @@ def main(argv=None) -> int:
             raise ValueError
         assert probe is not None
         stage = 'live'
-        return asyncio.run(run(probe, ReferenceReader))
+        return asyncio.run(run(probe, ReferenceReader, args.first))
     except (KeyboardInterrupt, EOFError):
         print('Stopped. No automatic retry.')
     except Exception:  # noqa: BLE001 - conceal private paths, identifiers, SDK messages and media

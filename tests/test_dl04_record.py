@@ -333,7 +333,9 @@ class RecorderTests(unittest.TestCase):
         base = ['--live', '--secrets-file', 'absent']
         for module, extra in ((dl04_session, []), (dl04_session, ['--directory-only']),
                               (dl04_field, []), (dl04_inventory, ['--field-run', 'absent']),
-                              (dl04_original, ['--field-run', 'absent', '--sd-copy', 'absent', '--zone', 'UTC'])):
+                              (dl04_original, ['--field-run', 'absent', '--sd-copy', 'absent', '--zone', 'UTC']),
+                              (dl04_original, ['--field-run', 'absent', '--sd-copy', 'absent', '--zone', 'UTC',
+                                               '--page-check', '--first', 'sdk'])):
             with self.subTest(module=module), patch.object(record, 'launch', return_value=7) as launch:
                 self.assertEqual(module.main(base + extra), 7)
                 launch.assert_called_once_with(module.__name__.split('.')[-1], base + extra)

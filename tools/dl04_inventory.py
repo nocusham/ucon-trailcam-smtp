@@ -238,7 +238,7 @@ class InventoryProbe(SessionProbe):
 async def wait_for_reference(idle: int) -> None:
     print('2. Local socket closed. Keep all other account clients paused.', flush=True)
     while idle > 0:
-        print(f'Waiting {idle} s before a fresh reference session.', flush=True)
+        print(f'Waiting {idle} s before the second session.', flush=True)
         delay = min(idle, 60)
         await asyncio.sleep(delay)
         idle -= delay

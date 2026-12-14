@@ -9,10 +9,11 @@ python -m tools.dl04_session --help
 python -m tools.dl04_field --help
 python -m tools.dl04_inventory --help
 python -m tools.dl04_original --help
+python -m tools.dl04_record --help
 python -m tools.smtp_probe --help
 ```
 
-**Before any camera or cloud network test**, verify [private packet capture](../docs/INTERNAL_CAMERA_LIBRARY.md#required-private-captures). The current commands do not start a recorder. Keep successful and failed runs outside the checkout. Never attach raw traffic to an issue or pull request.
+**Before live DL04 tests**, follow the [capture setup and DNS check](../docs/development/DL04_MEASUREMENTS.md). All four `dl04_*` probes with `--live` automatically start an isolated recorder. For other network tests arrange [private capture](../docs/INTERNAL_CAMERA_LIBRARY.md#required-private-captures) separately. Keep successful and failed runs outside the checkout. Never attach raw traffic to an issue or pull request.
 
 Start the [guided DL04 field check](../docs/development/DL04_READ_SESSION.md) with `python -m tools.dl04_field --rehearse` for simulated walks and reconnects. A live run requires an exclusive account window and explicit private file. Only after that process exits may the operator open the app with `--app-after`. That timer, `--app-only`, `--capture` and `--card` are offline on the computer. Power down the camera before card removal. Keep all evidence outside the checkout.
 

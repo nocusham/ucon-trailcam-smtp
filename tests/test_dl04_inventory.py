@@ -84,6 +84,7 @@ class InventoryFixture:
                                     {'label': 'relay_2', 'start': T + 2, 'end': T + 9}],
                         'photos': [{'alias': 1, 'stamp': T, 'conflict': False}]}
         self.options = ['--secrets-file', str(self.file), '--field-run', str(self.run_dir)]
+        self.capture = self.enterContext(patch('tools.dl04_record._ACTIVE'))
         self.clock = Clock()
         self.requests = []
         self.sleeps = []
@@ -100,7 +101,7 @@ class InventoryFixture:
         self.enterContext(patch.object(tool.asyncio, 'sleep', self.sleep))
         self.enterContext(patch.object(tool, 'time', return_value=T + 86400 * 400))
 
-    async def directory(self, uid, report, *, reference):
+    async def directory(self, uid, report, *, reference, meter=None):
         self.assertEqual(uid, UID)
         self.directories += 1
         return (ADDRESS,)

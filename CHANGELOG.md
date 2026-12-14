@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Automatic private PCAP recording and comparable measurements](docs/development/DL04_MEASUREMENTS.md) for all four live DL04 checkout probes. Test runs require Linux, `pasta` and a separate test dependency. The installed worker starts no recorder.
 - A [DL04 motion-original comparison](docs/development/DL04_ORIGINAL.md) for private testing. The [hardware run](docs/development/TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) verified one PIR original against the independent card copy and the SDK download in a separate session. The wide list narrowed eight other index differences to the status byte. The installed service is unchanged.
 - A [DL04 SD-list comparison](docs/development/DL04_SD_INVENTORY.md) for private testing. The independent reader and the checkout SDK adapter handled a total reported only on the final page. The [paired DL04 run](docs/development/TEST_EVIDENCE.md#dl04-paired-sd-inventory-2026-12-13) confirmed reader agreement on all three pages and card agreement on all selected stills. The tool now reports aggregate field differences for other keys. Service downloads are unchanged.
 - [Automatic relay selection](docs/development/DL04_READ_SESSION.md#relay-selection) for the DL04 checkout tools. The default configuration needs only the account, password and camera UID. A diagnostic mode compares an existing private reference before each wake. Native logout now carries the complete session binding. [Offline verification](docs/development/TEST_EVIDENCE.md#dl04-relay-discovery-and-close-correlation-2026-12-13)

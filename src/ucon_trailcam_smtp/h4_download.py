@@ -2,8 +2,9 @@
 import hashlib
 import re
 import struct
-import time
+from contextlib import nullcontext
 from pathlib import Path
+
 from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES as MAX_SIZE
 from ucon_trailcam_smtp.sdk_sdcard import build_download_sd_file
 
@@ -123,7 +124,7 @@ def native_photo_filename(body):
 
 def download_photo(session, event, file_type, destination, *,
                    reference_size=None, reference_sha256=None, preserve_filename=False,
-                   require_native_filename=False):
+                   require_native_filename=False, output_io=None):
     if require_native_filename and (not preserve_filename or file_type != 3):
         raise ValueError('Native filename requirement applies to originals only')
     if (reference_size is None) != (reference_sha256 is None):
@@ -199,9 +200,10 @@ def download_photo(session, event, file_type, destination, *,
             notes.append('Reference SHA256 mismatch; no file saved.')
         check_reference(data, reference_sha256)
         notes.append('Reference SHA256: exact match')
-    destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open('xb') as f:
-        f.write(data)
+    with output_io if output_io is not None else nullcontext():
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open('xb') as f:
+            f.write(data)
     notes.append(f'JPEG saved locally: {destination}')
     return destination

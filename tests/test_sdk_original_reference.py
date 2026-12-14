@@ -115,7 +115,9 @@ class PairedOriginalTests(InventoryFixture, unittest.TestCase):
         self.assertEqual(pre['cloud_samples'], 2)
         service.assert_called_once()
         self.assertEqual(service.call_args.args[1:3], (RECORD, 3))
-        self.assertEqual(service.call_args.kwargs, {'preserve_filename': True, 'require_native_filename': True})
+        options = dict(service.call_args.kwargs)
+        self.assertIsNotNone(options.pop('output_io'))
+        self.assertEqual(options, {'preserve_filename': True, 'require_native_filename': True})
         self.assertFalse(service.call_args.args[3].parent.exists())
         self.assertEqual(first['reader'], 'native')
         self.assertEqual(second['reader'], 'sdk')
@@ -157,6 +159,53 @@ class PairedOriginalTests(InventoryFixture, unittest.TestCase):
         })
         self.assertTrue(second['attempt']['session']['listing']['total_adapter'])
         self.assertEqual(self.first.controls, self.second.controls)
+
+    def test_common_milestones_and_reconciled_socket_counts(self):
+        for peer in self.first, self.second:
+            peer.stop_reply = [self.first.before[0] + self.first.before[1]]
+            peer.files.insert(0, peer.files[0])
+        _, first, second, _ = self.invoke_photo()
+        for number, (report, peer) in enumerate(((first, self.first), (second, self.second)), 1):
+            attempt = report['attempt']
+            stats = attempt['measurements']
+            self.assertEqual(stats['number'], number)
+            self.assertEqual(stats['reader'], report['reader'])
+            self.assertEqual(stats['verified_bytes'], len(HD))
+            self.assertEqual(stats['blocks'], (len(HD) + 1199) // 1200)
+            self.assertEqual(stats['repeats'], 1)
+            self.assertEqual(stats['before_stop'], {'frames': 1, 'payload_bytes': 24})
+            self.assertEqual(stats['after_stop'], stats['before_stop'])
+            marks = stats['at_ms']
+            keys = ('account', 'login' if number == 1 else 'reuse', 'devices', 'selected',
+                    'directory_end', 'relay', 'wake', 'wake_ack', 'binding', 'bound', 'first_media',
+                    'settings', 'settings_reply', 'stop_live', 'list_request', 'list_validated',
+                    'metadata_request', 'metadata_reply', 'data_request', 'last_block', 'verified',
+                    'close', 'logout', 'logout_reply', 'local_closed', 'end')
+            times = [marks[name] for name in keys]
+            self.assertEqual(times, sorted(times))
+            self.assertLess(marks['end'], 300_000)
+            total = stats['relay_udp']
+            self.assertEqual(total['sent'], len(peer.sent))
+            self.assertEqual(total['sent_bytes'], sum(map(len, peer.sent)))
+            self.assertEqual(total['sent_bytes'], attempt['session']['udp_sent_bytes'])
+            self.assertEqual(total['received_bytes'], attempt['session']['udp_received_bytes'])
+            for key, value in total.items():
+                self.assertEqual(value, sum(phase[key] for phase in stats['by_phase'].values()))
+        self.assertIsNone(first['attempt']['measurements']['temporary_io_us'])
+        self.assertIsNotNone(second['attempt']['measurements']['temporary_io_us'])
+
+    def test_capture_failure_after_transfer_stops_before_next_login(self):
+        def monitor(**fields):
+            if fields.get('event') == 'last_block':
+                self.capture.healthy.return_value = False
+
+        self.capture.log.side_effect = monitor
+        _, first = self.invoke_photo(expected=1)
+        self.assertEqual(first['attempt']['error_reason'], 'failed')
+        self.assertTrue(first['attempt']['session']['local_closed'])
+        self.assertEqual(len(self.first.sent_for(0x00241207)), 1)
+        self.assertFalse(self.second.contacts)
+        self.assertFalse(self.sleeps)
 
     def test_motion_status_change_stops_before_metadata_and_second_wake(self):
         self.first.pages = [page(1, (STAMP, 65535, 4, 0))]

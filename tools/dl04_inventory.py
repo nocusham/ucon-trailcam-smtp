@@ -17,6 +17,7 @@ from ucon_trailcam_smtp.camera.dl04_sd import RecordKeys, query_bounds
 from ucon_trailcam_smtp.event_match import match_events
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 
+from . import dl04_record as record
 from .dl04_card import index_records
 from .dl04_field import read_run
 from .dl04_session import Attempt, SessionProbe
@@ -187,9 +188,8 @@ def attempt_report(name: str, attempt: Attempt) -> dict:
         elif name == 'sdk':
             listing['total_adapter'] = True
     if name == 'sdk' and details['session']:
-        # The SDK owns the post-binding receive loop. Do not compare partial counters.
-        for key in ('list_acked', 'settings_acked', 'kcp_datagrams', 'rejected_kcp',
-                    'udp_sent_bytes', 'udp_received_bytes', 'oversized_datagrams'):
+        # The SDK owns the KCP loop. Both paths use the same measured UDP socket.
+        for key in ('list_acked', 'settings_acked', 'kcp_datagrams', 'rejected_kcp'):
             details['session'].pop(key, None)
     return report
 
@@ -219,10 +219,11 @@ class InventoryProbe(SessionProbe):
             nonlocal snapshot
             assert self.current is not None
             rows = session.list_events(self.span.begin, self.span.end)
+            self.current.meter.start('list_validated')
             snapshot = Snapshot(self.current.inventory, rows)
 
         try:
-            attempt = await self.once(read=read)
+            attempt = await self.once(read=read, name=name)
         finally:
             self.current = None
         report = attempt_report(name, attempt)
@@ -283,6 +284,8 @@ def main(argv=None) -> int:
         parser.error('Use --zone only and always with --day.')
     if args.page_check and not (args.sd_copy and args.field_run):
         parser.error('--page-check requires --sd-copy and --field-run.')
+    if args.live and not record.isolated():
+        return record.launch('dl04_inventory', argv)
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:

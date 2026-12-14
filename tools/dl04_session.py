@@ -21,13 +21,19 @@ from ucon_trailcam_smtp.camera.dl04_discovery import (
     discover_relays,
     relay_address,
 )
+from ucon_trailcam_smtp.camera.dl04_metrics import Measurements, Meter
 from ucon_trailcam_smtp.camera.dl04_relay import DL04Reader, SessionEvidence
 from ucon_trailcam_smtp.camera.ucon import UconAccount
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 
+from . import dl04_record as record
+
 
 @dataclass
 class Attempt:
+    measurements: Measurements | None = None
+    battery: int | None = None
+    signal: int | None = None
     session: SessionEvidence | None = None
     directory: DirectoryEvidence | None = None
     idle_ms: int | None = None
@@ -57,13 +63,25 @@ class SessionProbe:
         self.compare_relays = compare_relays
         self._targets: tuple[str, ...] = ()
         self.account = UconAccount(values, reader_factory=self._factory)
+        self.account.observe = self._account_event
+        self.number = 0
+        self.meter: Meter | None = None
         self.previous_end: float | None = None
         self.attempt = Attempt()
+
+    def _account_event(self, event: str) -> None:
+        if self.meter is None:
+            record.event(event)
+        else:
+            self.meter.mark(event)
+        record.check()
 
     def _factory(self, selected: str, password: str) -> DL04Reader:
         if selected != self.uid or not self._targets:
             raise CameraError(Stage.OPEN, Reason.IDENTITY)
         reader = self._reader(selected, password)
+        assert self.meter is not None
+        reader.meter = self.meter
         self.attempt.session = reader.evidence
         return reader
 
@@ -71,15 +89,25 @@ class SessionProbe:
         return DL04Reader(selected, password, relay=self._targets[0], alternatives=self._targets[1:])
 
     async def once(self, *, directory_only: bool = False,
-                   read: Callable[[ReadSession], None] | None = None) -> Attempt:
-        attempt = self.attempt = Attempt()
+                   read: Callable[[ReadSession], None] | None = None, name: str = 'native') -> Attempt:
+        self.number += 1
+        meter = self.meter = Meter(name, self.number, clock=monotonic, guard=record.check,
+                                   notify=lambda label: record.event(label, name, self.number))
+        attempt = self.attempt = Attempt(measurements=meter.data)
         start = None
         try:
+            meter.mark('account')
+            meter.check()
             device = select_device(await discover(self.account), uid=self.uid)
+            meter.mark('selected')
+            attempt.battery, attempt.signal = self.account.readings(self.uid)
             targets: tuple[str, ...] = ()
             if self.reference is None or self.compare_relays or directory_only:
                 attempt.directory = DirectoryEvidence()
-                targets = await discover_relays(device.uid, attempt.directory, reference=self.reference)
+                meter.check()
+                targets = await discover_relays(device.uid, attempt.directory, reference=self.reference, meter=meter)
+                meter.mark('directory_end')
+                meter.check()
                 if not targets:
                     raise CameraError(Stage.OPEN, Reason.UNAVAILABLE)
                 if directory_only:
@@ -88,6 +116,8 @@ class SessionProbe:
                     raise CameraError(Stage.OPEN, Reason.IDENTITY)
             # A reference always constrains delivery, even in comparison mode.
             self._targets = (self.reference,) if self.reference is not None else targets
+            meter.mark('relay')
+            meter.check()
             start = monotonic()
             if self.previous_end is not None:
                 attempt.idle_ms = round((start - self.previous_end) * 1000)
@@ -100,9 +130,12 @@ class SessionProbe:
             attempt.error_reason = error.reason
         finally:
             self._targets = ()
-        if start is not None:
-            self.previous_end = monotonic()
-            attempt.elapsed_ms = round((self.previous_end - start) * 1000)
+            self.meter = None
+            if start is not None:
+                self.previous_end = monotonic()
+                attempt.elapsed_ms = round((self.previous_end - start) * 1000)
+            meter.mark('end')
+            record.attempt(asdict(attempt))
         return attempt
 
 
@@ -144,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('--reconnect-after requires --live and a positive number of seconds')
     if args.directory_only and (not args.live or args.reconnect_after is not None):
         parser.error('--directory-only requires --live and excludes --reconnect-after')
+    if args.live and not record.isolated():
+        return record.launch('dl04_session', argv)
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:

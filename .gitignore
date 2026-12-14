@@ -9,6 +9,10 @@ config.local.*
 *.db
 *.log
 *.pcap*
+dl04-packets-*/
+dl04-loopback-*/
+*.private.json
+*.private.jsonl
 media/
 data/
 build/

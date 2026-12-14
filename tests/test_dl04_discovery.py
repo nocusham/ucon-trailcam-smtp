@@ -75,6 +75,25 @@ class DirectoryTests(unittest.IsolatedAsyncioTestCase):
         for value in (UID, *MASTERS, *RELAYS):
             self.assertNotIn(value, str(asdict(self.report)))
 
+    async def test_directory_timing_retains_full_wait_and_only_final_majority(self):
+        # The earliest reply is a different ordering. The last peer times out.
+        self.recv.side_effect = [reply(tuple(reversed(RELAYS))), reply(), reply(), reply(), reply(), TimeoutError()]
+        ticks = [1, 1.1, 1.1, 1.2, 1.25, 1.3, 1.35, 1.4, 3.1, 3.1, 3.1]
+        with patch.object(directory, 'monotonic', side_effect=ticks):
+            self.assertEqual(await directory.discover_relays(UID, self.report), RELAYS)
+        stats = self.report
+        self.assertEqual((stats.first_valid_ms, stats.third_agreeing_ms, stats.queries_ms), (100, 250, 2000))
+        self.assertEqual((stats.dns_ms, stats.query_timeouts, stats.elapsed_ms), (100, 1, 2100))
+        self.assertEqual((stats.udp.sent, stats.udp.received), (6, 5))
+        self.assertEqual((stats.udp.sent_bytes, stats.udp.received_bytes), (360, 760))
+
+    async def test_directory_no_replies_and_truncated_datagrams(self):
+        self.recv.return_value = bytes(153)
+        self.assertFalse(await directory.discover_relays(UID, self.report))
+        self.assertEqual(self.report.udp.possibly_truncated, 24)
+        self.assertIsNone(self.report.third_agreeing_ms)
+        self.assertIsNone(self.report.first_valid_ms)
+
     async def test_unreviewed_dns_changes_never_receive_a_uid(self):
         self.dns.side_effect = lambda *a, **k: self.addresses('m1', None)
         self.assertEqual(await directory.discover_relays(UID, self.report), ())

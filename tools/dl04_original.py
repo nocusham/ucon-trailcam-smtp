@@ -24,6 +24,7 @@ from ucon_trailcam_smtp.camera.dl04_relay import DL04Reader
 from ucon_trailcam_smtp.cloud_image import validate_original
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 
+from . import dl04_record as record
 from .dl04_card import index_entries, indexed_photos
 from .dl04_evidence import window_for
 from .dl04_field import read_run
@@ -122,6 +123,7 @@ class OriginalProbe(InventoryProbe):
             nonlocal snapshot, image, verified_ms
             assert self.current is not None
             rows = session.list_events(span.begin, span.end)
+            self.current.meter.start('list_validated')
             snapshot = Snapshot(self.current.inventory, rows)
             if snapshot.card_agrees(span) is not True or (first and not compare(first, snapshot)['equal']):
                 raise CameraError(Stage.LIST, Reason.IDENTITY)
@@ -130,9 +132,11 @@ class OriginalProbe(InventoryProbe):
             start = monotonic()
             image = session.dl04_original(chosen.capture, other_captures=chosen.others)
             verified_ms = round((monotonic() - start) * 1000)
+            self.current.meter.data.verified_bytes = image.size
+            self.current.meter.start('verified')
 
         try:
-            attempt = await self.once(read=read)
+            attempt = await self.once(read=read, name=name)
             report = attempt_report(name, attempt)
             if reader is DL04Reader and self.current:
                 report['download'] = asdict(self.current.download)
@@ -181,6 +185,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.live and args.secrets_file is None:
         parser.error('--live requires --secrets-file.')
+    if args.live and not record.isolated():
+        return record.launch('dl04_original', argv)
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     stage = 'field'

@@ -60,6 +60,7 @@ class RecorderTests(unittest.TestCase):
 
     def test_round_trip_payload_order_ranges_and_no_shared_secrets(self):
         recorder = self.start()
+        recorder.log(event='account', number=1)
         self.append(pair(53))
         recorder.confirm_dns()
         recorder.log(event='login')
@@ -68,15 +69,16 @@ class RecorderTests(unittest.TestCase):
         self.append(pair(20001))
         count = dict.fromkeys(('sent', 'received'), 1)
         count.update(sent_bytes=len(SECRET), received_bytes=len(SECRET), possibly_truncated=0)
-        recorder.log(attempt={'directory': {'udp': count}, 'measurements': {'relay_udp': count}})
+        recorder.log(attempt={'directory': {'udp': count}, 'measurements': {'number': 1, 'relay_udp': count}})
         recorder.log(event='finished')
+        record.write_json(self.home, 'result.private.json', {'exit': 2, 'recorder_failed': False})
         result = pcap.review(self.home, save=True)
         self.assertEqual(result['status'], 'checked')
         self.assertEqual(result['packets'], 8)
         self.assertIsNone(result['dropped'])
         self.assertEqual(set(result['captured_minus_socket']['relay'].values()), {0})
         index = json.loads((self.home / 'ranges.private.json').read_text())
-        self.assertEqual(index['events'][2]['packet_range'], [7, 8])
+        self.assertEqual(index['events'][3]['packet_range'], [7, 8])
         with self.raw.open('rb') as stream:
             data = [packet for _, packet, _ in pcap.packets(stream)]
         self.assertEqual(data, [frame(p, incoming) for p in (53, 443, 10240, 20001)
@@ -112,14 +114,69 @@ class RecorderTests(unittest.TestCase):
 
     def test_missing_socket_packets_prevent_complete_result(self):
         recorder = self.start()
+        recorder.log(event='account', number=1)
         self.append(pair(53))
-        recorder.log(attempt={'measurements': {'relay_udp': {
+        recorder.log(attempt={'measurements': {'number': 1, 'relay_udp': {
             'sent': 1, 'sent_bytes': 3, 'received': 0, 'received_bytes': 0, 'possibly_truncated': 0,
         }}})
         recorder.log(event='finished')
         summary = pcap.review(self.home)
         self.assertEqual(summary['status'], 'incomplete')
         self.assertEqual(summary['captured_minus_socket']['relay']['sent_bytes'], -3)
+
+    def test_equal_totals_cannot_mask_missing_traffic_in_first_attempt(self):
+        recorder = self.start()
+        self.append(pair(53))
+        count = {'sent': 1, 'received': 1, 'sent_bytes': len(SECRET), 'received_bytes': len(SECRET), 'possibly_truncated': 0}
+        for number in (1, 2):
+            recorder.log(event='account', number=number)
+            if number == 2:
+                self.append(pair(20001) * 2)
+            recorder.log(attempt={'measurements': {'number': number, 'relay_udp': count}})
+        recorder.log(event='finished')
+        result = pcap.review(self.home)
+        self.assertEqual(set(result['captured_minus_socket']['relay'].values()), {0})
+        self.assertFalse(result['attempts_reconciled'])
+        self.assertEqual(result['status'], 'incomplete')
+
+    def test_offline_review_cannot_upgrade_an_aborted_run(self):
+        recorder = self.start()
+        self.append(pair(53))
+        recorder.log(event='finished')
+        path = self.home / 'capture-summary.json'
+        with redirect_stdout(StringIO()):
+            self.assertEqual(record._report(self.home, 0), 1)  # missing child result
+            self.assertEqual(json.loads(path.read_text())['packets'], 2)
+            for failed, status in ((True, 0), (False, 9)):
+                record.write_json(self.home, 'result.private.json', {'exit': 2, 'recorder_failed': failed})
+                self.assertEqual(record._report(self.home, status), 1)
+                before = path.read_bytes()
+                self.assertEqual(record.main(['--review', str(self.home)]), 1)
+                self.assertEqual(path.read_bytes(), before)
+            path.unlink()
+            self.assertEqual(record.main(['--review', str(self.home)]), 1)
+            self.assertFalse(path.exists())
+
+    def test_corrupt_json_line_keeps_readable_prefix(self):
+        recorder = self.start()
+        self.append(pair(53))
+        recorder.log(event='finished')
+        recorder.logfile.write(b'{invalid}\n')
+        result = pcap.review(self.home)
+        self.assertFalse(result['readable'])
+        self.assertEqual((result['status'], result['packets']), ('incomplete', 2))
+
+    def test_removing_a_whole_packet_after_exit_invalidates_review(self):
+        recorder = self.start()
+        self.append(pair(53))
+        end = self.raw.stat().st_size
+        self.append(entry(frame(53, True)))
+        recorder.log(event='finished')
+        record.write_json(self.home, 'result.private.json', {'exit': 0, 'recorder_failed': False})
+        with redirect_stdout(StringIO()):
+            self.assertEqual(record._report(self.home, 0), 0)
+            os.truncate(self.raw, end)
+            self.assertEqual(record.main(['--review', str(self.home)]), 1)
 
     def test_unfinished_or_incomplete_timeline_is_not_clean(self):
         recorder = self.start()
@@ -223,6 +280,16 @@ class RecorderTests(unittest.TestCase):
             self.assertEqual(record.launch('check_dns', []), 1)
             command.assert_not_called()
 
+    def test_live_commands_always_go_through_capture_before_private_inputs(self):
+        from tools import dl04_field, dl04_inventory, dl04_original, dl04_session
+        base = ['--live', '--secrets-file', 'absent']
+        for module, extra in ((dl04_session, []), (dl04_session, ['--directory-only']),
+                              (dl04_field, []), (dl04_inventory, ['--field-run', 'absent']),
+                              (dl04_original, ['--field-run', 'absent', '--sd-copy', 'absent', '--zone', 'UTC'])):
+            with self.subTest(module=module), patch.object(record, 'launch', return_value=7) as launch:
+                self.assertEqual(module.main(base + extra), 7)
+                launch.assert_called_once_with(module.__name__.split('.')[-1], base + extra)
+
     def test_controller_preserves_probe_exit_and_marks_failed_recording(self):
         def simulate(command, *, env, umask, **kwargs):
             self.assertNotIn('SSLKEYLOGFILE', env)
@@ -241,8 +308,7 @@ class RecorderTests(unittest.TestCase):
             return SimpleNamespace(returncode=0)
 
         self.fail_capture = False
-        with (patch.object(record.os, 'access', return_value=True),
-              patch.object(record.importlib.util, 'find_spec', return_value=True),
+        with (patch.object(record, '_supported', return_value=True),
               patch.object(record.subprocess, 'run', side_effect=simulate),
               patch('tools.dl04_field.revision', return_value='a' * 40),
               patch.object(Path, 'home', return_value=self.home), patch.dict(os.environ, SSLKEYLOGFILE='key'),

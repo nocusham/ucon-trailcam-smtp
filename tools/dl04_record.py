@@ -213,14 +213,47 @@ def _command(directory: Path, program: str, args: list[str]) -> list[str]:
             '--worker', str(directory), str(_NS.stat().st_ino), program, *args]
 
 
+def _supported() -> bool:
+    return (sys.platform == 'linux' and os.geteuid() != 0 and os.access('/usr/bin/pasta', os.X_OK)
+            and importlib.util.find_spec('dns') is not None and _NS.exists())
+
+
+def _report(directory: Path, process_exit: int | None = None) -> int:
+    """Only the live controller can confirm normal termination of the capture process."""
+    offline = process_exit is None
+    code = None
+    prior: dict = {}
+    healthy = False
+    try:
+        with pcap.private_file(directory / 'result.private.json') as file:
+            result = json.load(file)
+        if isinstance(result, dict) and type(result.get('exit')) is int and result['exit'] in (0, 1, 2):
+            code = result['exit']
+            if offline:
+                with pcap.private_file(directory / 'capture-summary.json') as file:
+                    prior = json.load(file)
+                healthy = isinstance(prior, dict) and prior.get('status') == 'checked'
+            else:
+                healthy = process_exit in (0, code)
+            healthy = healthy and result.get('recorder_failed') is False
+    except (OSError, ValueError):
+        pass  # Still review any intact prefix. Missing completion evidence is a failure.
+    report = pcap.review(directory, save=not offline, recorder_ok=healthy)
+    if offline and healthy and any(prior.get(key) != report[key] for key in ('packets', 'captured')):
+        report['status'] = 'incomplete'
+    print(json.dumps({'capture': report, 'probe_exit': code}))
+    if report['status'] != 'checked' or code is None:
+        return 1
+    return 0 if offline else code
+
+
 def launch(program: str, argv: list[str] | None) -> int:
     """The controller never opens a network socket. No fallback to an uncaptured probe."""
     from .dl04_field import revision
 
     stage = 'dependencies'
     try:
-        if (os.geteuid() == 0 or not os.access('/usr/bin/pasta', os.X_OK)
-                or importlib.util.find_spec('dns') is None or not _NS.exists()):
+        if not _supported():
             raise ValueError
         stage = 'private_directory'
         home = Path.home().resolve()
@@ -241,15 +274,8 @@ def launch(program: str, argv: list[str] | None) -> int:
             os.fchmod(log.fileno(), 0o600)
             process = subprocess.run(command, env=env, stderr=log, umask=0o077, check=False)
         stage = 'capture_review' if (directory / pcap.TIMELINE).exists() else stage
-        report = pcap.review(directory, save=True)
-        with pcap.private_file(directory / 'result.private.json') as file:
-            result = json.load(file)
-        if result['recorder_failed'] or process.returncode not in (0, result['exit']):
-            report['status'] = 'incomplete'
-            write_json(directory, 'capture-summary.json', report)
-        print(json.dumps({'capture': report, 'probe_exit': result['exit']}))
-        return result['exit'] if report['status'] == 'checked' else 1
-    except (OSError, ValueError, ImportError, struct.error, KeyboardInterrupt):
+        return _report(directory, process.returncode)
+    except (OSError, ValueError, KeyError, TypeError, ImportError, struct.error, KeyboardInterrupt):
         print(json.dumps({'capture': 'incomplete', 'stopped': stage}))
         return 1
 
@@ -265,9 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not _private(args.review):
             raise ValueError
-        report = pcap.review(args.review)
-        print(json.dumps({'capture': report}))
-        return int(report['status'] != 'checked')
+        return _report(args.review)
     except (OSError, ValueError, KeyError, TypeError, struct.error):
         print(json.dumps({'capture': 'unreadable'}))
         return 1

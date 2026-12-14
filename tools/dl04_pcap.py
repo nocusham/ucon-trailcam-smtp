@@ -92,19 +92,35 @@ def read_events(directory: Path) -> tuple[list[dict], bool]:
                 return rows, True
             if len(row) > 65536 or not row.endswith(b'\n'):
                 break
-            rows.append(json.loads(row))
+            try:
+                item = json.loads(row)
+            except ValueError:
+                break
+            if (not isinstance(item, dict) or type(item.get('utc_ns')) is not int
+                    or type(item.get('monotonic_ns')) is not int
+                    or ('event' in item) == ('attempt' in item)):
+                break
+            rows.append(item)
     return rows, False
 
 
-def review(directory: Path, *, save: bool = False) -> dict:
+def _counts(scopes) -> dict:
+    return {scope: {'sent': 0, 'received': 0, 'sent_bytes': 0, 'received_bytes': 0}
+            for scope in scopes}
+
+
+def review(directory: Path, *, save: bool = False, recorder_ok: bool = True) -> dict:
     """Compare socket totals with the captured traffic. Never declare zero packet loss."""
     events, clean = read_events(directory)
     marks = [row for row in events if 'event' in row]
     times = [row['utc_ns'] for row in marks]
     drift = [row['utc_ns'] - row['monotonic_ns'] for row in marks]
     aligned = bool(times and times == sorted(times) and max(drift) - min(drift) < 100_000_000)
-    counts = {scope: {'sent': 0, 'received': 0, 'sent_bytes': 0, 'received_bytes': 0}
-              for scope in _PORTS.values()}
+    counts = _counts(_PORTS.values())
+    # Keep late responses with the preceding attempt until the next account
+    # access. Never let a surplus in one session hide a deficit in another.
+    starts = [row['utc_ns'] for row in marks if row['event'] == 'account']
+    per_attempt = [_counts(('directory', 'relay')) for _ in starts]
     spans: dict[int, list[int]] = {}
     total = truncated = malformed = 0
     last = 0
@@ -129,20 +145,27 @@ def review(directory: Path, *, save: bool = False) -> dict:
                     scope, direction, size = info
                     counts[scope][direction] += 1
                     counts[scope][direction + '_bytes'] += size
+                    number = bisect.bisect_right(starts, stamp)
+                    if number and scope in per_attempt[number - 1]:
+                        sample = per_attempt[number - 1][scope]
+                        sample[direction] += 1
+                        sample[direction + '_bytes'] += size
         except (ValueError, struct.error):
             clean = False
-    expected = {scope: dict.fromkeys(counts[scope], 0) for scope in ('directory', 'relay')}
+    expected = _counts(('directory', 'relay'))
     socket_truncated = 0
-    for row in events:
-        if 'attempt' not in row:
-            continue
-        attempt = row['attempt']
+    attempts = [row['attempt'] for row in events if 'attempt' in row]
+    reconciled = len(attempts) == len(starts)
+    for index, attempt in enumerate(attempts):
+        reconciled &= attempt['measurements']['number'] == index + 1
         for scope, udp in (('directory', (attempt.get('directory') or {}).get('udp')),
                            ('relay', attempt['measurements']['relay_udp'])):
             if udp:
                 socket_truncated += udp['possibly_truncated']
                 for key in expected[scope]:
                     expected[scope][key] += udp[key]
+                    if index >= len(per_attempt) or per_attempt[index][scope][key] < udp[key]:
+                        reconciled = False
     difference = {scope: {key: counts[scope][key] - value for key, value in values.items()}
                   for scope, values in expected.items()}
     deficits = any(v < 0 for group in difference.values() for v in group.values())
@@ -150,13 +173,14 @@ def review(directory: Path, *, save: bool = False) -> dict:
     dns_seen = bool(counts['dns']['sent'] and counts['dns']['received'])
     login = any(row['event'] == 'login' for row in marks)
     tls_seen = bool(counts['https']['sent_bytes'] and counts['https']['received_bytes'])
-    ok = (clean and finished and aligned and dns_seen and (tls_seen or not login)
+    ok = (recorder_ok and clean and finished and aligned and reconciled and dns_seen and (tls_seen or not login)
           and not (truncated or malformed or deficits))
     report = {'status': 'checked' if ok else 'incomplete', 'packets': total, 'dropped': None,
-                  'truncated': truncated, 'malformed': malformed, 'aligned': aligned, 'finished': finished,
-                  'readable': clean, 'dns_both_ways': dns_seen, 'https_both_ways': tls_seen,
-                  'socket_possible_truncations': socket_truncated, 'captured': counts,
-                  'captured_minus_socket': difference}
+              'truncated': truncated, 'malformed': malformed, 'aligned': aligned, 'finished': finished,
+              'attempts_reconciled': reconciled if aligned and starts else None,
+              'readable': clean, 'dns_both_ways': dns_seen, 'https_both_ways': tls_seen,
+              'socket_possible_truncations': socket_truncated, 'captured': counts,
+              'captured_minus_socket': difference}
     if save:
         write_json(directory, 'ranges.private.json', {
             'aligned': aligned,

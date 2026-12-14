@@ -696,7 +696,9 @@ Each reader column shows the median and range of four observations. The last two
 
 **Timing.** Fresh account access took 538–1,029 ms against 300–345 ms with reuse. Directory DNS took 16–293 ms first and 4–5 ms second. The SDK original call included 464–557 µs of temporary file handling. The SDK call was shorter in three pairs, while the independent reader had the shorter relay session in three pairs. First media and settings, list validation, transfer and verification contribute differently to those intervals. Use common milestones and avoid adding overlapping durations.
 
-**Limits.** One camera, one historical target and two pairs per order give a bounded repeatability check. Login reuse remains tied to position. DNS caching, network conditions, camera state and time can still influence the results. The cause of repeated traffic and long-term reliability remain open. Battery and signal snapshots were unchanged and may be stale. The series includes no independent carrier measurement with a comparable idle period. Host traffic cannot establish billed SIM usage or energy consumption. No changes were made to timeouts, acknowledgements, drains, file validation, service behavior or the SDK dependency.
+**SIM and battery.** The operator had a daily carrier total covering both test and unrelated traffic. There was no separate test interval, known reporting delay or comparable idle measurement. No part of the total can be attributed to this series or either reader. Battery and signal snapshots were unchanged and may be stale. Host traffic cannot establish billed SIM usage or energy consumption.
+
+**Limits and decision.** One camera, one historical target and two pairs per order give a bounded repeatability check. Login reuse remains tied to position. DNS caching, network conditions, camera state and time can still influence the results. The cause of repeated traffic and long-term reliability remain open. Keep the existing timeouts, acknowledgements, drains and file validation. The service and SDK dependency remain unchanged.
 
 ## Decisions and original sources
 

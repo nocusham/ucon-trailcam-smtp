@@ -538,9 +538,56 @@ All eight previously differing entries outside the still set had one index key a
 
 **Distribution.** Wheel and development ZIP checks passed on both interpreters. A fresh CPython 3.12.16 environment also passed `deploy/check-package.sh`. Ruff and mypy checks passed over the camera and checkout measurement code. The optional [resolver](../../tools/requirements-capture.txt) and capture commands stay out of the worker dependencies and package.
 
-**VM check.** On Ubuntu 26.04.1 with Python 3.14.4 and Ubuntu's `passt` package, an unprivileged namespace started and wrote a private mode-`0600` PCAP. On `7442cf0fca12` all 50 selected recorder, directory and SDK original tests passed. The [DNS check](DL04_MEASUREMENTS.md#check-the-recorder-without-a-login) returned exit `0` and six frames, including one DNS request and one reply. The capture was readable, aligned and complete through process exit with no detected truncation or malformed frames. The drop count is unknown. No HTTPS, directory or relay traffic occurred. Local preflight verified the same historical interval, 256 stills, two cloud candidates and one exclusive target with its private HD and preview references.
+**VM check.** On Ubuntu 26.04.1 with Python 3.14.4 and Ubuntu's `passt` package, an unprivileged namespace started and wrote a private mode-`0600` PCAP. On `7442cf0fca12` all 50 selected recorder, directory and SDK original tests passed. The [DNS check](DL04_MEASUREMENTS.md#check-the-recorder-without-a-login) returned exit `0` and six frames, including one DNS request and one reply. The capture was readable, aligned and complete through process exit with no detected truncation or malformed frames. The drop count is unknown. No HTTPS, directory or relay traffic occurred. Offline review on `ddf1e5571fbd` confirmed the same six frames and left attempt reconciliation unset for the DNS-only test. Local preflight verified the same historical interval, 256 stills, two cloud candidates and one exclusive target with its private HD and preview references.
 
-**Open check.** A paired hardware read with recording is still required. The earlier step 6 transfer predates this instrumentation. Neither DNS success nor a synthetic transfer establishes live capture coverage, repeatability, SIM consumption or remote resource release.
+### Recorded DL04 original comparison
+
+The owner ran [the paired command](DL04_ORIGINAL.md#4-run-once) on [`ddf1e5571fbd`](https://github.com/nocusham/ucon-trailcam-smtp/commit/ddf1e5571fbd282795202a6f0e2f2f97c54e4281) with automatic capture, the established wide interval and the same independent HD reference. Both transfers matched on all eight checks, including exact bytes. Both readers received 260 distinct blocks, verified 311,713 JPEG bytes and reported zero duplicate blocks at the application layer. The 265 list records agreed in order over three pages. Of 264 selected entries all 256 stills matched the card. The eight other differences were again confined to the raw status.
+
+| Measurement | Independent reader | SDK reference |
+| --- | ---: | ---: |
+| Account through device selection | 554 ms, fresh login | 623 ms, reuse |
+| Directory DNS / parallel query duration | 713 / 263 ms | 4 / 259 ms |
+| First valid / third agreeing reply from query start | 23 / 173 ms | 22 / 172 ms |
+| Wake datagrams / binding requests | 1 / 5 | 1 / 5 |
+| First media from relay start | 4,179 ms | 4,177 ms |
+| First media to initial settings reply | 2,273 ms | 1,908 ms |
+| List request through validated list | 268 ms | 310 ms |
+| Data request to last required block | 842 ms | 887 ms |
+| Original read through verification | 1,208 ms | 1,245 ms |
+| Temporary file handling within the read | No temporary file | 429 µs |
+| Relay attempt through local close | 8,378 ms | 8,088 ms |
+| Account access through local close | 9,909 ms | 8,975 ms |
+| Sent relay datagrams / UDP bytes | 464 / 22,640 | 542 / 26,556 |
+| Received relay datagrams / UDP bytes | 454 / 541,297 | 543 / 655,054 |
+| Decoded media before stop, frames / payload bytes | 123 / 43,291 | 108 / 37,389 |
+| Decoded media after stop, frames / payload bytes | 6 / 5,221 | 8 / 1,936 |
+
+The two relay starts used separate bindings with 301.153 seconds from the first session exit to the next relay start. All six directory replies agreed each time. The first of four eligible relays matched the private reference both times. The recorded directory DNS times differed by 709 ms. This fixed-order comparison used one fresh login followed by reuse. It cannot establish a reader speed advantage. Clock offsets and separately rounded durations can differ by one millisecond.
+
+**Capture reconciliation.** The private Ethernet recording passed review with 2,113 frames, both DNS and encrypted HTTPS directions, aligned clocks, no malformed or truncated frames and no socket read at its buffer limit. The recorder supplied no drop count. Each attempt reconciled independently. The summed phase counters matched the relay sockets and the recorded traffic. Directory counts were 12 sent and 12 received datagrams carrying 720 and 1,824 UDP payload bytes. Relay counts were 1,006 sent and 997 received datagrams carrying 49,196 and 1,196,351 UDP payload bytes. Every aggregate packet and payload difference was zero.
+
+**Traffic after the file.** Relay payloads in both directions totaled 563,937 and 681,610 bytes. The SDK session carried 117,673 more bytes in this pair. Of that difference, 74,728 bytes fell in the socket phases from the last required block through closure. These phases counted 37,344 bytes on the independent path and 112,072 bytes on the SDK path. They include the final drain, outgoing acknowledgements and logout. Neither session reported a repeated image block to the application.
+
+**Offline follow-up.** [The additional review](https://github.com/nocusham/ucon-trailcam-smtp/commit/76e64c81a2390abcd63fa339e9c5489583bca807) compares repeated inbound KCP PUSH segments within each attempt and flow. Its [synthetic cases](../../tests/test_dl04_record.py) cover changed fragment numbers and payloads, different flows and conversations, mixed ACKs, invalid batches and repeated file responses after the final block. This version passed 230 focused tests, 259 SDK-free tests and 844 application tests on each interpreter. Wheel tests, the separate XG-23 suite and the clean package check passed again. The additional pass runs only during [offline review](DL04_MEASUREMENTS.md#check-repeated-traffic).
+
+**Private capture review.** On the VM, the offline command returned `0` for the same 2,113 frames and preserved the original `probe_exit=2`. It found no malformed relay batches or conflicting PUSH payloads under the same flow, conversation and sequence number.
+
+| Incoming KCP observation | Independent reader | SDK reference |
+| --- | ---: | ---: |
+| PUSH segments including repeats | 522 | 645 |
+| Repeated sequence with matching fragment and payload | 121 | 259 |
+| Of those, complete single-PUSH file response shapes (263) | 110 | 194 |
+| UDP datagrams made entirely of repeated PUSH segments | 114 | 211 |
+| UDP payload bytes in those datagrams | 145,368 | 269,061 |
+| Such datagrams captured after the last block mark | 28 | 85 |
+| Such datagrams captured after the logout request mark | 0 | 0 |
+
+The difference in incoming datagrams containing only repeated PUSH segments was **123,693 UDP payload bytes**. All other relay traffic combined, including outgoing packets and mixed datagrams, totaled 418,569 and 412,549 bytes respectively. The 6,020-byte difference in the opposite direction yields the observed net difference of 117,673 bytes. This arithmetic explains the volume difference in this pair. It does not identify a cause, a loss rate, a reader advantage or an achievable saving.
+
+The SDK socket consumed 12 datagrams during close, including one logout reply. The capture showed no repeat-only packet arriving after the logout request mark. Socket phases measure when the client handled data. Packets may already be queued. In step 7 retain both observations, check for order effects and compare repeated traffic separately from verified bytes. Keep the existing drain, validation and logout behavior unchanged.
+
+**Closure and limits.** Both local sockets closed. Both 212-byte replies contained the conversation, binding and route echoes and a zero status word. The [previous original pair](#dl04-paired-motion-original-2026-12-13) instead had two 68-byte replies. Neither response layout establishes remote resource release. The command returned `2` with `both_match_card_hd=true`, `capture.status=checked` and `close/unconfirmed`. The two device snapshots reported the same battery and signal readings. There is no independent carrier measurement or evidence about the source of a SIM recommendation in this run.
 
 ## Decisions and original sources
 

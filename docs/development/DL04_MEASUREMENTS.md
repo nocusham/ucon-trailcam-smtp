@@ -64,6 +64,15 @@ The [reviewer](../../tools/dl04_pcap.py) reads the intact prefix of a damaged fi
 
 If recording fails, the live command returns `1`. A detected failure blocks new work while allowing bounded cleanup. A full disk, interruption or forced exit can leave partial files and no final JSON. Preserve the directory, inspect it locally and stop. Check dependencies, permissions, free space and the private startup log before considering another run.
 
+### Check repeated traffic
+
+On a checked recording with aligned attempts, `--review` adds [inbound KCP counters](../../tools/dl04_repeats.py) in session order. This extra pass is offline only. A null result means the bounded analysis exceeded 65,536 distinct PUSH keys in one attempt. Repeated transport data can be discarded by KCP before the application sees an image block.
+
+- `pushes` includes all inbound KCP PUSH segments in valid relay data packets. Within an attempt, match the UDP flow, conversation and sequence number. Compare the fragment number and a private in-memory digest of the body to the first observation. `repeats` counts matches, `changed` counts conflicts and `invalid` counts rejected envelopes or KCP batches. Identifiers, digests and payloads stay private.
+- `repeated_263` counts repeats shaped like one complete file data response in a single PUSH. This check does not reassemble fragments or validate an original.
+- `repeat_only_datagrams` and `repeat_only_udp_bytes` count only packets made entirely of matching repeated PUSH segments. Mixed packets, including those with ACKs, stay out of both totals.
+- `after_last_block` and `after_logout_request` count such datagrams by **packet timestamp** relative to the journal marks. These subsets can overlap. A packet may arrive before the reader processes it, so socket phase counts can differ. The recording cannot locate a loss or establish why data recurred.
+
 ## Read the measurements
 
 Each attempt has its own `measurements.reader`, `number` and monotonic `at_ms` offsets. Missing marks and null values indicate unavailable observations. Subtract offsets from the **same attempt**. The first attempt includes a login. The second normally reuses authorization and refreshes the device list. The idle gap stays separate.

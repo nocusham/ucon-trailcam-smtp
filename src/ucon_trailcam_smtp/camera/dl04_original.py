@@ -4,6 +4,7 @@ import struct
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Never
+from zoneinfo import ZoneInfo
 
 from ..cloud_image import MAX_ORIGINAL_BYTES
 from .contracts import CameraError, Reason, Recording, Stage, Transfer
@@ -29,6 +30,15 @@ class DownloadEvidence:
     def reject(self, check: str, reason: Reason = Reason.INVALID) -> Never:
         self.rejected_at = check
         raise CameraError(Stage.DOWNLOAD, reason)
+
+
+def motion_second(record: Recording, zone: ZoneInfo) -> str:
+    """The live list has UTC seconds but no milliseconds. Refuse either fold of a repeated local time."""
+    local = datetime.fromtimestamp(record.start_time, zone)
+    if (record.src_event != 4 or record.src_status != 1
+            or local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset()):
+        raise CameraError(Stage.DOWNLOAD, Reason.IDENTITY)
+    return local.strftime('%Y%m%d_%H%M%S')
 
 
 def metadata_request(record: Recording) -> bytes:

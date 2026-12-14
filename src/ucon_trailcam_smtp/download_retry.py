@@ -3,7 +3,7 @@ import json
 from dataclasses import dataclass
 
 from ucon_trailcam_smtp.health_alerts import init_health, observe
-from ucon_trailcam_smtp.history_receipts import protected, exclusion
+from ucon_trailcam_smtp.history_receipts import exclusion, protected
 
 
 @dataclass(frozen=True)
@@ -73,9 +73,16 @@ def reserve(db, uid, ids, now, policy):
                        (uid, ident, now, now + delay))
 
 
+FAILURE_REASONS = (
+    'relay_timeout', 'missing', 'ambiguous', 'download_timeout', 'relay_unavailable',
+    'list_timeout', 'list_incomplete', 'list_invalid', 'download_incomplete',
+    'download_checksum', 'download_identity', 'not_original', 'download_invalid',
+)
+
+
 def record_failure(db, uid, ident, now, reason, policy):
     """Only a real remote/list/match failure, once per reserved attempt."""
-    if reason not in ('relay_timeout', 'missing', 'ambiguous', 'download_timeout'):
+    if reason not in FAILURE_REASONS:
         raise ValueError('Unknown download failure reason')
     with db:
         db.execute('BEGIN IMMEDIATE')

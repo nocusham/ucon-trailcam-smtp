@@ -1,18 +1,19 @@
 """Offline service retry logging with the real SDK output suppression scope."""
-from contextlib import redirect_stdout, redirect_stderr
+import asyncio
 import io
 import json
-from pathlib import Path
 import sqlite3
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from ucon_trailcam_smtp.download_retry import init_retry, RetryPolicy
-from ucon_trailcam_smtp.health_alerts import AlertSettings
+from ucon_trailcam_smtp.download_retry import RetryPolicy, init_retry
 from ucon_trailcam_smtp.h4_traffic import TrafficStats
+from ucon_trailcam_smtp.health_alerts import AlertSettings
 from ucon_trailcam_smtp.trailcam_service import download_one
 
 
@@ -34,7 +35,7 @@ class ServiceRetryLoggingTests(unittest.TestCase):
         init_retry(self.db)
         self.args = SimpleNamespace(batch_limit=None, queue_db=root/'unused.sqlite3',
                                     output_dir=root/'unused-media')
-        self.profile = SimpleNamespace(uid=self.uid,name='fixture',download_batch_limit=3)
+        self.profile = SimpleNamespace(uid=self.uid,name='fixture',download_batch_limit=3,reader='sdk')
         self.devices = [{'device_uid':self.uid,'device_pwd':'PRIVATE-PASSWORD'}]
         self.policy = RetryPolicy()
         self.settings = AlertSettings(enabled=True)
@@ -58,8 +59,8 @@ class ServiceRetryLoggingTests(unittest.TestCase):
               patch('ucon_trailcam_smtp.queue_download.download_batch',side_effect=download) as batch,
               patch('ucon_trailcam_smtp.trailcam_service.time.time',return_value=self.now)):
             try:
-                return download_one(self.db,self.args,self.profile,self.devices,
-                                    self.policy,self.settings)
+                return asyncio.run(download_one(self.db,self.args,self.profile,self.devices,
+                                    self.policy,self.settings))
             finally:
                 if listing_timeout:
                     batch.assert_not_called()

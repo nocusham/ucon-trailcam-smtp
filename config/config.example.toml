@@ -23,7 +23,8 @@ retention_days = 30
 interval_seconds = 30
 
 [download]
-# Sequential originals per relay; 1–100 (experimental software cap).
+# SDK originals per relay or native remote originals per historical export (1–100).
+# Native automatic downloads use one original per camera per cycle.
 # Start with the validated conservative default; large batches are unverified.
 batch_limit = 3
 
@@ -45,9 +46,13 @@ inactivity_warning = false
 # Threshold in days (1–365, default 7); no extra P4P connection.
 inactivity_days = 7
 
-# Optional per-camera override; omit this table to inherit [download].
+# Per-camera download options for automatic and historical reads.
+# The SDK is the default. For the DL04 set reader to "native" and explicitly
+# set camera_timezone to the camera clock zone at capture. See docs/CONFIGURATION.md.
 # [cameras.download]
-# batch_limit = 5
+# reader = "sdk"
+# camera_timezone = "Europe/Berlin"
+# batch_limit = 3
 
 [cameras.smtp]
 # SMTP hostname or IP address, without a URL scheme.

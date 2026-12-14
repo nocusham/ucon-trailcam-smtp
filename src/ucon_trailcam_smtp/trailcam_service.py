@@ -4,56 +4,110 @@ import asyncio
 import logging
 import time
 import tomllib
-from contextlib import closing, ExitStack
+from contextlib import ExitStack, closing
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
-from ucon_trailcam_smtp.cloud_intake import Intake, init_intake, resume_login
 from ucon_trailcam_smtp.camera_telemetry import (
-    camera_observation, fresh_scopes, init_telemetry, prune_history, record_snapshot,
+    camera_observation,
+    fresh_scopes,
+    init_telemetry,
+    prune_history,
+    record_snapshot,
 )
-from ucon_trailcam_smtp.download_retry import init_retry, parse_retry, reserve, record_failure, sync_download_health
-from ucon_trailcam_smtp.health_alerts import load_alerts, dispatch_due, due_notices, smtp_sender
-from ucon_trailcam_smtp.service_cycle import run_cycle
-from ucon_trailcam_smtp.safe_diagnostics import allowed, error_fields
-from ucon_trailcam_smtp.service_download import plan_download, effective_batch_limit, MAX_BATCH_LIMIT
-from ucon_trailcam_smtp.media_retention import parse_retention, cleanup, capture_cutoff, prune_metadata
+from ucon_trailcam_smtp.cloud_intake import Intake, init_intake, resume_login
 from ucon_trailcam_smtp.download_attempts import cleanup_attempts
-from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval
+from ucon_trailcam_smtp.download_retry import (
+    FAILURE_REASONS,
+    init_retry,
+    parse_retry,
+    record_failure,
+    reserve,
+    sync_download_health,
+)
+from ucon_trailcam_smtp.health_alerts import (
+    dispatch_due,
+    due_notices,
+    load_alerts,
+    smtp_sender,
+)
 from ucon_trailcam_smtp.maintenance_guard import MaintenanceBlocked, require_startable
+from ucon_trailcam_smtp.media_retention import (
+    capture_cutoff,
+    cleanup,
+    parse_retention,
+    prune_metadata,
+)
+from ucon_trailcam_smtp.safe_diagnostics import allowed, error_fields
+from ucon_trailcam_smtp.service_cycle import run_cycle
+from ucon_trailcam_smtp.service_download import (
+    MAX_BATCH_LIMIT,
+    effective_batch_limit,
+    plan_download,
+)
+from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval
 
 
-def download_one(db, args, profile, devices, policy, settings, *, automatic_days=90):
-    from ucon_trailcam_smtp.camera_selection import select_device, relay_credentials
-    from ucon_trailcam_smtp.sdk_relay import DiagnosticRelay, relay_compat
-    from ucon_trailcam_smtp.queue_download import load_rows, download_batch
-    from ucon_trailcam_smtp.h4_events import list_events_staged
-    from ucon_trailcam_smtp.h4_download import download_photo
-    from ucon_trailcam_smtp.cloud_image import validate_original
+async def download_one(db, args, profile, devices, policy, settings, *, automatic_days=90,
+                       meter=None, directory=None):
+    from ucon_trailcam_smtp.camera_selection import relay_credentials, select_device
+
     now = int(time.time())
     uid = profile.uid
     threshold = settings.threshold('camera')
     sync_download_health(db, uid, now, threshold)
     limit = effective_batch_limit(profile, args.batch_limit)
+    if profile.reader == 'native':
+        limit = 1  # One original per binding. Leave the other events due and unreserved.
+    elif profile.reader != 'sdk':
+        raise ValueError('Unknown download reader')
     plan = plan_download(db, uid, now, limit, automatic_days=automatic_days)
     if plan is None:
         print(f'Camera {profile.name}: no due originals; no relay.')
         return 0
-    begin, end, ids = plan
-    rows = load_rows(args.queue_db, uid, begin, end)
-    _, password, _ = relay_credentials(select_device(devices, uid=uid))
-    session = DiagnosticRelay(uid, password)
-    session.started = time.monotonic()
+    begin, _, ids = plan
+    device = select_device(devices, uid=uid)
+    _, password, _ = relay_credentials(device)
+    started = time.monotonic()
     reserve(db, uid, ids, int(time.time()), policy)
     # relay_compat suppresses both SDK streams, including callback prints.
     # Buffer only allowlisted reasons after a successful database commit.
     retry_reasons = []
     def failed(ident, reason):
         record_failure(db, uid, ident, int(time.time()), reason, policy)
-        retry_reasons.append(allowed(reason, ('relay_timeout', 'missing', 'ambiguous', 'download_timeout')))
+        retry_reasons.append(allowed(reason, FAILURE_REASONS))
+    print(f'Camera {profile.name}: due={len(ids)}, reader={profile.reader}.')
+    try:
+        if profile.reader == 'native':
+            from ucon_trailcam_smtp.native_download import download_pending
+
+            ident, = ids
+            return await download_pending(db, args, profile, device, ident, begin, failed,
+                                          meter=meter, directory=directory)
+        return _sdk_download(args, profile, password, plan, limit, failed)
+    finally:
+        # The relay context has exited, even on timeout or another exception.
+        # Never replay raw SDK output, identifiers or exception text.
+        for reason in retry_reasons:
+            print(f'Camera {profile.name}: original retry scheduled; reason={reason}.')
+        sync_download_health(db, uid, int(time.time()), threshold)
+        print(f'Camera {profile.name}: relay finished; elapsed={time.monotonic()-started:.1f}s.')
+
+
+def _sdk_download(args, profile, password, plan, limit, failed):
+    from ucon_trailcam_smtp.cloud_image import validate_original
+    from ucon_trailcam_smtp.h4_download import download_photo
+    from ucon_trailcam_smtp.h4_events import list_events_staged
+    from ucon_trailcam_smtp.queue_download import download_batch, load_rows
+    from ucon_trailcam_smtp.sdk_relay import DiagnosticRelay, relay_compat
+
+    begin, end, ids = plan
+    uid = profile.uid
+    rows = load_rows(args.queue_db, uid, begin, end)
+    session = DiagnosticRelay(uid, password)
+    session.started = time.monotonic()
     listing = True
-    print(f'Camera {profile.name}: due={len(ids)}; opening one relay.')
     try:
         with relay_compat(session), session:
             events = list_events_staged(session, begin - 6, end + 6, flow='app')
@@ -69,23 +123,30 @@ def download_one(db, args, profile, devices, policy, settings, *, automatic_days
                 failed(ident, 'relay_timeout')
         print(f'Camera {profile.name}: confirmed remote timeout; stage={"relay_or_list" if listing else "file_transfer"}; retry scheduled.')
         return 1
-    finally:
-        # The relay context has exited, even on timeout or another exception.
-        # Never replay raw SDK output, identifiers or exception text.
-        for reason in retry_reasons:
-            print(f'Camera {profile.name}: original retry scheduled; reason={reason}.')
-        sync_download_health(db, uid, int(time.time()), threshold)
-        print(f'Camera {profile.name}: relay finished; elapsed={time.monotonic()-session.started:.1f}s.')
 
 
 async def run(args):
     require_startable(args.config, args.queue_db)
     import httpx
-    from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch, warn_plaintext
-    from ucon_trailcam_smtp.cloud_api import ApiError, discover_devices, list_devices, list_cloud_events
-    from ucon_trailcam_smtp.event_queue import open_queue, ingest_events
+
+    from ucon_trailcam_smtp.camera_smtp import (
+        load_profiles,
+        route_batch,
+        warn_plaintext,
+    )
+    from ucon_trailcam_smtp.cloud_api import (
+        ApiError,
+        discover_devices,
+        list_cloud_events,
+        list_devices,
+    )
+    from ucon_trailcam_smtp.event_queue import ingest_events, open_queue
+    from ucon_trailcam_smtp.mail_message import (
+        build_message,
+        load_original,
+        send_message,
+    )
     from ucon_trailcam_smtp.queue_download import batch_lock
-    from ucon_trailcam_smtp.mail_message import load_original, build_message, send_message
     from ucon_trailcam_smtp.ucon_auth import read_credentials
     if version('p4p-camera-sdk') != '0.1.16':
         raise ValueError('Pinned SDK required')
@@ -221,7 +282,7 @@ def main(argv=None):
     mode.add_argument('--loop', action='store_true')
     parser.add_argument('--interval', type=int, default=60)
     parser.add_argument('--batch-limit', type=int, default=None,
-                        help='Override configured download batch for all cameras (1–100; default config or 3)')
+                        help='Override SDK download batch (1–100). Native reads one original per camera per cycle.')
     parser.add_argument('--download', action='store_true')
     parser.add_argument('--send', action='store_true')
     parser.add_argument('--send-alerts', action='store_true')

@@ -124,12 +124,15 @@ class ReadSession:
         self._listing = begin, end, records
         return records
 
-    def dl04_original(self, capture_utc: int, *, other_captures: Iterable[int]) -> Original:
+    def dl04_original(self, capture_utc: int, *, other_captures: Iterable[int],
+                      claimed_seconds: Iterable[int] = ()) -> Original:
         """Include every nearby cloud identity, even if it is not due for download."""
         if self._reader is None:
             raise CameraError(Stage.DOWNLOAD, Reason.CLOSED)
         if self._listing is None:
             raise CameraError(Stage.MATCH, Reason.INCOMPLETE)
         record = dl04.match_photo(*self._listing, capture_utc, other_captures)
+        if record.start_time in claimed_seconds:
+            raise CameraError(Stage.MATCH, Reason.AMBIGUOUS)
         with _operation(Stage.DOWNLOAD):
             return dl04.verify_original(record, self._reader.original(record))

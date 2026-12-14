@@ -1,4 +1,4 @@
-"""Internal camera interface. The running service still uses the pinned SDK."""
+"""Internal camera interface. The DL04 reader is opt-in."""
 from .contracts import (
     Account,
     CameraError,

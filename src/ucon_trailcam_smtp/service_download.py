@@ -1,7 +1,6 @@
 """Select due originals in bounded SD windows, independent of calendar days."""
-from ucon_trailcam_smtp.history_receipts import exclusion
+from ucon_trailcam_smtp.history_receipts import exclusion, observations
 from ucon_trailcam_smtp.media_retention import capture_cutoff
-
 
 WINDOW_SECONDS = 3600
 DEFAULT_BATCH_LIMIT = 3
@@ -45,3 +44,20 @@ def plan_download(db, uid, now, limit, *, automatic_days=90):
     end = min(now + 1, begin + WINDOW_SECONDS)
     selected = [ident for ident, stamp in rows if begin <= stamp < end]
     return begin, end, selected
+
+
+def known_captures(db, uid, begin, end, extra=()):
+    """Include identities outside the selection, even if only historical evidence remains."""
+    stamps = {}
+    def include(ident, stamp):
+        if stamps.setdefault(ident, stamp) != stamp:
+            raise ValueError('Conflicting cloud capture identity')
+    for ident, stamp in db.execute('SELECT itemid,et_utc FROM events WHERE camera_uid=? '
+                                   'AND et_utc>=? AND et_utc<?', (uid, begin, end)):
+        include(ident, stamp)
+    for ident, (stamp, _, _) in observations(db, uid, begin, end).items():
+        include(ident, stamp)
+    for ident, stamp in extra:
+        if begin <= stamp < end:
+            include(ident, stamp)
+    return stamps

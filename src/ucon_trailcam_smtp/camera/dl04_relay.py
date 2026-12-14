@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from socket import AF_INET, SOCK_DGRAM, socket
 from time import monotonic
+from zoneinfo import ZoneInfo
 
 from kcp.extension import KCP
 
@@ -74,7 +75,9 @@ class DL04Reader:
 
     def __init__(self, uid: str, password: str, *, relay: str, alternatives: tuple[str, ...] = (),
                  listing: bool = False, expected_original: str | None = None,
-                 diagnostic_keys: dl04_sd.RecordKeys | None = None):
+                 camera_zone: ZoneInfo | None = None, diagnostic_keys: dl04_sd.RecordKeys | None = None):
+        if camera_zone is not None and (expected_original is not None or not isinstance(camera_zone, ZoneInfo)):
+            raise CameraError(Stage.OPEN, Reason.INVALID)
         if len(alternatives) > 3 or len({relay, *alternatives}) != 1 + len(alternatives):
             raise CameraError(Stage.OPEN, Reason.INVALID)
         self._peer = (str(relay_address(relay)), 20001)
@@ -88,6 +91,7 @@ class DL04Reader:
         self._start = 0.0
         self._listing = listing
         self._expected_original = expected_original
+        self._camera_zone = camera_zone
         self._selection: tuple[int, int] | None = None
         self.download = dl04_original.DownloadEvidence()
         self._diagnostic_keys = diagnostic_keys
@@ -345,7 +349,7 @@ class DL04Reader:
                 raise
 
     def original(self, recording: Recording) -> Transfer:
-        if not self._expected_original:
+        if not self._expected_original and self._camera_zone is None:
             raise CameraError(Stage.DOWNLOAD, Reason.UNAVAILABLE)
         if self._selection is None or self.evidence.phase != 'listed':
             raise CameraError(Stage.DOWNLOAD, Reason.CLOSED)
@@ -365,6 +369,8 @@ class DL04Reader:
         return result
 
     def _original(self, recording: Recording) -> Transfer:
+        expected_second = (dl04_original.motion_second(recording, self._camera_zone)
+                           if self._camera_zone is not None else None)
         self._batch(dl04_original.metadata_request(recording))
         blocks = None
         deadline = monotonic() + 15
@@ -380,7 +386,12 @@ class DL04Reader:
         if blocks is None or monotonic() >= deadline:
             raise CameraError(Stage.DOWNLOAD, Reason.TIMEOUT)
 
-        if blocks.name != self._expected_original:
+        # OriginalBlocks has already required the exact ASCII motion HD pattern.
+        # Only the independent card reference can also verify the three subsecond digits.
+        if expected_second is not None:
+            if blocks.name[:15] != expected_second:
+                self.download.reject('capture_second', Reason.IDENTITY)
+        elif blocks.name != self._expected_original:
             self.download.reject('card_filename', Reason.IDENTITY)
         self.evidence.phase = 'data'
         self.meter.start('data_request')

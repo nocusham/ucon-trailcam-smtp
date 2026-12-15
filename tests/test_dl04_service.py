@@ -13,9 +13,20 @@ from tools import dl04_record as record
 from tools import dl04_service as tool
 from ucon_trailcam_smtp import native_download
 
-from .test_dl04_original import NAME, STAMP, T
+from .test_dl04_original import (
+    NAME,
+    PREVIEW,
+    ROW,
+    STAMP,
+    T,
+    data_frames,
+    jpeg,
+    metadata,
+    response,
+)
 from .test_dl04_record import HEADER, entry, frame, pair
 from .test_dl04_relay import ADDRESS, PASSWORD, UID
+from .test_dl04_sd import page
 from .test_dl04_session_probe import PRIVATE
 from .test_sdk_original_reference import OriginalFixture
 
@@ -104,6 +115,40 @@ class ServiceProbeTests(OriginalFixture, TestCase):
 
     def test_one_direct_history_export(self):
         self.verify('history')
+
+    def test_second_sample_historical_read_uses_its_own_card_reference(self):
+        later = STAMP + 6
+        photo = jpeg((512, 288), 'blue')
+        name = NAME.replace('000020', '000026')
+        row = (later, *ROW[1:])
+        self.card(ROW, row)
+        for file, data in ((self.hd, photo), (self.preview, PREVIEW)):
+            file.with_name(file.name.replace('000020', '000026')).write_bytes(data)
+        # Input order and alias order are not capture order.
+        self.history['photos'].insert(0, {'alias': 2, 'stamp': later, 'conflict': False})
+        (self.run_dir / 'timeline.private.json').write_text(json.dumps(self.history))
+        self.events[0]['et_utc'] = later
+        self.first.pages = [page(1, row)]
+        self.first.meta = [response(261, metadata(photo, name))]
+        self.first.files = data_frames(photo, stamp=later)
+        self.options.extend(['--sample', '2'])
+        self.assertIn('"sample": 2', self.invoke(mode='history', live=False))
+        self.assertFalse(self.requests)
+        self.verify('history')
+
+    def test_absent_second_sample_cannot_start_first(self):
+        self.options.extend(['--sample', '2'])
+        self.invoke(mode='history', expected=1)
+        self.assertFalse(self.requests)
+        self.udp.assert_not_called()
+
+    def test_ambiguous_second_sample_cannot_wake(self):
+        self.history['photos'].append({'alias': 2, 'stamp': STAMP + 3, 'conflict': False})
+        (self.run_dir / 'timeline.private.json').write_text(json.dumps(self.history))
+        self.options.extend(['--sample', '2'])
+        self.invoke(mode='history', expected=1)
+        self.assertFalse(self.requests)
+        self.udp.assert_not_called()
 
     def test_offline_service_feedback_stays_separate_from_pairs(self):
         self.verify('automatic')

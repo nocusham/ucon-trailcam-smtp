@@ -155,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--sd-copy', type=Path, required=True)
     parser.add_argument('--zone', required=True)
     parser.add_argument('--mode', choices=('automatic', 'history'), required=True)
+    parser.add_argument('--sample', type=int, choices=(1, 2), default=1,
+                        help='Select the first or second motion sample in time order. Never retry another.')
     parser.add_argument('--live', action='store_true', help='Record one authorized read after confirmation.')
     args = parser.parse_args(argv)
     if args.live and not record.isolated():
@@ -170,10 +172,11 @@ def main(argv: list[str] | None = None) -> int:
         if (not values['UCON_ACCOUNT'].strip() or not values['UCON_PASSWORD']
                 or version('p4p-camera-sdk') != '0.1.16'):
             raise ValueError
-        chosen = target(read_run(args.field_run), args.sd_copy, ZoneInfo(args.zone), False)
+        chosen = target(read_run(args.field_run), args.sd_copy, ZoneInfo(args.zone), False, sample=args.sample)
         if any(abs(other - chosen.capture) <= 4 for other in chosen.others):
             raise ValueError
-        print(json.dumps({'preflight': 'ok', 'mode': args.mode, 'network': False, 'card_checked': True}))
+        print(json.dumps({'preflight': 'ok', 'mode': args.mode, 'sample': args.sample,
+                          'network': False, 'card_checked': True}))
         if not args.live:
             return 0
         print('Confirm exclusive account use, the same authorized DL04 and card, and one wake workflow.')

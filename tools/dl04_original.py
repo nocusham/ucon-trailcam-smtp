@@ -55,14 +55,16 @@ def dimensions(data: bytes) -> tuple[int, int]:
     return width, height
 
 
-def target(history: dict, source: Path, zone: ZoneInfo, page_check: bool) -> Target:
+def target(history: dict, source: Path, zone: ZoneInfo, page_check: bool, *, sample: int = 1) -> Target:
     field = field_window(history)
     if history.get('late_sample') is not True or 'cloud_error' in history:
         raise ValueError
-    # Freeze the earliest motion-window sample. Never skip to another photo after a failure.
+    # Freeze the chosen motion sample before access. Never fall through to another photo.
     candidates = [(stamp, i) for i, stamp in enumerate(field.samples)
                   if field.begin <= stamp < field.end and window_for(stamp, history).startswith('motion_')]
-    capture, position = min(candidates)
+    if type(sample) is not int or sample not in (1, 2) or sample > len(candidates):
+        raise ValueError
+    capture, position = sorted(candidates)[sample - 1]
     others = field.samples[:position] + field.samples[position + 1:]
     entries = index_entries(source)
     keys = [(t, length, event, flag) for t, _, length, event, flag in entries]

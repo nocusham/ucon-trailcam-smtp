@@ -814,17 +814,51 @@ Five gap-free conversations from one device group carried original still transfe
 
 Only reviewed aggregates are recorded here. Raw traffic, identifiers, private paths, precise activity times, file names, digests and media remain outside the repository. See the [optional same-image plan](DL04_READ_SESSION.md#optional-same-image-comparison).
 
+### Same-image app comparison
+
+The operator reported three connection actions and two downloaded images in a minute-only SD display. This went beyond the intended single connection and one unambiguous selection. Treat it as an observational comparison. The app-filtered file contained 8,763 frames with no recorded length truncation or clock reversal. Completeness and drop counts cannot be established. Three groups of directory and relay requests were visible. The same conversation value recurred, and two attempts reused a flow. Separating attempts before comparing sequence numbers avoided mistaking a restart for conflicting data.
+
+| Observation | First attempt | Second attempt | Third attempt |
+| --- | ---: | ---: | ---: |
+| Wake requests / replies | 48 / 47 | 52 / 51 | 44 / 44 |
+| Relay access requests / replies | 16 / 0 | 16 / 0 | 1 / 1 |
+| Compact alive replies / outgoing binding echoes | 12 / 0 | 12 / 0 | 69 / 69 |
+| Outbound KCP datagrams | 372 | 357 | 417 |
+| Before first compact reply | 49 | 53 | 0 |
+| Zero route | 372 | 357 | 0 |
+| Matching first compact reply | 0 | 0 | 417 |
+| Distinct inbound PUSH keys / copies | 128 / 1,016 | 128 / 1,017 | 1,289 / 249 |
+| Repeat-only UDP payload bytes | 608,486 | 700,702 | 296,341 |
+| Relay UDP payload bytes in both directions | 742,227 | 845,284 | 1,824,216 |
+
+The first two attempts already carried media. Every outbound KCP segment was an ACK, including many after the compact reply. Both attempts repeated every one of their 128 observed PUSH keys. No SD request was observed in either. Repeat-only datagrams accounted for 1,309,188 of their combined 1,587,511 relay payload bytes. The entire trace accounted for 3,411,727 relay payload bytes at the phone. Billed SIM usage and the physical wake count remain unknown.
+
+Only the third attempt had an observed relay access reply, outgoing binding echoes and SD list requests. A live-stop request preceded the first list by about 39 ms. Two list requests returned 23 rows in total. Eight previews and three HD stills passed block coverage, length, camera MD5 and JPEG decoding. One extra HD still appeared before the target list. Packet order cannot determine every UI action. The two PIR originals followed in one binding. Each independently passed the reader's identity, name, size and image checks. A private content comparison on the operator's VM matched both to the indexed card originals. The same files had matched the two separate service checks. The final logout reply echoed the binding, which still cannot confirm remote release.
+
+| PIR file metric | First reference | Second reference |
+| --- | ---: | ---: |
+| Verified image blocks | 260 | 450 |
+| App file PUSH copies / distinct repeated keys | 51 / 41 | 85 / 79 |
+| Copies after first observed feedback | 48 | 85 |
+| App file copies by quarter | 0 / 11 / 20 / 20 | 7 / 15 / 41 / 22 |
+| Median first app feedback for file keys, microseconds | 6,732 | 4,746 |
+| File copies in corresponding single service check | 0 | 9 |
+
+The [routing comparison](DL04_MEASUREMENTS.md#compare-host-feedback) at [`7b9c9f7fb579`](https://github.com/nocusham/ucon-trailcam-smtp/commit/7b9c9f7fb579b56ed5116a24fc60001fcdcadcfe) also covered the previous archive and six checked VM recordings. One older app attempt showed the combination of no access reply, 16 access requests, compact replies and 252 zero-route KCP datagrams. The other 28 had an access reply and no observed route disagreement after the first compact reply. On the VM all 4,448 outgoing KCP datagrams matched their first compact reply, including 1,941 native and 1,666 SDK datagrams in the paired series and 318 automatic and 523 historical datagrams in the separate service checks. All ten VM attempts had an access reply.
+
+The zero-route pattern seen during app connection attempts was absent from the successful VM transfers. It cannot prove the relay discarded an ACK or explain all repeats. The matched images do not control for network conditions, live media, app previews, list size or observation time. For the later static review, check how the app handles media arriving before session readiness, activates the return route, processes access replies and resets state on reconnect. Keep reader behavior unchanged.
+
 ### Step 8 follow-up verification
 
-The [revised source](https://github.com/nocusham/ucon-trailcam-smtp/commit/62e5358dc15dad85966f2820d290ac3e87ec7ee0) includes the [delayed-event safeguards](../SERVICE.md#dl04-downloads-and-rollback), transport counters and [three-cycle trial](DL04_SERVICE.md#three-cycle-worker-trial). A synthetic case on the earlier candidate exposed a second identity after a successful download. The worker now waits at the polling edge before reserving a download, waits for a later successful poll after a new managed download, and rechecks exclusivity before SMTP. The history path includes unselected cloud events when checking local and remote originals. No live misdelivery was observed.
+The [revised source](https://github.com/nocusham/ucon-trailcam-smtp/commit/7b9c9f7fb579b56ed5116a24fc60001fcdcadcfe) includes the [delayed-event safeguards](../SERVICE.md#dl04-downloads-and-rollback), transport counters and [three-cycle trial](DL04_SERVICE.md#three-cycle-worker-trial). A synthetic case on the earlier candidate exposed a second identity after a successful download. The worker now waits at the polling edge before reserving a download, waits for a later successful poll after a new managed download, and rechecks exclusivity before SMTP. The history path includes unselected cloud events when checking local and remote originals. No live misdelivery was observed.
 
 The [worker simulations](../../tests/test_dl04_worker.py) exercised the actual worker loop with a mocked account, isolated SQLite state, synthetic Ethernet frames and an in-memory relay. One deferred original became eligible on the third cycle. A delayed competitor kept it on hold. Another independent event stayed pending without a second wake. A stalled recording initially allowed a second HTTP request. The revised checks require new bidirectional HTTPS payload after each request starts. Simulated one-way capture, interruption during metadata and a failed download stopped subsequent work. The probe allows bounded logout and local closure on an error.
 
 | Overlapping offline suites | CPython 3.12.16 | CPython 3.13.5 | CPython 3.14.4 |
 | --- | ---: | ---: | ---: |
-| Application | 925/925 | 925/925 | 925/925 |
-| DL04, native service and SDK tests | 316/316 | 316/316 | 316/316 |
-| SDK-free source checks | 274/274 | 274/274 | 274/274 |
+| Application | 927/927 | 927/927 | 927/927 |
+| DL04, native service and SDK tests | 318/318 | 318/318 | 318/318 |
+| SDK-free source checks | 276/276 | 276/276 | 276/276 |
 | SDK-free unpacked wheel checks | 167/167 | 167/167 | 167/167 |
 | Native service tests outside the checkout with installed wheel | 32/32 | 32/32 | 32/32 |
 | Separate XG-23 suite | 25/25 | 25/25 | 25/25 |

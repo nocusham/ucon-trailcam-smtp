@@ -110,7 +110,7 @@ Plan this separately from any VM worker or service check. Use only a previously 
 - Use an existing signed-in session. Arm Ucon-only private RAW capture with full packets in both directions **before opening Ucon**. Disable TLS interception, key logging and remote capture output. If sign-in is required, stop before entering credentials. Keep login outside the test.
 - Open the camera once, switch to the SD list, select the known calendar day once if available and request at most the agreed HD original. Stop if the date or exact row cannot be selected, capture fails, the time budget expires or the app asks to change settings. No retries, changes to SIM settings or additional sessions.
 - Return to the camera overview, close Ucon, allow cleanup traffic to finish, then stop capture. Preserve partial traces privately. Separate automatic transfers from the operator's selection wherever possible. Compare sequence, integrity and the independent reference before calling a transfer a match.
-- [Earlier Android evidence](TEST_EVIDENCE.md#private-android-capture-review) already includes repeated and distinct HD requests in a single binding. A new comparison should address a missing target or a specific timing question.
+- [Earlier Android evidence](TEST_EVIDENCE.md#private-android-capture-review) already includes repeated and distinct HD requests in a single binding. The [same-image comparison](TEST_EVIDENCE.md#same-image-app-comparison) has since checked two PIR originals. Any further comparison should address a specific remaining question.
 
 ### Review a capture offline
 

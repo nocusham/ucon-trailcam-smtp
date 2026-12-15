@@ -4,6 +4,7 @@ import hashlib
 import heapq
 import json
 import re
+import struct
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
@@ -26,9 +27,37 @@ _OUTBOUND = 0x00241409
 class _Push:
     first: int
     fingerprint: tuple[int, bytes]
+    wire_time: int
+    quarter: int | None
     direct: int | None = None
     cumulative: int | None = None
     copies: list[int] = field(default_factory=list)
+
+
+def _quarter(body: bytes, fragment: int) -> int | None:
+    """Only self-contained, correctly shaped type-3 263 blocks have a known position."""
+    if fragment or len(body) < 40:
+        return None
+    kind, channel, size, code = struct.unpack_from('<4I', body)
+    media, count, number, offset, length = struct.unpack_from('<10xBxHHII', body, 16)
+    if (kind not in (4, 0x1000004) or channel or code != 263 or size != len(body) - 16
+            or media != 3 or number >= count or offset != number * 1200 or not 1 <= length <= 1200
+            or (number + 1 < count and length != 1200) or len(body) - 40 not in (length, 1200)
+            or any(body[40 + length:])):
+        return None
+    return 4 * number // count
+
+
+def _window_samples(histogram: Counter[int]) -> list[int] | None:
+    """Minimum, median (nearest rank) and maximum advertised slots per segment."""
+    if not histogram:
+        return None
+    needed = (sum(histogram.values()) + 1) // 2
+    for slots, count in sorted(histogram.items()):
+        needed -= count
+        if needed <= 0:
+            return [min(histogram), slots, max(histogram)]
+    raise ValueError
 
 
 class _Stream:
@@ -59,6 +88,9 @@ class _Attempt:
         self.streams: dict[tuple[bytes, int], _Stream] = {}
         self.packets: Counter[str] = Counter()
         self.unique = self.repeats = 0
+        self.windows: dict[bool, Counter[int]] = {True: Counter(), False: Counter()}
+        self.transport: Counter[str] = Counter()
+        self.tick_deltas: list[int] = []
 
     def observe(self, stamp: int, incoming: bool, flow: bytes, datagram: bytes) -> None:
         plain = wire.decode(datagram)
@@ -70,10 +102,20 @@ class _Attempt:
         if not wire.valid_segments(data, int.from_bytes(data[:4], 'little')):
             raise ValueError
         kinds = set()
-        for conv, cmd, fragment, _, sn, una, body in kcp_segments(data):
+        position = acknowledgements = 0
+        for conv, cmd, fragment, window, sn, una, body in kcp_segments(data):
+            # The common parser skips the KCP ts field. Read it only in this offline pass.
+            wire_time, = struct.unpack_from('<I', data, position + 8)
+            position += 24 + len(body)
+            self.windows[incoming][window] += 1
             key = flow, conv
             stream = self.streams.get(key)
             if not incoming:
+                if cmd == 82:
+                    acknowledgements += 1
+                    if stream and (seen := stream.pushes.get(sn)) and seen.direct is None:
+                        self.transport['first_ack_echo' if seen.wire_time == wire_time else
+                                       'first_ack_different_ts'] += 1
                 if stream:
                     stream.feedback(stamp, cmd, sn, una)
                 continue
@@ -88,7 +130,7 @@ class _Attempt:
                 self.unique += 1
                 if self.unique > 65536:
                     raise OverflowError
-                stream.pushes[sn] = _Push(stamp, fingerprint)
+                stream.pushes[sn] = _Push(stamp, fingerprint, wire_time, _quarter(body, fragment))
                 heapq.heappush(stream.pending, (stream.offset(sn), sn))
                 kinds.add('new')
             elif push.fingerprint != fingerprint:
@@ -97,32 +139,61 @@ class _Attempt:
                 self.repeats += 1
                 if self.repeats > 262144:
                     raise OverflowError
+                # Compare each copy with the first observed sender clock for the same key.
+                delta = (wire_time - push.wire_time) & 0xffffffff
+                if 0 < delta < 2**31:
+                    self.tick_deltas.append(delta)
+                self.transport['ts_same' if not delta else
+                               'ts_forward' if delta < 2**31 else 'ts_backward_or_half'] += 1
                 push.copies.append(stamp)
                 kinds.add('repeat')
+        if acknowledgements:
+            self.transport['ack_segments'] += acknowledgements
+            self.transport['ack_single' if acknowledgements == 1 else 'ack_grouped'] += 1
         if 'repeat' in kinds:
             self.packets['repeat_only' if len(kinds) == 1 else 'mixed_with_repeat'] += 1
 
 
-def _distribution(values: list[int]) -> list[int] | None:
-    """Nearest-rank p50, p90 and p99 in microseconds, including zero-delay observations."""
+def _distribution(values: list[int], divisor: int = 1000) -> list[int] | None:
+    """Nearest-rank p50, p90 and p99, converting nanoseconds to microseconds by default."""
     if not values:
         return None
     data = sorted(values)
-    return [data[(len(data) * q - 1) // 100] // 1000 for q in (50, 90, 99)]
+    return [data[(len(data) * q - 1) // 100] // divisor for q in (50, 90, 99)]
 
 
 class _Totals:
     def __init__(self) -> None:
         self.counts: Counter[str] = Counter()
         self.phases: Counter[str] = Counter()
+        self.transport: Counter[str] = Counter()
+        self.windows: dict[bool, Counter[int]] = {True: Counter(), False: Counter()}
+        self.blocks = [0] * 4
+        self.copies = [0] * 4
+        self.runs: list[int] = []
+        self.tick_deltas: list[int] = []
         self.delays: dict[str, list[int]] = {k: [] for k in (
             'first_feedback', 'feedback_repeated', 'feedback_once', 'first_repeat', 'repeat_after_feedback')}
 
     def add(self, attempt: _Attempt) -> None:
         self.counts.update(attempt.packets)
         self.counts.update(unique=attempt.unique, repeats=attempt.repeats)
+        self.transport.update(attempt.transport)
+        self.tick_deltas.extend(attempt.tick_deltas)
+        for direction, windows in attempt.windows.items():
+            self.windows[direction].update(windows)
         for stream in attempt.streams.values():
+            # Contiguous repeated keys in sequence space, independent of packet order.
+            previous = None
+            for number in sorted(stream.offset(n) for n, p in stream.pushes.items() if p.copies):
+                if previous is None or number != previous + 1:
+                    self.runs.append(0)
+                self.runs[-1] += 1
+                previous = number
             for push in stream.pushes.values():
+                if push.quarter is not None:
+                    self.blocks[push.quarter] += 1
+                    self.copies[push.quarter] += len(push.copies)
                 times = [t for t in (push.direct, push.cumulative) if t is not None]
                 first = min(times) if times else None
                 if first is None:
@@ -139,6 +210,8 @@ class _Totals:
                     self.delays['first_repeat'].append(push.copies[0] - push.first)
                 for stamp in push.copies:
                     self.phases[_PHASES[bisect_right(attempt.marks, stamp)]] += 1
+                    self.transport['after_una' if push.cumulative is not None and stamp > push.cumulative
+                                   else 'without_prior_una'] += 1
                     if first is None:
                         relation = 'unknown'
                     elif stamp > first:
@@ -149,7 +222,13 @@ class _Totals:
                     self.counts['copies_' + relation] += 1
 
     def report(self) -> dict:
-        return {'counts': dict(self.counts), 'repeat_phase': dict(self.phases),
+        details = {'counts': dict(self.transport), 'forward_ticks_p50_p90_p99': _distribution(self.tick_deltas, 1),
+                   'window_min_median_max': {'in': _window_samples(self.windows[True]),
+                                             'out': _window_samples(self.windows[False])},
+                   'runs': len(self.runs), 'longest_run': max(self.runs, default=0),
+                   'singleton_runs': self.runs.count(1), 'file_keys_by_quarter': self.blocks,
+                   'file_copies_by_quarter': self.copies}
+        return {'counts': dict(self.counts), 'repeat_phase': dict(self.phases), 'transport': details,
                 'us_p50_p90_p99': {k: _distribution(v) for k, v in self.delays.items()}}
 
 

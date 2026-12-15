@@ -8,8 +8,8 @@ from ucon_trailcam_smtp.camera import _p4p as wire
 from .test_dl04_record import segment
 
 
-def feedback(sn, una, command=82):
-    return struct.pack('<IBBHIIII', 31, command, 0, 100, 0, sn, una, 0)
+def feedback(sn, una, command=82, *, clock=0, window=100):
+    return struct.pack('<IBBHIIII', 31, command, 0, window, clock, sn, una, 0)
 
 
 class FeedbackTests(unittest.TestCase):
@@ -61,6 +61,37 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(row['counts']['cumulative_first'], 1)
         self.assertEqual(row['counts']['both_first'], 1)
         self.assertEqual(row['us_p50_p90_p99']['feedback_once'], [1, 3, 3])
+
+    def test_sender_timestamp_wrap_ack_grouping_una_and_sequence_runs(self):
+        for sn in (0xfffffffe, 0xffffffff, 0, 3):
+            self.packet(1, segment(sn, clock=0xfffffff0))
+        self.packet(2, feedback(0xfffffffe, 1, clock=0xfffffff0, window=0)
+                    + feedback(0xffffffff, 1, window=4), False)
+        self.packet(3, feedback(0, 1, clock=0xfffffff0, window=8), False)
+        for sn, ts in ((0, 16), (0xffffffff, 0xfffffff0), (0xfffffffe, 0xffffffef), (3, 0), (0, 17)):
+            self.packet(4, segment(sn, clock=ts))
+        t = self.report()['transport']
+        self.assertEqual(t['counts'], {'ack_segments': 3, 'ack_grouped': 1, 'ack_single': 1,
+                         'first_ack_echo': 2, 'first_ack_different_ts': 1, 'after_una': 4,
+                         'without_prior_una': 1, 'ts_forward': 3, 'ts_same': 1, 'ts_backward_or_half': 1})
+        self.assertEqual(t['forward_ticks_p50_p90_p99'], [32, 33, 33])
+        self.assertEqual(t['window_min_median_max'], {'in': [100] * 3, 'out': [0, 4, 8]})
+        self.assertEqual((t['runs'], t['longest_run'], t['singleton_runs']), (2, 3, 1))
+
+    def test_quarters_only_for_self_contained_consistent_file_headers(self):
+        def block(n, kind=3):
+            return (struct.pack('<4I', 4, 0, 1224, 263)
+                    + struct.pack('<4xI2xBxHHII', 20, kind, 4, n, 1200 * n, 1200) + bytes(1200))
+        for n in range(4):
+            for _ in range(n + 1):
+                self.packet(10, segment(n, block(n)))
+        self.packet(10, segment(5, block(2), fragment=1))
+        self.packet(10, segment(6, block(1, kind=2)))
+        self.packet(10, segment(7, block(4)))
+        self.packet(10, segment(8, block(1)[:-1]))
+        t = self.report()['transport']
+        self.assertEqual(t['file_keys_by_quarter'], [1, 1, 1, 1])
+        self.assertEqual(t['file_copies_by_quarter'], [0, 1, 2, 3])
 
     def test_reject_conflicts_and_malformed_feedback(self):
         self.packet(0, segment())

@@ -1,6 +1,7 @@
 import sqlite3
 import unittest
 from types import SimpleNamespace
+
 from ucon_trailcam_smtp.service_cycle import run_cycle
 
 
@@ -18,8 +19,10 @@ class CycleTests(unittest.IsolatedAsyncioTestCase):
         async def cloud():
             record('cloud')
             return status
+        async def download(profile, devices):
+            return record('download-' + profile.name)
         code = await run_cycle(profiles, cloud=cloud, devices=lambda: ['same session'],
-                               download=lambda p, d: record('download-'+p.name),
+                               download=download,
                                deliver=lambda ps: record('mail-'+','.join(p.name for p in ps)),
                                alerts=lambda s: record('alarm-'+s), download_enabled=enabled,
                                relay_uids=(lambda: eligible) if eligible is not None else None,

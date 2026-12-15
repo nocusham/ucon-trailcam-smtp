@@ -1,4 +1,5 @@
 """Historical export isolation and verified original reuse."""
+import asyncio
 import hashlib
 import json
 import sqlite3
@@ -7,7 +8,9 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+
 from PIL import Image
+
 from ucon_trailcam_smtp.history_download import export_history
 
 
@@ -60,8 +63,8 @@ class HistoryDownloadTests(unittest.TestCase):
 
     def run_export(self,limit=3):
         before=self.db.serialize()
-        code=export_history(self.db,'a',self.local,self.remote,self.root/'exports',
-                            limit,self.relay,emit=lambda _:None)
+        code=asyncio.run(export_history(self.db,'a',self.local,self.remote,self.root/'exports',
+                            limit,self.relay,emit=lambda _:None))
         self.assertEqual(self.db.serialize(),before)
         folder=next((self.root/'exports').iterdir())
         records=[json.loads(line) for line in (folder/'manifest.jsonl').read_text().splitlines()]

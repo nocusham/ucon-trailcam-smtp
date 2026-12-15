@@ -1,6 +1,6 @@
 # DL04 repeatability and reader order
 
-[Step 7 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) compares two checkout readers on one authorized DL04. The [SDK reference](../../tools/dl04_reference.py) uses the deferred-total adapter and the service download function. The readers share login, device selection, checked relay setup and logout. The installed worker still uses the SDK. No worker, queue, SMTP or camera settings change is part of this test.
+[Step 7 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) compares two checkout readers on one authorized DL04. The [SDK reference](../../tools/dl04_reference.py) uses the deferred-total adapter and the service download function. The readers share login, device selection, checked relay setup and logout. The worker defaults to the SDK and supports [per-camera selection](../CONFIGURATION.md#dl04-reader-selection). No worker, queue, SMTP or camera settings change is part of this test.
 
 ## Question and baseline
 

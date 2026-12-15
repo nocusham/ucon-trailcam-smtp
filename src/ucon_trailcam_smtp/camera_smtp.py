@@ -1,26 +1,33 @@
 """Explicit per-camera SMTP routing test; no cloud or camera access."""
 import argparse
 import datetime as dt
-import os
 import re
 import sqlite3
+import time
 import tomllib
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ucon_trailcam_smtp.queue_smtp import DeliveryError, ready_rows, process, validate_destination
+from ucon_trailcam_smtp.history_receipts import camera_uncertain
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE
+from ucon_trailcam_smtp.queue_smtp import (
+    DeliveryError,
+    process,
+    ready_rows,
+    validate_destination,
+)
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 from ucon_trailcam_smtp.service_download import DEFAULT_BATCH_LIMIT, parse_batch_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval, validate_interval
 from ucon_trailcam_smtp.smtp_retry import retry_due
 from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES
-from ucon_trailcam_smtp.smtp_transport import public_revierwelt_route, require_secure_authentication
-import time
-from ucon_trailcam_smtp.history_receipts import camera_uncertain
+from ucon_trailcam_smtp.smtp_transport import (
+    public_revierwelt_route,
+    require_secure_authentication,
+)
 
 
 @dataclass(frozen=True)
@@ -43,6 +50,8 @@ class Camera:
     download_batch_limit: int = DEFAULT_BATCH_LIMIT
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES
     timezone: str = DEFAULT_TIMEZONE
+    reader: str = "sdk"
+    camera_timezone: str | None = None
 
     def route(self):
         return {key: getattr(self, key) for key in
@@ -62,6 +71,23 @@ def mailbox(value):
     if not re.fullmatch(r'[A-Za-z0-9.!#$%&\'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z0-9-]+', value):
         raise DeliveryError('Use exactly one bare email address per sender and recipient')
     return value
+
+
+def camera_download(raw, default_limit):
+    """Only a specific camera may opt into the DL04 reader."""
+    if not isinstance(raw, dict) or set(raw) - {'reader', 'camera_timezone', 'batch_limit'}:
+        raise ValueError('Invalid camera download configuration')
+    options = raw.copy()
+    reader = options.pop('reader', 'sdk')
+    if reader not in ('sdk', 'native'):
+        raise ValueError('Camera download reader must be sdk or native')
+    zone = options.pop('camera_timezone', None)
+    if zone is not None or reader == 'native':
+        try:
+            ZoneInfo(zone)
+        except (TypeError, ValueError, ZoneInfoNotFoundError):
+            raise ValueError('Set camera_timezone to the IANA zone used by the camera clock') from None
+    return parse_batch_limit(options, default_limit), reader, zone
 
 
 def load_profiles(path):
@@ -92,7 +118,7 @@ def load_profiles(path):
     for entry in data['cameras']:
         if not isinstance(entry, dict) or set(entry) - {'name', 'uid', 'enabled', 'smtp', 'inactivity_warning', 'inactivity_days', 'download'}:
             raise DeliveryError('Unknown camera option')
-        download_limit = parse_batch_limit(entry.get('download'), default_download)
+        download_limit, reader, camera_zone = camera_download(entry.get('download', {}), default_download)
         name, uid = string(entry, 'name'), string(entry, 'uid')
         enabled = entry.get('enabled', True)
         inactivity_warning = entry.get('inactivity_warning', False)
@@ -142,7 +168,7 @@ def load_profiles(path):
             rw.add(recipient.lower())
         profiles.append(Camera(name, uid, enabled, host, port, security, sender, recipient,
                                username, password_env, mode, limit, password, inactivity_warning, inactivity_days,
-                               download_limit, max_message_bytes, timezone))
+                               download_limit, max_message_bytes, timezone, reader, camera_zone))
     return profiles
 
 
@@ -183,7 +209,8 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
         if send_enabled and pacer is not None and not retry_due(db, p.uid, int(time.time())):
             emit(f'Camera {p.name}: SMTP retry not due; deferred.')
             continue
-        items = ready_rows(db, begin, end, p.limit, state, camera_uid=p.uid)
+        items = ready_rows(db, begin, end, p.limit, state, camera_uid=p.uid,
+                           for_delivery=send_enabled, emit=emit)
         if send_enabled and pacer is not None and p.mode == 'single':
             items = items[:1]
         password = None
@@ -226,8 +253,12 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
 
 
 def main():
+    from ucon_trailcam_smtp.mail_message import (
+        build_message,
+        load_original,
+        send_message,
+    )
     from ucon_trailcam_smtp.queue_download import batch_lock
-    from ucon_trailcam_smtp.mail_message import load_original, build_message, send_message
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True, type=Path)
     parser.add_argument('--queue-db', required=True, type=Path)

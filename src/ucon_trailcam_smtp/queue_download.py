@@ -10,9 +10,9 @@ from pathlib import Path
 from uuid import uuid4
 
 from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES
-from ucon_trailcam_smtp.event_match import match_events
 from ucon_trailcam_smtp.download_attempts import register_attempt
-from ucon_trailcam_smtp.history_receipts import protected
+from ucon_trailcam_smtp.event_match import match_events
+from ucon_trailcam_smtp.history_receipts import observations, protected
 
 
 @contextmanager
@@ -30,9 +30,16 @@ def batch_lock(path, *, create=False):
 
 def load_rows(path, uid, begin, end):
     with closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)) as db:
-        return db.execute('SELECT itemid,et_utc,state,metadata_json FROM events '
+        rows = db.execute('SELECT itemid,et_utc,state,metadata_json FROM events '
                           'WHERE camera_uid=? AND et_utc>=? AND et_utc<? ORDER BY et_utc,itemid',
                           (uid, begin - 4, end + 4)).fetchall()
+        stamps = {r[0]: r[1] for r in rows}
+        for ident, (stamp, state, raw) in observations(db, uid, begin - 4, end + 4).items():
+            if ident not in stamps:
+                rows.append((ident, stamp, state, raw))
+            elif stamps[ident] != stamp:
+                raise ValueError('Conflicting cloud capture identity')
+        return rows
 
 
 def eligible(row, begin, end):
@@ -105,6 +112,34 @@ def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None)
                 raise ValueError('Missing registered download attempt')
 
 
+def store_download(path, uid, ident, stamp, sd, output, write, validate, *, expected=None):
+    """Use the same attempt, fsync and atomic receipt protocol for both readers."""
+    root = Path(output).resolve()
+    anchor = root.parent
+    while not anchor.exists():
+        anchor = anchor.parent
+    key = hashlib.sha256(json.dumps([uid, ident]).encode()).hexdigest()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder = root / key
+    attempt = folder / ('attempt-' + uuid4().hex)
+    # Register intent before creating the attempt directory.
+    register_attempt(path, uid, ident, attempt)
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if folder.is_symlink():
+        raise ValueError('Unsafe original directory')
+    attempt.mkdir(mode=0o700)
+    dest = write(attempt)
+    dest = Path(dest).absolute()
+    if dest.parent != attempt or dest.resolve() != dest:
+        raise ValueError('Original is outside its registered attempt')
+    details = digest_file(dest, validate, synchronize=True)
+    if expected is not None and details != expected:
+        raise ValueError('Stored bytes differ from the verified original')
+    sync_directories(attempt, anchor)
+    record_download(path, uid, ident, stamp, sd, dest, details, attempt=attempt)
+    return details
+
+
 def download_batch(session, path, uid, rows, begin, end, events, output, limit, download, validate,
                    *, retry_ids=None, on_failure=None):
     results = match_events([r[1] for r in rows], events)
@@ -121,35 +156,17 @@ def download_batch(session, path, uid, rows, begin, end, events, output, limit, 
     selected = [(r, m) for r, m in pending if m[1] == 'matched'][:limit]
     missing = sum(m[1] != 'matched' for r, m in pending)
     completed = 0
-    root = Path(output).resolve()
-    anchor = root.parent
-    while not anchor.exists():
-        anchor = anchor.parent
     for (ident, stamp, _, _), (_, _, sd) in selected:
         event, = [e for e in events if e.start_time == sd and e.event_type == 4 and e.length == 65535]
-        key = hashlib.sha256(json.dumps([uid, ident]).encode()).hexdigest()
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        folder = root / key
-        attempt = folder / ('attempt-' + uuid4().hex)
-        # Register intent before creating the attempt directory.
-        register_attempt(path, uid, ident, attempt)
-        folder.mkdir(mode=0o700, exist_ok=True)
-        if folder.is_symlink():
-            raise ValueError('Unsafe original directory')
-        attempt.mkdir(mode=0o700)
-        try:
-            dest = download(session, event, 3, attempt / f'event4_{sd}_original.jpg',
-                            preserve_filename=True)
-        except TimeoutError:
-            if on_failure is not None:
-                on_failure(ident, 'download_timeout')
-            raise
-        dest = Path(dest).absolute()
-        if dest.parent != attempt or dest.resolve() != dest:
-            raise ValueError('Original is outside its registered attempt')
-        details = digest_file(dest, validate, synchronize=True)
-        sync_directories(attempt, anchor)
-        record_download(path, uid, ident, stamp, sd, dest, details, attempt=attempt)
+        def write(attempt, event=event, sd=sd, ident=ident):
+            try:
+                return download(session, event, 3, attempt / f'event4_{sd}_original.jpg',
+                                preserve_filename=True)
+            except TimeoutError:
+                if on_failure is not None:
+                    on_failure(ident, 'download_timeout')
+                raise
+        details = store_download(path, uid, ident, stamp, sd, output, write, validate)
         completed += 1
         session.stage_notes.append(f'Queue original committed: cloud={stamp}, SD={sd}, '
                                    f'{details[2]}x{details[3]}, {details[1]} bytes')

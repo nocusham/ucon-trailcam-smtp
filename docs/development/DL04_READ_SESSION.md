@@ -1,6 +1,6 @@
 # Guided DL04 read-only field check
 
-Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). The [first field comparison](TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads and a fresh session after idle. The camera recorded both disconnects. The revised logout has offline coverage and relay resource release remains unconfirmed. The installed worker still uses SDK 0.1.16.
+Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). The [first field comparison](TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads and a fresh session after idle. The camera recorded both disconnects. The revised logout has offline coverage and relay resource release remains unconfirmed. The installed worker defaults to SDK 0.1.16. For a service read use the [separate recorded check](DL04_SERVICE.md).
 
 **Give the account to one client at a time.** The operator has seen the official app ask for a new login after a script signed in. Treat the whole account as exclusive, including its other cameras. The reverse direction and the server's precise invalidation rules are unverified. The guide cannot stop clients on other machines.
 
@@ -101,6 +101,16 @@ run="$HOME/dl04-field-REPLACE_WITH_RUN_DIRECTORY"
 5. Continue to shutdown. There is no return to the online script. Never run another login just to check the phone result.
 
 A standalone observation uses `"$py" -m tools.dl04_field --app-only ubox` or `--app-only ucon` in its **own** exclusive window. Use an already enrolled device and its own account. Keep UBox observations separate from DL04 acceptance. No re-enrollment or APK inspection is required. [Additional Android analysis](UBOX_UCON_APP_ANALYSIS.md#questions-for-a-separate-operator-run) is a separate operator task.
+
+### Optional same-image comparison
+
+Plan this separately from any VM worker or service check. Use only a previously authorized phone and camera. Agree on the time, data and wake budget first. A phone session can automatically download previews or a different original, start live media or send multiple wake packets. Host traffic cannot enforce a SIM limit.
+
+- Identify a known motion still locally using the independent card index and camera zone. Check how many recordings share the displayed minute. If the app shows only minutes and the choice is ambiguous, stop without choosing a file.
+- Use an existing signed-in session. Arm Ucon-only private RAW capture with full packets in both directions **before opening Ucon**. Disable TLS interception, key logging and remote capture output. If sign-in is required, stop before entering credentials. Keep login outside the test.
+- Open the camera once, switch to the SD list, select the known calendar day once if available and request at most the agreed HD original. Stop if the date or exact row cannot be selected, capture fails, the time budget expires or the app asks to change settings. No retries, changes to SIM settings or additional sessions.
+- Return to the camera overview, close Ucon, allow cleanup traffic to finish, then stop capture. Preserve partial traces privately. Separate automatic transfers from the operator's selection wherever possible. Compare sequence, integrity and the independent reference before calling a transfer a match.
+- [Earlier Android evidence](TEST_EVIDENCE.md#private-android-capture-review) already includes repeated and distinct HD requests in a single binding. The [same-image comparison](TEST_EVIDENCE.md#same-image-app-comparison) has since checked two PIR originals. Any further comparison should address a specific remaining question.
 
 ### Review a capture offline
 

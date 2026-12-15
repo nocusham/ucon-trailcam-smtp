@@ -155,7 +155,9 @@ security = "tls"
             with db:
                 db.execute("DELETE FROM historical_deliveries WHERE camera_uid='a'")
                 db.executemany("INSERT INTO events VALUES (?,?,?,'{}','downloaded')", rows)
-            begin_delivery(db, rows, mid, {'host': 'original.example.invalid'})
+            # The two original seconds must each be exclusive to their own capture.
+            verified = [(*row, '{}', sd) for row, sd in zip(rows, (99, 104), strict=True)]
+            begin_delivery(db, verified, mid, {'host': 'original.example.invalid'})
         return mid
 
     def test_automatic_acceptance_after_reopen_keeps_evidence_and_other_camera(self):

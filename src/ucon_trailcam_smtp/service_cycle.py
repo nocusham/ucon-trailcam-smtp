@@ -1,5 +1,6 @@
 """One sequential service cycle; callbacks isolate network and local operations."""
 import sqlite3
+
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 
 
@@ -26,7 +27,7 @@ async def run_cycle(profiles, *, cloud, devices, download, deliver, alerts,
             if eligible is not None and p.uid not in eligible:
                 continue
             try:
-                failed |= bool(download(p, devices()))
+                failed |= bool(await download(p, devices()))
             except sqlite3.Error:
                 raise
             except Exception as exc:

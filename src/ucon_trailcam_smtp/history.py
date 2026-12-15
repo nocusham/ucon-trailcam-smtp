@@ -1,28 +1,31 @@
 """Preview, export or explicitly send one configured camera's historical photos."""
 import argparse
 import asyncio
-from collections import Counter
-from contextlib import closing
 import datetime as dt
-import logging
 import json
-from pathlib import Path
+import logging
 import sqlite3
 import time
 import tomllib
+from collections import Counter
+from contextlib import closing
+from functools import partial
+from importlib.metadata import version
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ucon_trailcam_smtp.camera import CameraError
 from ucon_trailcam_smtp.camera_selection import profile_uid, select_device
 from ucon_trailcam_smtp.camera_smtp import load_profiles
 from ucon_trailcam_smtp.camera_telemetry import camera_observation
 from ucon_trailcam_smtp.cloud_intake import MAX_STEP, login_blocked
-from ucon_trailcam_smtp.queue_download import batch_lock
 from ucon_trailcam_smtp.event_metadata import event_metadata
-from ucon_trailcam_smtp.service_download import effective_batch_limit
 from ucon_trailcam_smtp.history_receipts import observations
-from ucon_trailcam_smtp.smtp_pacing import parse_interval, validate_interval
 from ucon_trailcam_smtp.maintenance_guard import require_startable
+from ucon_trailcam_smtp.queue_download import batch_lock
 from ucon_trailcam_smtp.safe_diagnostics import cloud_fields, error_fields
+from ucon_trailcam_smtp.service_download import effective_batch_limit
+from ucon_trailcam_smtp.smtp_pacing import parse_interval, validate_interval
 
 
 def date_range(first, last, timezone, now):
@@ -114,18 +117,26 @@ async def run(args):
     require_startable(args.config, args.queue_db)
     # Lazy imports keep --help offline and independent of live credentials.
     import httpx
+
     from ucon_trailcam_smtp.cloud_api import discover_devices, list_cloud_events
     from ucon_trailcam_smtp.ucon_auth import read_credentials
     profiles = load_profiles(args.config)
     uid = profile_uid(profiles,args.camera)
     profile = next(p for p in profiles if p.uid == uid)
     limit = effective_batch_limit(profile,args.batch_limit)
-    begin,end = date_range(args.first,args.last,args.tz,int(time.time()))
+    now = int(time.time())
+    begin,end = date_range(args.first,args.last,args.tz,now)
+    if args.download and version('p4p-camera-sdk') != '0.1.16':
+        raise ValueError('Pinned SDK required')
     with batch_lock(args.queue_db), closing(sqlite3.connect(
             args.queue_db.resolve().as_uri()+('?mode=rw' if args.send else '?mode=ro'),uri=True)) as db:
         require_startable(args.config, args.queue_db)
         if login_blocked(db):
             print('Login blocked; correct credentials and explicitly resume using the service command first.')
+            return 1
+        if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cloud_runtime'").fetchone()
+                and db.execute('SELECT next_due FROM cloud_runtime WHERE id=1').fetchone()[0] > now):
+            print('Cloud retry not due. No cloud requests.')
             return 1
         if args.send:
             from ucon_trailcam_smtp.history_send import preflight
@@ -143,26 +154,38 @@ async def run(args):
             headers,devices = await discover_devices(client,account,password)
             device = select_device(devices,uid=uid)
             observation = camera_observation(device, int(time.time())) if args.send else None
-            result = await collect_preview(db,uid,begin,end,
+            # A cloud identity up to four seconds outside the date range may
+            # compete for the same SD record. Never include it in the export.
+            first, last = (max(0, begin - 4), min(now + 1, end + 4)) if args.download else (begin, end)
+            result = await collect_preview(db, uid, first, last,
                 lambda u,b,e: list_cloud_events(client,headers,u,b,e), include_events=args.download)
         if args.download:
             from ucon_trailcam_smtp.history_download import export_history, relay_batch
-            from functools import partial
-            from importlib.metadata import version
-            if version('p4p-camera-sdk') != '0.1.16':
-                raise ValueError('Pinned SDK required')
-            counts, local, remote = result
+            _, local, remote = result
+            # Keep even ineligible and out-of-range cloud photos as competing identities.
+            observed = tuple((ident, row[0]) for ident, row in remote.items())
+            adjacent = {i: row[0] for i, row in remote.items() if not begin <= row[0] < end}
+            local = {i: row for i, row in local.items() if begin <= row[0] < end}
+            remote = {i: row for i, row in remote.items() if begin <= row[0] < end}
+            open_batch = native_read = None
+            if profile.reader == 'native':
+                from ucon_trailcam_smtp.native_download import read_native
+                native_read = partial(read_native, profile, device)
+            elif profile.reader == 'sdk':
+                open_batch = partial(relay_batch, device)
+            select = on_complete = None
             if args.send:
                 from ucon_trailcam_smtp.history_send import eligible, send_export
-                return export_history(db, uid, local, remote, args.output_dir, limit,
-                    partial(relay_batch, device), select=lambda state: eligible(state,args.resend,args.allow_unknown_history),
-                    on_complete=lambda root: send_export(db,profile,root,pacer,
+                select = partial(eligible, resend=args.resend, allow_unknown=args.allow_unknown_history)
+                def on_complete(root):
+                    return send_export(db, profile, root, pacer,
                         lambda msg: send_message(msg,profile.host,profile.port,profile.security,
                                                  profile.username or None,smtp_password),
-                        resend=args.resend,allow_unknown=args.allow_unknown_history,
-                        observation=observation))
-            return export_history(db, uid, local, remote, args.output_dir, limit,
-                                  partial(relay_batch, device))
+                        resend=args.resend, allow_unknown=args.allow_unknown_history, observation=observation,
+                        observed=observed)
+            return await export_history(db, uid, local, remote, args.output_dir, limit, open_batch,
+                                        native_read=native_read, adjacent=adjacent, cloud_end=last,
+                                        select=select, on_complete=on_complete)
         counts = result
     print(f'History preview: camera={args.camera}; dates={args.first} through {args.last}; tz={args.tz}')
     for key in ('total','pending','downloaded','sent','sent_history','uncertain','expired','smtp_oversize',
@@ -188,7 +211,7 @@ def main(argv=None):
     parser.add_argument('--allow-unknown-history',action='store_true',help='Permit possible duplicates when delivery history is unknown')
     parser.add_argument('--smtp-interval',type=int,help='Override shared minimum SMTP interval (1–3600 seconds)')
     parser.add_argument('--output-dir',type=Path,help='Private parent directory for a new export')
-    parser.add_argument('--batch-limit',type=int,help='Override sequential originals per relay (1–100)')
+    parser.add_argument('--batch-limit',type=int,help='Override SDK batch size or native remote original limit per export (1–100)')
     args = parser.parse_args(argv)
     if args.download != (args.output_dir is not None):
         parser.error('--download requires --output-dir; preview does not use it')
@@ -205,6 +228,9 @@ def main(argv=None):
         return asyncio.run(run(args))
     except KeyboardInterrupt:
         return 130
+    except CameraError as error:
+        print(f'History stopped at {error.stage} ({error.reason}). Partial exports may remain.')
+        return 1
     except Exception as exc:
         print(f'History stopped; {error_fields(exc)} {cloud_fields(exc)}. Partial exports may remain.')
         if args.send:

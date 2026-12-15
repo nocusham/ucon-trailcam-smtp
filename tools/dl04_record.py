@@ -20,7 +20,7 @@ from ucon_trailcam_smtp.camera import CameraError, Reason, Stage
 from . import dl04_pcap as pcap
 from .dl04_evidence import write_json
 
-_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original')
+_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original', 'dl04_service', 'dl04_worker')
 _DNS = '169.254.1.1'  # Namespace-only translation to the host's configured resolver.
 _NS = Path('/proc/self/ns/net')
 _ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +47,69 @@ def check() -> None:
         raise CameraError(Stage.OPEN, Reason.FAILED)
 
 
+def http_hooks(before, after=None) -> dict:
+    """Check each sequential HTTP exchange, including the first one after DNS."""
+    boundary = None
+
+    async def request(message):
+        nonlocal boundary
+        if boundary is not None:
+            raise ValueError
+        before(message)
+        boundary = _request_boundary()
+
+    async def response(message):
+        nonlocal boundary
+        if boundary is None:
+            raise ValueError
+        _check_https(boundary)
+        boundary = None
+        if after is not None:
+            after()
+        check()
+
+    return {'request': [request], 'response': [response]}
+
+
+def _request_boundary() -> int:
+    """Save the current RAW length before the client hands HTTP traffic to the transport."""
+    if _ACTIVE is None or not _ACTIVE.healthy(force=True):
+        raise ValueError
+    return _ACTIVE.last_size
+
+
+def _check_https(boundary: int) -> None:
+    """Require new bidirectional TLS payload after each request starts."""
+    if _ACTIVE is None or not _ACTIVE.healthy(force=True):
+        raise ValueError
+    directions = set()
+    try:
+        with pcap.private_file(_ACTIVE.raw) as stream:
+            for _, data, original in pcap.packets(stream):
+                if stream.tell() - 16 - len(data) < boundary:
+                    continue
+                info = pcap.classify(data)
+                if info and info[0] == 'https' and info[2] and len(data) == original:
+                    directions.add(info[1])
+                    if len(directions) == 2:
+                        return
+    except (OSError, ValueError, struct.error):
+        pass
+    _ACTIVE.failed = True
+    raise ValueError
+
+
+def service_workspace() -> Path:
+    """Never use an existing queue, media root or installed service configuration."""
+    if _ACTIVE is None or not _ACTIVE.healthy(force=True):
+        raise ValueError
+    root = _ACTIVE.directory / 'service'
+    root.mkdir(mode=0o700)
+    if not _private(root):
+        raise ValueError
+    return root
+
+
 def _private(directory: Path) -> bool:
     info = directory.lstat()
     return (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
@@ -63,7 +126,7 @@ class Recorder:
         self.last_size = 0
         self.next_check = 0.0
         self.dns_seen = False
-        self.previous_reply = 0
+        self.previous_reply = 24  # The global PCAP header alone is never evidence of traffic.
         with pcap.private_file(self.raw) as stream:
             pcap.header(stream)
             self.inode = os.fstat(stream.fileno()).st_ino
@@ -313,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--worker']:
-        # Import the canonical instance also used by the four CLI modules.
+        # Import the canonical instance also used by the CLI modules.
         dl04_record = importlib.import_module("tools.dl04_record")
         raise SystemExit(dl04_record._worker(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5:]))
     raise SystemExit(main())

@@ -8,6 +8,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+from tools import dl04_acks as acks
 from tools import dl04_pcap as pcap
 from tools import dl04_record as record
 from tools import dl04_series as series
@@ -59,15 +60,16 @@ class SeriesTests(unittest.TestCase):
             for port in (53, 443, 10240):
                 for incoming in (False, True):
                     raw.extend(entry(frame(port, incoming), stamp=stamp))
-            raw.extend(entry(frame(20001), stamp=stamp))
+            outgoing = _p4p.encode(0x00241409, segment(payload=b""))
             body = _p4p.encode(_p4p.RELAY_DATA, segment())
             for n in range(1 + repeats[i] + int(surplus)):
                 packet = _p4p.encode(_p4p.RELAY_DATA, segment(fragment=1)) if conflict and n else body
                 raw.extend(entry(frame(20001, True, packet), stamp=stamp))
-            udp = {'sent': 1, 'received': 1 + repeats[i], 'sent_bytes': len(SECRET),
+            raw.extend(entry(frame(20001, payload=outgoing), stamp=stamp + 50_000))
+            udp = {'sent': 1, 'received': 1 + repeats[i], 'sent_bytes': len(outgoing),
                    'received_bytes': len(body) * (1 + repeats[i]), 'possibly_truncated': 0}
             directory = {'agreeing': 4, 'replies': 5, 'reference_rank': 1, 'dns_ms': 2, 'queries_ms': 3,
-                         'udp': dict(udp, received=1, received_bytes=len(SECRET))}
+                         'udp': dict(udp, received=1, received_bytes=len(SECRET), sent_bytes=len(SECRET))}
             closed = 90 + delays[i]
             marks = dict(account=0, devices=3, selected=5, directory_dns=6, directory_queries=8, directory_end=11,
                          relay=12, wake=13, wake_ack=14, binding=15, bound=18, first_media=20,
@@ -85,6 +87,7 @@ class SeriesTests(unittest.TestCase):
                 m.update(blocks=0, verified_bytes=None)
                 del marks['last_block'], marks['verified']
             else:
+                log(offset + 36, event='data_request', **detail)
                 log(offset + 50, event='last_block', **detail)
             log(offset + 83, event='logout', **detail)
             log(offset + closed, event='local_closed', **detail)
@@ -113,6 +116,23 @@ class SeriesTests(unittest.TestCase):
             self.assertNotIn(private, out.getvalue())
         self.assertEqual(code, expected, out.getvalue()[:500])
         return json.loads(out.getvalue())
+
+    def test_feedback_requires_verified_pairs_and_keeps_attempts_separate(self):
+        a, b = self.capture(), self.capture('sdk', repeats=(4, 2))
+        with redirect_stdout(StringIO()) as out, patch('socket.socket', side_effect=AssertionError):
+            self.assertEqual(acks.main([str(a), str(b)]), 0)
+        for private in (SECRET.decode(), TARGET, str(self.home), '1800000001', 'utc_ns'):
+            self.assertNotIn(private, out.getvalue())
+        report = json.loads(out.getvalue())
+        for name, repeats in [('sdk', 7), ('native', 3)]:
+            row = report[name]
+            self.assertEqual(row['counts']['direct_first'], 2)
+            self.assertEqual(row['counts']['copies_before'], repeats)
+            self.assertEqual(row['repeat_phase'], {'before_data': repeats})
+            self.assertEqual(row['us_p50_p90_p99']['first_feedback'], [50] * 3)
+        for bad in (a, self.capture(surplus=True), self.capture(conflict=True), self.capture(legacy=True)):
+            with self.assertRaises(ValueError):
+                acks.summarize([a, bad])
 
     def test_exact_capture_and_paired_differences_in_both_orders(self):
         a = self.capture()

@@ -131,6 +131,9 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         record_setup_failure(self.db,'a',self.now-1)
         self.assertEqual(self.resolve('not-submitted'),2)
         self.assertEqual(self.states(),{'pending':'pending','downloaded':'downloaded'})
+        self.assertIsNone(plan_download(self.db,'a',self.now,3))
+        with self.db:
+            self.db.execute('UPDATE cloud_cursors SET last_end=? WHERE camera_uid=?', (self.now, 'a'))
         self.assertEqual(plan_download(self.db,'a',self.now,3)[2],['pending'])
         self.assertEqual([row[1] for row in self.ready()],['downloaded'])
         self.assertFalse(retry_due(self.db,'a',self.now))

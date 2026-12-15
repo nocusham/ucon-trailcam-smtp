@@ -47,15 +47,39 @@ def check() -> None:
         raise CameraError(Stage.OPEN, Reason.FAILED)
 
 
-def request_boundary() -> int:
-    """Save the current RAW length before the worker hands HTTP traffic to the transport."""
+def http_hooks(before, after=None) -> dict:
+    """Check each sequential HTTP exchange, including the first one after DNS."""
+    boundary = None
+
+    async def request(message):
+        nonlocal boundary
+        if boundary is not None:
+            raise ValueError
+        before(message)
+        boundary = _request_boundary()
+
+    async def response(message):
+        nonlocal boundary
+        if boundary is None:
+            raise ValueError
+        _check_https(boundary)
+        boundary = None
+        if after is not None:
+            after()
+        check()
+
+    return {'request': [request], 'response': [response]}
+
+
+def _request_boundary() -> int:
+    """Save the current RAW length before the client hands HTTP traffic to the transport."""
     if _ACTIVE is None or not _ACTIVE.healthy(force=True):
         raise ValueError
     return _ACTIVE.last_size
 
 
-def check_https(boundary: int) -> None:
-    """Require new bidirectional TLS payload after each worker request starts."""
+def _check_https(boundary: int) -> None:
+    """Require new bidirectional TLS payload after each request starts."""
     if _ACTIVE is None or not _ACTIVE.healthy(force=True):
         raise ValueError
     directions = set()
@@ -102,7 +126,7 @@ class Recorder:
         self.last_size = 0
         self.next_check = 0.0
         self.dns_seen = False
-        self.previous_reply = 0
+        self.previous_reply = 24  # The global PCAP header alone is never evidence of traffic.
         with pcap.private_file(self.raw) as stream:
             pcap.header(stream)
             self.inode = os.fstat(stream.fileno()).st_ino

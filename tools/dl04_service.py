@@ -70,19 +70,18 @@ async def _exercise(root: Path, values: dict, selected: Target, zone: str, mode:
     stamp = selected.capture
     begin, end = stamp - 4, stamp + 5
 
-    async def guard(request):
+    def guard(request):
         phase = {'/api/v3/login': 'login', '/api/v2/user/device_list': 'devices',
                  '/api/user/qry/cloudvideo/list/v2': 'events'}[request.url.path]
         if phase in meter.data.at_ms:
             raise ValueError
         meter.mark(phase)
-        record.check()
 
     with batch_lock(queue, create=True), closing(open_queue(queue)) as db:
         init_intake(db, [uid], int(time.time()))
         init_retry(db)
         async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False,
-                                     event_hooks={'request': [guard]}) as client:
+                                     event_hooks=record.http_hooks(guard)) as client:
             record.check()
             headers, devices = await discover_devices(client, values['UCON_ACCOUNT'].strip(), values['UCON_PASSWORD'])
             device = select_device(devices, uid=uid)

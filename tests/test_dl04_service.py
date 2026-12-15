@@ -205,6 +205,14 @@ class ServiceProbeTests(ServiceFixture, TestCase):
         self.assertFalse(self.requests)
         self.assertEqual(self.raw.read_bytes(), HEADER)
 
+    def test_stalled_https_capture_stops_before_device_request(self):
+        append = self.append
+        self.append = lambda _: append(pair(53))  # DNS progress alone cannot prove HTTPS coverage.
+        self.invoke(expected=1)
+        self.assertEqual(self.requests, ['/api/v3/login'])
+        self.assertTrue(self.recorder.failed)
+        self.udp.assert_not_called()
+
     def test_abort_after_device_list_preserves_partial_trace(self):
         self.interrupt('selected')
         self.invoke(expected=1)

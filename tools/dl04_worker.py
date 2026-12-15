@@ -39,7 +39,6 @@ class Trial:
         self.directory = DirectoryEvidence()
         self.cycle = 0
         self.requests: set[tuple[int, str]] = set()
-        self.boundary: int | None = None
         self.snapshots: list[dict] = []
 
     def credentials(self):
@@ -47,24 +46,18 @@ class Trial:
         return self._account
 
     def client_options(self):
-        return {'trust_env': False, 'event_hooks': {'request': [self.request], 'response': [self.reply]}}
+        return {'trust_env': False, 'event_hooks': record.http_hooks(self.request, self.reply)}
 
-    async def request(self, request):
+    def request(self, request):
         label = _REQUESTS[request.url.path]
         key = self.cycle, label
-        if self.boundary is not None or key in self.requests or (label == 'login' and self.cycle != 1):
+        if key in self.requests or (label == 'login' and self.cycle != 1):
             raise ValueError
         self.requests.add(key)
         record.event(label, 'native', 1, cycle=self.cycle)
-        self.boundary = record.request_boundary()
 
-    async def reply(self, response):
-        if self.boundary is None:
-            raise ValueError
-        record.check_https(self.boundary)
-        self.boundary = None
+    def reply(self):
         record.event('worker_http_reply', 'native', 1, cycle=self.cycle)
-        record.check()
 
     def measurements(self):
         return {'meter': self.meter, 'directory': self.directory}

@@ -20,7 +20,7 @@ from ucon_trailcam_smtp.camera import CameraError, Reason, Stage
 from . import dl04_pcap as pcap
 from .dl04_evidence import write_json
 
-_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original', 'dl04_service')
+_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original', 'dl04_service', 'dl04_worker')
 _DNS = '169.254.1.1'  # Namespace-only translation to the host's configured resolver.
 _NS = Path('/proc/self/ns/net')
 _ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +45,34 @@ def attempt(data: dict) -> None:
 def check() -> None:
     if not _ACTIVE or not _ACTIVE.healthy():
         raise CameraError(Stage.OPEN, Reason.FAILED)
+
+
+def request_boundary() -> int:
+    """Save the current RAW length before the worker hands HTTP traffic to the transport."""
+    if _ACTIVE is None or not _ACTIVE.healthy(force=True):
+        raise ValueError
+    return _ACTIVE.last_size
+
+
+def check_https(boundary: int) -> None:
+    """Require new bidirectional TLS payload after each worker request starts."""
+    if _ACTIVE is None or not _ACTIVE.healthy(force=True):
+        raise ValueError
+    directions = set()
+    try:
+        with pcap.private_file(_ACTIVE.raw) as stream:
+            for _, data, original in pcap.packets(stream):
+                if stream.tell() - 16 - len(data) < boundary:
+                    continue
+                info = pcap.classify(data)
+                if info and info[0] == 'https' and info[2] and len(data) == original:
+                    directions.add(info[1])
+                    if len(directions) == 2:
+                        return
+    except (OSError, ValueError, struct.error):
+        pass
+    _ACTIVE.failed = True
+    raise ValueError
 
 
 def service_workspace() -> Path:

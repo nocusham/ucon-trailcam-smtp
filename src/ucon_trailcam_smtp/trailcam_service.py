@@ -125,7 +125,8 @@ def _sdk_download(args, profile, password, plan, limit, failed):
         return 1
 
 
-async def run(args):
+async def run(args, *, monitor=None):
+    """Run the worker. An optional in-process observer can bound a recorded trial."""
     require_startable(args.config, args.queue_db)
     import httpx
 
@@ -218,9 +219,11 @@ async def run(args):
                                                 inactivity_scopes=scopes))
             print(f'Alarms: accepted={accepted}, failed={failed}')
             return int(bool(failed))
-        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+        client_options = monitor.client_options() if monitor is not None else {}
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False, **client_options) as client:
             async def discover():
-                account, password = read_credentials(interactive=False)
+                account, password = (read_credentials(interactive=False) if monitor is None
+                                     else monitor.credentials())
                 return await discover_devices(client, account, password)
             intake = Intake(db, list(cameras), discover=discover,
                             query=lambda h,u,b,e: list_cloud_events(client,h,u,b,e),
@@ -228,12 +231,15 @@ async def run(args):
                             api_error=ApiError, interval=args.interval,
                             refresh_devices=lambda h: list_devices(client,h), on_devices=on_devices,
                             automatic_days=retention.automatic_days)
+            measurements = monitor.measurements() if monitor is not None else {}
             cycle = failed = 0
             next_cleanup = 0
             next_history_cleanup = 0
             while args.loop or cycle < args.cycles:
                 cycle += 1
                 started = time.monotonic()
+                if monitor is not None:
+                    monitor.begin_cycle(cycle)
                 print(f'Service cycle {cycle}')
                 if time.monotonic() >= next_history_cleanup:
                     prune_history(db, int(time.time()), retention.telemetry_days, apply=True)
@@ -251,12 +257,16 @@ async def run(args):
                         print(f'Retention stopped; stage=retention {error_fields(exc)}.')
                         failed += 1
                     next_cleanup = time.monotonic() + 3600
+                download_enabled = args.download and (monitor is None or monitor.allow_download())
                 failed += await run_cycle(profiles, cloud=lambda: intake.cycle(int(time.time())),
                                           devices=lambda: intake.session[1],
                                           relay_uids=lambda: intake.ready_uids,
                                           download=lambda p,d: download_one(db,args,p,d,policy,settings,
-                                                                          automatic_days=retention.automatic_days),
-                                          deliver=deliver, alerts=alarms, download_enabled=args.download)
+                                                                          automatic_days=retention.automatic_days,
+                                                                          **measurements),
+                                          deliver=deliver, alerts=alarms, download_enabled=download_enabled)
+                if monitor is not None:
+                    monitor.end_cycle(db, cycle, failed)
                 if args.loop or cycle < args.cycles:
                     await asyncio.sleep(max(1, args.interval - (time.monotonic() - started)))
             print(f'Service complete: cycles={cycle}, failed={failed}')

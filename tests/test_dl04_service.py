@@ -31,7 +31,7 @@ from .test_dl04_session_probe import PRIVATE
 from .test_sdk_original_reference import OriginalFixture
 
 
-class ServiceProbeTests(OriginalFixture, TestCase):
+class ServiceFixture(OriginalFixture):
     def setUp(self):
         super().setUp()
         (self.run_dir / 'timeline.private.json').write_text(json.dumps(self.history))
@@ -81,6 +81,16 @@ class ServiceProbeTests(OriginalFixture, TestCase):
         meter.mark('directory_dns')
         return (ADDRESS,)
 
+    def interrupt(self, phase):
+        log = self.recorder.log
+        def monitor(**fields):
+            log(**fields)
+            if fields.get('event') == phase:
+                self.recorder.failed = True
+        self.recorder.log = monitor
+
+
+class ServiceProbeTests(ServiceFixture, TestCase):
     def invoke(self, mode='automatic', *, expected=0, confirm='START', live=True):
         args = [*self.options, '--mode', mode]
         with redirect_stdout(StringIO()) as out, patch('builtins.input', return_value=confirm):
@@ -188,14 +198,6 @@ class ServiceProbeTests(OriginalFixture, TestCase):
         self.assertEqual(len(self.requests), 3)
         self.assertEqual(self.directories, 0)
         self.udp.assert_not_called()
-
-    def interrupt(self, phase):
-        log = self.recorder.log
-        def monitor(**fields):
-            log(**fields)
-            if fields.get('event') == phase:
-                self.recorder.failed = True
-        self.recorder.log = monitor
 
     def test_abort_before_login_and_dns(self):
         self.interrupt('login')

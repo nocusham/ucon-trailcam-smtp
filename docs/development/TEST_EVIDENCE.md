@@ -865,6 +865,21 @@ The [worker simulations](../../tests/test_dl04_worker.py) exercised the actual w
 
 Each interpreter also passed the full application suite after clean installation using locally cached reference and build dependencies. Wheel inspection, isolated imports, CLI help and development ZIP verification passed. The loopback test captured raw synthetic UDP payloads in both directions. Focused Ruff checks and regular mypy across 21 changed runtime and tool modules passed. Broader comparison against `d908e4229060` found 41 existing mypy diagnostics in 19 files on both trees and 279 Ruff findings against 297 on the base, with no new diagnostics by file and message. The two hardware service runs preceded the latest per-request HTTP checks. A live worker endurance run, inbox and alarm reconciliation and operator acceptance remain open.
 
+### Recorded cloud-only worker trial
+
+The operator ran the [three-cycle trial](DL04_SERVICE.md#three-cycle-worker-trial) at [`7b9c9f7fb579`](https://github.com/nocusham/ucon-trailcam-smtp/commit/7b9c9f7fb579b56ed5116a24fc60001fcdcadcfe) after passing the isolated tests, preflight and recorded DNS check. Download and both mail paths were disabled. The real worker used one disposable queue and the ordinary polling loop. The initial cycle established the intake baseline. The next two queried events.
+
+| Check | Result |
+| --- | --- |
+| Journal and termination | One login, one device query, two event queries, four response marks, three ordered cycle completions and exit 0. |
+| RAW capture | 93 checked frames, aligned clocks, readable completion and no detected truncation or malformed frames. Drops unknown. |
+| DNS and HTTPS | Three DNS requests and responses. The capture included 6,965 outbound and 21,818 inbound encrypted HTTPS payload bytes. Each cloud request passed the new two-way traffic check. |
+| Camera and mail | No recorded directory or relay traffic, no wake, no queue events, no download receipts and no SMTP. |
+
+The offline review found two directories with this program and revision. Only one matched the completed run's phase sequence, frame count and HTTPS totals. The other ended with code 1, eleven frames, no logged login or worker cycle and no recorded directory or relay traffic. It failed the recording checks. The reason is unknown. Its totals are excluded. Use a specific recording and verify completion instead of selecting the newest directory or relying on a revision alone.
+
+The successful run verifies automatic RAW capture and cloud polling around the worker on an idle queue. It cannot verify event visibility, automatic receipt creation during a live poll, delivery, alarms or sustained operation. Those remain separate step 9 questions.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

@@ -1,6 +1,6 @@
 # Guided DL04 read-only field check
 
-Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). The [first field comparison](TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads and a fresh session after idle. The camera recorded both disconnects. The revised logout has offline coverage and relay resource release remains unconfirmed. The installed worker still uses SDK 0.1.16.
+Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). The [first field comparison](TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads and a fresh session after idle. The camera recorded both disconnects. The revised logout has offline coverage and relay resource release remains unconfirmed. The installed worker defaults to SDK 0.1.16. For a service read use the [separate recorded check](DL04_SERVICE.md).
 
 **Give the account to one client at a time.** The operator has seen the official app ask for a new login after a script signed in. Treat the whole account as exclusive, including its other cameras. The reverse direction and the server's precise invalidation rules are unverified. The guide cannot stop clients on other machines.
 

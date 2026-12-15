@@ -700,6 +700,73 @@ Each reader column shows the median and range of four observations. The last two
 
 **Limits and decision.** One camera, one historical target and two pairs per order give a bounded repeatability check. Login reuse remains tied to position. DNS caching, network conditions, camera state and time can still influence the results. The cause of repeated traffic and long-term reliability remain open. Keep the existing timeouts, acknowledgements, drains and file validation. The service and SDK dependency remain unchanged.
 
+## DL04 KCP feedback timing
+
+The operator used the [offline analyzer](https://github.com/nocusham/ucon-trailcam-smtp/commit/d1bfed4c5977417b26ddf5ba47110e4fcbfa0119) on the [four step 7 pairs](#recorded-dl04-reader-order-series). Revalidation accepted four pairs, excluded none and found no mixed inputs across 7,797 frames. The earlier step 6.1 pair and the single service run below are separate. No new camera access was needed for this comparison.
+
+**All 1,042 repeat PUSH copies arrived after the first observed outbound feedback for their key.** Every first arrival had a direct ACK at or before the first observed cumulative coverage, or a direct ACK alone. No key had only cumulative feedback first or lacked feedback. Equal timestamps do not establish that the signals shared a datagram.
+
+| Host observation across four pairs | Native | Checkout SDK |
+| --- | ---: | ---: |
+| Distinct PUSH keys | 1,518 | 1,547 |
+| Direct ACK and cumulative coverage first seen together | 1,503 | 1,486 |
+| Direct ACK first or alone | 15 | 61 |
+| Keys with at least one later copy | 636 | 375 |
+| All repeat copies | 664 | 378 |
+| Before the bulk data request | 41 | 57 |
+| From the request until the last required block | 364 | 235 |
+| From the last block until the logout request | 259 | 86 |
+| At or after logout request | 0 | 0 |
+| Datagrams containing only repeats | 645 | 345 |
+| Mixed datagrams containing repeats | 3 | 4 |
+
+| Interval in microseconds, p50 / p90 / p99 | Native | Checkout SDK |
+| --- | ---: | ---: |
+| First PUSH to first host feedback | 328 / 374 / 654 | 510 / 898 / 2,418 |
+| Same interval for keys that repeated | 330 / 374 / 881 | 515 / 973 / 2,563 |
+| Same interval for keys seen once | 326 / 375 / 654 | 509 / 876 / 2,293 |
+| First PUSH to first repeat, once per repeated key | 168,871 / 236,009 / 1,656,075 | 146,165 / 1,437,678 / 1,882,568 |
+| First feedback to each later copy | 166,793 / 235,667 / 1,655,823 | 143,478 / 1,437,204 / 1,882,217 |
+
+The native reader had a shorter median interval to first feedback and more repeat copies. Within each reader the median first feedback times were similar for keys that repeated and those seen once. The capture records packets at the host interface. Application processing can lag packet arrival. The trace cannot show whether or when the peer received feedback, identify a cause, measure a loss rate or predict savings. [Counting and timing rules](DL04_MEASUREMENTS.md#compare-host-feedback) distinguish segments from datagrams and first repeats from all later copies. ACK behavior, deadlines and drain times are unchanged.
+
+## DL04 service integration
+
+[Step 8](../INTERNAL_CAMERA_LIBRARY.md#service-integration) added [per-camera reader selection](https://github.com/nocusham/ucon-trailcam-smtp/commit/f5fdcbd807642033615ccbca076973e5716edca5) to both download paths. The [automated test revision](https://github.com/nocusham/ucon-trailcam-smtp/commit/73905c697fe9948daac43a98f6c5a99e2020ce79) adds a repeatable service capture review and type annotations after the operator run. The installed application still requires SDK 0.1.16.
+
+| Offline checks | CPython 3.12.16 | CPython 3.13.5 | CPython 3.14.4 |
+| --- | ---: | ---: | ---: |
+| Application | 901/901 | 901/901 | 901/901 |
+| DL04, native service and SDK tests | 293/293 | 293/293 | 293/293 |
+| Camera and checkout tools without the SDK | 272/272 | 272/272 | 272/272 |
+| Camera tests from the unpacked wheel without the SDK | 167/167 | 167/167 | 167/167 |
+| Native service integration outside the checkout with the installed wheel | 25/25 | 25/25 | 25/25 |
+| Separate XG-23 suite | 25/25 | 25/25 | 25/25 |
+
+Suites overlap. On each interpreter a clean environment with the pinned reference and build dependencies from the local cache passed dependency checks and the full source regression again. Wheel inspection found 61 runtime Python files, metadata and license. Each development ZIP passed the 12-file payload and digest checks. The extracted wheel matched the build, installed without dependency wheels and passed import and command help checks outside the checkout. The synthetic UDP loopback test captured the exact payloads at both sockets in private files. Other test traffic used in-memory peers or mocks.
+
+Ruff passed on the camera package, new adapter, changed DL04 tools and focused tests. All changed Python files passed Ruff E9 and F checks. Regular mypy passed on the 17 changed runtime and tool modules with silent import following. The broader comparison against `d908e4229060` found 41 existing mypy diagnostics in 19 files on both trees with `--check-untyped-defs` over `src` and `tools`. Ruff over `src`, `tools` and `tests` reported 279 findings compared with 297 on the base, with no new diagnostics by file and message.
+
+- [Worker and history tests](../../tests/test_native_download.py) use isolated SQLite state and two different generated originals. They cover separate bindings, due-only reservation, off-batch and off-date neighbors, same-second conflicts, clock changes, metadata and transfer failures, directory disagreement, account blocks and SDK rollback. The installed SDK route still rejects the observed deferred total.
+- Local closure failure prevents a receipt. A primary read error survives cleanup. The tests interrupt storage after file synchronization, substitute a different valid JPEG and remove a receipt. None authorizes delivery. Existing receipts survive a change of reader.
+- Simulated single and grouped mail covers pre-submission failures, durable Message-ID reservation, uncertain acceptance, interrupted acceptance commit, restart, retention and whole-message resolution. Historical delivery remains separate. These checks do not establish inbox delivery.
+- [Service probe tests](../../tests/test_dl04_service.py) use generated frames in both directions. A missing recorder prevents access. Faults before login, after device selection and before the image request stop new work while permitting bounded cleanup. The tests exercise automatic receipt reuse and direct historical download independently.
+
+### Recorded service check
+
+On 2026-12-15 the operator used the [recorded service probe](DL04_SERVICE.md) on [`bc7746ed0c32`](https://github.com/nocusham/ucon-trailcam-smtp/commit/bc7746ed0c32a2a696d2fb2e57d8a2e49c929581). The isolated environment passed 57 focused tests. Local preflight and recorded bidirectional DNS checks passed before account access. The automatic run used the same historical PIR still and card as step 7. A single login and one wake datagram led to one native read using the short list. The service received no card-derived expected name. The independent check verified the committed original and the local historical export against the card, including exact bytes. All 260 image blocks arrived without application duplicates. Local closure was confirmed. Remote release remains unconfirmed. No SMTP request was made.
+
+| Private capture review | Result |
+| --- | --- |
+| Completion | Probe and offline review both returned 0. All 719 frames were readable, phase order and clocks aligned, DNS and HTTPS present in both directions, no detected truncation or malformed frames. Drops unknown. |
+| Directory UDP | 6 sent / 6 received, 360 / 912 payload bytes. |
+| Relay UDP | 329 sent / 320 received, 17,060 / 378,316 payload bytes, 395,376 total at the host. |
+| Reconciliation | Zero differences from socket counts and payload bytes in either direction for both UDP scopes. |
+| KCP | 384 inbound PUSH segments, 366 distinct keys, 14 repeated keys, 18 later copies, no conflicting copies. Six repeat-only datagrams carried 5,621 bytes. Three more datagrams mixed repeats with other traffic. |
+| Feedback | First direct and cumulative feedback coincided for 361 keys. Direct feedback led or stood alone for five. First feedback p50 / p90 / p99 was 330 / 372 / 413 microseconds. All 18 copies arrived after first feedback and before the bulk data request. |
+
+The operator checked phase order and timing locally using the same offline counting functions later exposed through `tools.dl04_acks --service`. This single shorter-window observation has no paired SDK control. Do not combine it with the step 7 series or infer SIM charges, battery cost or a reduction in repeats. The live test exercised the automatic download and a historical export from its receipt. Direct historical relay downloads and multiple distinct originals were tested synthetically. There was no worker endurance run, deployment or production state change.
+
 ## Decisions and original sources
 
 The superseded [privileged deployment prototype](https://github.com/nocusham/ucon-trailcam-smtp/tree/c89506433d6aab9b830acf655af2a65190ed335e) used fixed installation paths and pointer-based activation. Owner review chose a freely located private installation with explicit maintenance and no automatic activation. The previous [repository layout and checkpoint record](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/docs/REPOSITORY_LAYOUT.md) explains the earlier architecture and refactor. See the [original README](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/README.md) and [original changelog](https://github.com/nocusham/ucon-trailcam-smtp/blob/a26bb7f0296b022250a04a2179f9ab6b2fb6ee65/CHANGELOG.md) for exact chronology and measurements.

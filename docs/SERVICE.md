@@ -1,6 +1,6 @@
 # Service and delivery operations
 
-The installed entry point is `ucon-trailcam-smtp`. The checkout wrapper is `python trailcam_service.py`. Use the same designated queue and media paths for a worker and its cooperating tools. Run one writer per queue and one authorized live worker per device stream. The [release roadmap](RELEASE_ROADMAP.md) defines when live validation may proceed.
+The installed entry point is `ucon-trailcam-smtp`. The checkout wrapper is `python trailcam_service.py`. Use the same designated queue and media paths for a worker and its cooperating tools. Run one writer per queue and one active client for the entire Ucon account. The [release roadmap](RELEASE_ROADMAP.md) defines when live validation may proceed.
 
 ## Worker interface
 
@@ -27,6 +27,18 @@ INSTALL=/path/to/disposable-installation
 | `--log-file`, `--log-level` | Opt in to private local log mirroring. `DEBUG` requires a log file. |
 
 The unit renderer supports User systemd and a system service. Both use loop mode, explicit paths, an unprivileged runtime account and journal output. [Rendering and maintenance](../deploy/README.md#execution-and-systemd) · [LXC evidence](LXC.md)
+
+## DL04 downloads and rollback
+
+[Select a reader per camera](CONFIGURATION.md#dl04-reader-selection). Both routes require the pinned SDK installation and use the application's authorized device list. The history command respects a persisted login block or cloud cooldown. An explicit historical request can contact Ucon even when all originals are local. Pause other account clients, including jobs for other cameras, before starting it.
+
+- **Automatic.** The native path reserves only one due identity for that camera. Other pending rows keep their retry counts. An idle camera needs no relay. Each attempt obtains a fresh directory majority, binding and complete short list. A backlog can take several cycles. The five-minute comparison pause has no effect on worker scheduling.
+- **Historical.** The exporter revalidates existing files against receipts from either reader and writes independent copies and a private manifest. For native reads, narrow the date range or explicitly budget enough sessions with `--batch-limit`. A skipped uncertain item or excess remote work stops this export before relay access. A failure can leave a partial directory. Only a complete export can reach the optional sender. Keep the existing resend and unknown-history safeguards.
+- **Failure.** A timeout, incomplete list, missing match, ambiguity or bad original never triggers a preview or a switch to the other reader. Remote release can remain unconfirmed after a verified read and confirmed local closure. This alone does not trigger a retry. The worker needs the durable receipt before sending. Investigate storage failures, interrupted attempts and uncertain local closure before relying on an image file.
+
+To switch back, stop the worker and any scheduled starts, let the current operation finish and set `reader = "sdk"` on the same profile. A valid `camera_timezone` can stay on this version. Remove both new keys before using older software. Keep the same UID, private media, database, retry state and delivery receipts. Check unresolved groups with `resolve` and reconcile them by Message-ID. A reader change does not authorize another submission. The installed SDK path still rejects a populated list that reports its total only on the last page. The checkout comparison uses a separate adapter for that case.
+
+The installed worker and history command do not launch packet capture. Use the [recorded service check](development/DL04_SERVICE.md) for a bounded test with separate state. An endurance run with one worker needs its own approved window, automatic recording and stop conditions.
 
 ## Delivery and retry
 

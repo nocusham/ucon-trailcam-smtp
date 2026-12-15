@@ -29,7 +29,7 @@ This tests the actual capture path with a DNS lookup for the account service. It
 
 ## Run one test
 
-Choose one command from its guide. The [controller](../../tools/dl04_record.py) starts capture automatically for **every** `--live` invocation of `tools.dl04_session` (including `--directory-only`), `tools.dl04_field`, `tools.dl04_inventory` and `tools.dl04_original`. There is no unrecorded fallback. The minimal session probe starts on invocation. The other three commands ask for `START` before signing in.
+Choose one command from its guide. The [controller](../../tools/dl04_record.py) starts capture automatically for **every** `--live` invocation of `tools.dl04_session` (including `--directory-only`), `tools.dl04_field`, `tools.dl04_inventory`, `tools.dl04_original` and [`tools.dl04_service`](DL04_SERVICE.md). There is no unrecorded fallback. The minimal session probe starts on invocation. The other four commands ask for `START` before signing in.
 
 For the measurement check, follow the [paired original procedure](DL04_ORIGINAL.md#2-check-the-original-offline) with the same completed field run, unchanged card copy, camera and installed card. Use `--page-check` if the wider interval passed preflight. Leave the SIM and APN unchanged. Keep the camera on in photo mode and the scene clear. No motion, card removal, app use or stopwatch is needed.
 
@@ -72,6 +72,22 @@ On a checked recording with aligned attempts, `--review` adds [inbound KCP count
 - `repeated_263` counts repeats shaped like one complete file data response in a single PUSH. This check does not reassemble fragments or validate an original.
 - `repeat_only_datagrams` and `repeat_only_udp_bytes` count only packets made entirely of matching repeated PUSH segments. Mixed packets, including those with ACKs, stay out of both totals.
 - `after_last_block` and `after_logout_request` count such datagrams by **packet timestamp** relative to the journal marks. These subsets can overlap. A packet may arrive before the reader processes it, so socket phase counts can differ. The recording cannot locate a loss or establish why data recurred.
+
+### Compare host feedback
+
+Use the [offline analyzer](../../tools/dl04_acks.py) on private [series inputs](DL04_SERIES.md) from the same revision and target. In Bash, pass one distinct capture directory per pair. This command makes no network requests and writes no files.
+
+```bash
+"$py" -E -s -B -m tools.dl04_acks "${pairs[@]}"
+```
+
+The analyzer checks the series again, refuses exclusions or mixed inputs, requires ordered data, last-block and logout marks and cross-checks PUSH and repeat totals. It matches inbound PUSH segments by attempt, both UDP endpoints, KCP conversation and sequence number. Conflicting fragments or payloads stop the analysis. It compares a direct ACK for the sequence with cumulative coverage by the first outstanding sequence (UNA) in any outbound KCP header. An equal UNA does not cover that sequence. A timestamp tie between the two kinds of feedback counts as `both_first`.
+
+- `unique` counts first arrivals. `repeated_keys` counts keys seen more than once. `repeats` counts all later copies. `repeat_only` and `mixed_with_repeat` count **datagrams**. A mixed datagram also contains a new PUSH or control segment.
+- `repeat_phase` partitions **copies** by packet timestamp at the three journal marks. Copies exactly at a mark enter the new phase. `copies_before`, `copies_tie`, `copies_after` and `copies_unknown` describe the relation to the first feedback. Absent count keys mean zero.
+- Nearest-rank p50, p90 and p99 use microseconds. The feedback rows sample keys with observed feedback. `first_repeat` samples once per repeated key. `repeat_after_feedback` samples every strictly later copy. Missing distributions are null.
+
+[Results](TEST_EVIDENCE.md#dl04-kcp-feedback-timing) describe the host capture boundary. Packet time and socket processing can differ. Outbound feedback gives no proof of receipt by the peer. Keep unpaired service runs separate.
 
 ## Read the measurements
 

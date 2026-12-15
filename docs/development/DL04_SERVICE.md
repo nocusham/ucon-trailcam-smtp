@@ -9,6 +9,8 @@
 | `automatic` | Ingest the corroborated cloud event into the disposable queue. Run the worker's `download_one`, verify the committed receipt and export the revalidated local original. A second remote read is forbidden. |
 | `history` | Use a separate, explicitly authorized run to request one original through the historical exporter with an empty local queue. No automatic download receipt is expected. |
 
+The default is the earliest motion sample. For a separate direct historical run on the next sample, use `--mode history --sample 2` in place of `--mode automatic`. Confirm `sample=2` on both preflights. The choice follows capture time, independent of input order. A missing, conflicting or unreadable second sample stops the check without trying the first. The reader receives only one target. This does not enable two downloads per binding.
+
 Agree on one mode, time window, wake and data budget first. One login can invalidate other sessions. One wake workflow can send up to eight wake datagrams and may produce a photo. Previous host traffic cannot guarantee a SIM usage cap. Each run uses the automatic relay directory. A diagnostic reference address in a private file never becomes a fallback.
 
 ## Prepare and check offline
@@ -67,4 +69,29 @@ read -r -p 'Private service capture directory: ' packets
 
 Require [checked capture and aligned attempts](DL04_MEASUREMENTS.md#review-offline), DNS and HTTPS in both directions, no detected truncation or malformed frames and zero differences from the directory and relay socket counters. Drops remain unknown. The second command checks the ordered service phases and reports only aggregate counts and [KCP timing](DL04_MEASUREMENTS.md#compare-host-feedback). Keep this observation separate from the paired series. Share only reviewed aggregates. The capture, journal, files, manifest, paths, identifiers, hashes and database remain private.
 
-[Recorded result and test limits](TEST_EVIDENCE.md#recorded-service-check)
+[Recorded automatic check](TEST_EVIDENCE.md#recorded-service-check) · [Direct historical check](TEST_EVIDENCE.md#direct-historical-service-check)
+
+## Three-cycle worker trial
+
+The separate [checkout command](../../tools/dl04_worker.py) calls the [actual worker loop](../../src/ucon_trailcam_smtp/trailcam_service.py) with one generated native profile. It creates a new queue and media root inside the private capture directory. It has no option for an existing database, SMTP, alert submission, a second camera or an unlimited loop. This is a preparation for step 9. A fresh worker starts its intake at the current second. It cannot replay the historical reference images.
+
+1. Agree on a separate account window, traffic allowance, duration and whether a single wake workflow is authorized. Use the same private environment and clock, storage, exclusive account and recorder checks as above. Stop competing clients on **all** devices. A login can invalidate another session. Do not mix the phone comparison with this run.
+2. Run the synthetic tests and local preflight. Use the private secrets path and camera zone from the previous setup. These commands do not contact Ucon, the camera or SMTP.
+
+```bash
+"$py" -E -s -B -m unittest tests.test_dl04_worker tests.test_dl04_record
+trial_args=(--zone "$zone" --secrets-file "$secrets")
+"$py" -E -s -B -m tools.dl04_worker "${trial_args[@]}"
+```
+
+3. Cloud-only mode is the default. It runs three cycles at a nominal 30-second start interval. Allow extra time for network waits and cleanup. The first cycle can establish the baseline without an event query. One successful login is shared. Only if separately agreed, include `--download-one` in the same argument array **before preflight**. That mode permits a single due native download, up to eight wake datagrams and no second relay workflow. A wake can create a photo. Other events stay pending. Do not initiate motion without a plan for it.
+4. After a successful [recorded DNS check](DL04_MEASUREMENTS.md#prepare-once-on-the-test-vm), reconfirm exclusive use. The following command starts the recorder before access. Check the mode, three cycles, interval and disabled SMTP again before typing `START` once.
+
+```bash
+"$py" -E -s -B -m tools.dl04_worker "${trial_args[@]}" --live
+```
+
+5. Wait for process exit. The recorder requires new encrypted HTTPS payload in both directions for each cloud request. This check also applies to the single-photo service probe. The worker trial stops on a failed cycle or detected capture fault and allows bounded cleanup. Preserve partial evidence and investigate offline before any new run.
+6. Review the saved directory with `tools.dl04_record --review`. Require checked, aligned capture, zero UDP differences, no detected truncation, completion, a successful probe and three cycle summaries. `events` counts queued identities, `receipts` counts revalidated downloads, and `eligible` counts originals that pass the identity and poll checks for mail selection. A local preview is possible before eligibility. No message is sent. A run with zero receipts cannot validate a transfer. The single-photo KCP report does not apply to a worker trial.
+
+An endurance run needs a separate plan for capture capacity, an explicit duration, event and wake budgets, stop conditions, and authorization for any real mail. Reconcile source events, verified files, download receipts, Message-IDs, uncertain groups, inbox deliveries and alarm outcomes before recording the owner's decision. A successful short trial alone cannot satisfy that acceptance.

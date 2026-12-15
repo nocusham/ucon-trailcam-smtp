@@ -16,7 +16,7 @@ python -m tools.dl04_service --help
 python -m tools.smtp_probe --help
 ```
 
-**Before live DL04 tests**, follow the [capture setup and DNS check](../docs/development/DL04_MEASUREMENTS.md). All five `dl04_*` probes with `--live` automatically start an isolated recorder. For other network tests arrange [private capture](../docs/INTERNAL_CAMERA_LIBRARY.md#required-private-captures) separately. Keep successful and failed runs outside the checkout. Never attach raw traffic to an issue or pull request.
+**Before live DL04 tests**, follow the [capture setup and DNS check](../docs/development/DL04_MEASUREMENTS.md). All six `dl04_*` probes with `--live` automatically start an isolated recorder. For other network tests arrange [private capture](../docs/INTERNAL_CAMERA_LIBRARY.md#required-private-captures) separately. Keep successful and failed runs outside the checkout. Never attach raw traffic to an issue or pull request.
 
 Start the [guided DL04 field check](../docs/development/DL04_READ_SESSION.md) with `python -m tools.dl04_field --rehearse` for simulated walks and reconnects. A live run requires an exclusive account window and explicit private file. Only after that process exits may the operator open the app with `--app-after`. That timer, `--app-only`, `--capture` and `--card` are offline on the computer. Power down the camera before card removal. Keep all evidence outside the checkout.
 
@@ -26,9 +26,9 @@ The [paired SD check](../docs/development/DL04_SD_INVENTORY.md) reuses the histo
 
 The [DL04 original check](../docs/development/DL04_ORIGINAL.md) compares one PIR photo from the same field run. Preflight checks the private index pair, HD image and preview without credentials. Live access requires an explicit private file, `--live` and `START`. The two readers run sequentially. The SDK writes to a private temporary directory. The tool reports equality without exposing media, names, capture times or digests.
 
-The [recorded service check](../docs/development/DL04_SERVICE.md) runs one native download with disposable state, checks it against the card and never sends mail. Automatic mode also verifies reuse by historical export. Both modes require a separately authorized window for live access.
+The [recorded service check](../docs/development/DL04_SERVICE.md) runs one native download with disposable state, checks it against the card and never sends mail. Automatic mode also verifies reuse by historical export. Both modes require a separately authorized window for live access. The [worker trial](../docs/development/DL04_SERVICE.md#three-cycle-worker-trial) runs the actual service loop for three cycles in separate state with no SMTP. It permits cloud polling only unless one native read was explicitly selected.
 
-The [offline feedback analysis](../docs/development/DL04_MEASUREMENTS.md#compare-host-feedback) uses `tools.dl04_acks` on complete, comparable original pairs. It returns counts and timing percentiles without raw packet contents.
+The [offline feedback analysis](../docs/development/DL04_MEASUREMENTS.md#compare-host-feedback) uses `tools.dl04_acks` on complete, comparable original pairs or `--service` on one separate service run. It returns counts and timing percentiles without raw packet contents.
 
 The [DL04 series procedure](../docs/development/DL04_SERIES.md) uses `--first native` or `--first sdk` for a single pair. The separate `tools.dl04_series` command reviews one or more original capture directories offline. It cannot start a pair.
 

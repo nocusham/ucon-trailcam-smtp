@@ -29,7 +29,7 @@ This tests the actual capture path with a DNS lookup for the account service. It
 
 ## Run one test
 
-Choose one command from its guide. The [controller](../../tools/dl04_record.py) starts capture automatically for **every** `--live` invocation of `tools.dl04_session` (including `--directory-only`), `tools.dl04_field`, `tools.dl04_inventory`, `tools.dl04_original` and [`tools.dl04_service`](DL04_SERVICE.md). There is no unrecorded fallback. The minimal session probe starts on invocation. The other four commands ask for `START` before signing in.
+Choose one command from its guide. The [controller](../../tools/dl04_record.py) starts capture automatically for **every** `--live` invocation of `tools.dl04_session` (including `--directory-only`), `tools.dl04_field`, `tools.dl04_inventory`, `tools.dl04_original`, [`tools.dl04_service`](DL04_SERVICE.md) and [`tools.dl04_worker`](DL04_SERVICE.md#three-cycle-worker-trial). There is no unrecorded fallback. The minimal session probe starts on invocation. The other five commands ask for `START` before signing in.
 
 For the measurement check, follow the [paired original procedure](DL04_ORIGINAL.md#2-check-the-original-offline) with the same completed field run, unchanged card copy, camera and installed card. Use `--page-check` if the wider interval passed preflight. Leave the SIM and APN unchanged. Keep the camera on in photo mode and the scene clear. No motion, card removal, app use or stopwatch is needed.
 
@@ -86,6 +86,13 @@ The analyzer checks the series again, refuses exclusions or mixed inputs, requir
 - `unique` counts first arrivals. `repeated_keys` counts keys seen more than once. `repeats` counts all later copies. `repeat_only` and `mixed_with_repeat` count **datagrams**. A mixed datagram also contains a new PUSH or control segment.
 - `repeat_phase` partitions **copies** by packet timestamp at the three journal marks. Copies exactly at a mark enter the new phase. `copies_before`, `copies_tie`, `copies_after` and `copies_unknown` describe the relation to the first feedback. Absent count keys mean zero.
 - Nearest-rank p50, p90 and p99 use microseconds. The feedback rows sample keys with observed feedback. `first_repeat` samples once per repeated key. `repeat_after_feedback` samples every strictly later copy. Missing distributions are null.
+
+The `transport` section adds these [offline comparisons](TEST_EVIDENCE.md#kcp-sender-clocks-and-file-positions).
+
+- `first_ack_echo` compares the first observed direct ACK with the first PUSH sender timestamp for that key. `ack_grouped` counts outbound datagrams containing at least two ACKs. `ack_segments` counts individual ACKs.
+- `after_una` counts copies strictly after cumulative coverage. `ts_forward` counts copies whose sender clock advanced from the first observed value by less than half the 32-bit range, allowing wrap. Quantiles of those deltas use raw **ticks**. Equal values and backward or half-range changes stay separate.
+- Window summaries show minimum, nearest-rank median and maximum advertised slots per segment in each direction. They cannot establish actual queue occupancy. Runs group adjacent distinct repeated sequence numbers within a flow and conversation in sequence order, independent of arrival time.
+- `file_keys_by_quarter` and `file_copies_by_quarter` include only self-contained type-3 response 263 segments with consistent length, offset, count and padding. Position uses the zero-based block number divided by total blocks. These are structural observations. Full image verification is separate.
 
 [Results](TEST_EVIDENCE.md#dl04-kcp-feedback-timing) describe the host capture boundary. Packet time and socket processing can differ. Outbound feedback gives no proof of receipt by the peer. Keep unpaired service runs separate.
 

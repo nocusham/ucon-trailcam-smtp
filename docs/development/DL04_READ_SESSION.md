@@ -102,6 +102,16 @@ run="$HOME/dl04-field-REPLACE_WITH_RUN_DIRECTORY"
 
 A standalone observation uses `"$py" -m tools.dl04_field --app-only ubox` or `--app-only ucon` in its **own** exclusive window. Use an already enrolled device and its own account. Keep UBox observations separate from DL04 acceptance. No re-enrollment or APK inspection is required. [Additional Android analysis](UBOX_UCON_APP_ANALYSIS.md#questions-for-a-separate-operator-run) is a separate operator task.
 
+### Optional same-image comparison
+
+Plan this separately from any VM worker or service check. Use only a previously authorized phone and camera. Agree on the time, data and wake budget first. A phone session can automatically download previews or a different original, start live media or send multiple wake packets. Host traffic cannot enforce a SIM limit.
+
+- Identify a known motion still locally using the independent card index and camera zone. Check how many recordings share the displayed minute. If the app shows only minutes and the choice is ambiguous, stop without choosing a file.
+- Use an existing signed-in session. Arm Ucon-only private RAW capture with full packets in both directions **before opening Ucon**. Disable TLS interception, key logging and remote capture output. If sign-in is required, stop before entering credentials. Keep login outside the test.
+- Open the camera once, switch to the SD list, select the known calendar day once if available and request at most the agreed HD original. Stop if the date or exact row cannot be selected, capture fails, the time budget expires or the app asks to change settings. No retries, changes to SIM settings or additional sessions.
+- Return to the camera overview, close Ucon, allow cleanup traffic to finish, then stop capture. Preserve partial traces privately. Separate automatic transfers from the operator's selection wherever possible. Compare sequence, integrity and the independent reference before calling a transfer a match.
+- [Earlier Android evidence](TEST_EVIDENCE.md#private-android-capture-review) already includes repeated and distinct HD requests in a single binding. A new comparison should address a missing target or a specific timing question.
+
 ### Review a capture offline
 
 For an attached Ucon comparison use the private phone directory below. For a standalone comparison use the directory printed by `--app-only` directly. Enter the local capture path only when prompted.

@@ -43,6 +43,8 @@ Confirm the clock zone independently. The top-level `timezone` formats mail and 
 
 With `sdk`, the limit applies per relay batch. With `native`, the worker tries at most one due original per camera per cycle. For a historical export the limit caps the total number of missing originals that may require fresh relay sessions. A larger selection stops before the first wake. Revalidated local copies cost no relay sessions. Plan one possible wake workflow per missing file.
 
+Both readers use the same [cloud and delivery checks](SERVICE.md#dl04-downloads-and-rollback). A larger batch limit cannot release an original awaiting another poll or one with a competing cloud identity.
+
 Global `[download]` accepts only `batch_limit`. Unknown readers, a missing native clock zone and invalid zones fail configuration validation. There is no automatic switch on failure. [Return to the SDK with the same queue](SERVICE.md#dl04-downloads-and-rollback).
 
 ## Camera SMTP

@@ -46,12 +46,14 @@ def plan_download(db, uid, now, limit, *, automatic_days=90):
     return begin, end, selected
 
 
-def known_captures(db, uid, begin, end, extra=()):
+def known_captures(db, uid: str, begin: int, end: int, extra=()) -> dict[str, int]:
     """Include identities outside the selection, even if only historical evidence remains."""
-    stamps = {}
-    def include(ident, stamp):
+    stamps: dict[str, int] = {}
+
+    def include(ident: str, stamp: int) -> None:
         if stamps.setdefault(ident, stamp) != stamp:
             raise ValueError('Conflicting cloud capture identity')
+
     for ident, stamp in db.execute('SELECT itemid,et_utc FROM events WHERE camera_uid=? '
                                    'AND et_utc>=? AND et_utc<?', (uid, begin, end)):
         include(ident, stamp)

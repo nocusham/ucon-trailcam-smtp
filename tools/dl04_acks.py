@@ -1,8 +1,9 @@
-"""Offline KCP feedback timing for a verified series of private DL04 original pairs."""
+"""Offline KCP feedback timing for private DL04 pairs or one separate service run."""
 import argparse
 import hashlib
 import heapq
 import json
+import re
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from ucon_trailcam_smtp.camera import _p4p as wire
 from ucon_trailcam_smtp.h4_transport import kcp_segments
 
 from . import dl04_pcap as pcap
+from . import dl04_record as record
 from . import dl04_series as series
 from .dl04_repeats import relay_packets
 
@@ -151,6 +153,50 @@ class _Totals:
                 'us_p50_p90_p99': {k: _distribution(v) for k, v in self.delays.items()}}
 
 
+def service_feedback(directory: Path) -> dict:
+    """Keep the one-reader service check separate from every paired comparison."""
+    review = record.inspect_capture(directory)
+    capture = review['capture']
+    if (review['probe_exit'] != 0 or capture['status'] != 'checked'
+            or capture['attempts_reconciled'] is not True or not capture['https_both_ways']
+            or capture['socket_possible_truncations']
+            or any(v for group in capture['captured_minus_socket'].values() for v in group.values())):
+        raise ValueError
+    with pcap.private_file(directory / 'run.private.json') as file:
+        meta = json.load(file)
+    if (meta['program'] != 'dl04_service' or meta['format'] != 1
+            or meta['capture'] != 'pasta-tap-ipv4' or not re.fullmatch('[a-f0-9]{40}', meta['revision'])):
+        raise ValueError
+    events, clean = pcap.read_events(directory)
+    labels = ['ready', 'account', 'login', 'devices', 'selected', 'events', 'directory_dns',
+              'relay', 'list_validated', 'metadata_request', 'data_request', 'last_block',
+              'verified', 'close', 'logout', 'local_closed', 'receipt_checked', 'export_checked',
+              'end', 'finished']
+    observed = [row['event'] for row in events if row.get('event') in labels]
+    if not clean or observed not in (labels, [label for label in labels if label != 'receipt_checked']):
+        raise ValueError
+    stamps = {row['event']: row['utc_ns'] for row in events if 'event' in row}
+    metrics, = (row['attempt']['measurements'] for row in events if 'attempt' in row)
+    wakes = metrics['by_phase']['wake']['sent']
+    blocks, duplicates = metrics['blocks'], metrics['repeats']
+    if (metrics['reader'] != 'native' or any(type(n) is not int for n in (wakes, blocks, duplicates))
+            or not 1 <= wakes <= 8 or blocks < 1 or duplicates < 0):
+        raise ValueError
+    attempt = _Attempt(tuple(stamps[name] for name in _MARKS))
+    for _, stamp, incoming, flow, data in relay_packets(directory, [stamps['account']]):
+        attempt.observe(stamp, incoming, flow, data)
+    counters, = review['inbound_kcp']
+    if (not attempt.unique or counters['invalid'] or counters['changed']
+            or attempt.unique + attempt.repeats != counters['pushes']
+            or attempt.repeats != counters['repeats']
+            or attempt.packets['repeat_only'] != counters['repeat_only_datagrams']):
+        raise ValueError
+    totals = _Totals()
+    totals.add(attempt)
+    return {'receipt_checked': 'receipt_checked' in stamps, 'wakes': wakes, 'blocks': blocks,
+            'duplicate_blocks': duplicates, 'kcp': totals.report()}
+
+
 def summarize(paths: list[Path]) -> dict:
     checked = series.summarize(paths)
     if not paths or checked['excluded'] or checked['mixed_inputs']:
@@ -169,23 +215,29 @@ def summarize(paths: list[Path]) -> dict:
             attempts.append(_Attempt(tuple(e['utc_ns'] for e in rows)))
         for index, stamp, incoming, flow, data in relay_packets(directory, starts):
             attempts[index].observe(stamp, incoming, flow, data)
-        for attempt, record in zip(attempts, run['attempts'], strict=True):
-            metrics = record['metrics']
+        for attempt, sample in zip(attempts, run['attempts'], strict=True):
+            metrics = sample['metrics']
             if (attempt.unique + attempt.repeats != metrics['kcp_pushes']
                     or attempt.repeats != metrics['kcp_repeats']
                     or attempt.packets['repeat_only'] != metrics['kcp_repeat_only_datagrams']):
                 raise ValueError
-            totals[record['reader']].add(attempt)
+            totals[sample['reader']].add(attempt)
     return {'pairs': len(paths), **{name: total.report() for name, total in totals.items()}}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--service', action='store_true', help='Review just one recorded service run.')
     parser.add_argument('captures', nargs='+', type=Path)
+    args = parser.parse_args(argv)
     try:
-        report = summarize(parser.parse_args(argv).captures)
+        if args.service:
+            path, = args.captures
+            report = service_feedback(path)
+        else:
+            report = summarize(args.captures)
     except series._ERRORS:
-        print('Cannot verify series, timing marks or KCP observations.')
+        print('Cannot verify recordings, timing marks or KCP observations.')
         return 1
     print(json.dumps(report, separators=(',', ':')))
     return 0

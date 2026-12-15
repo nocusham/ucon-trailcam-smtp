@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import httpx
 
+from tools import dl04_acks as acks
 from tools import dl04_pcap as pcap
 from tools import dl04_record as record
 from tools import dl04_service as tool
@@ -103,6 +104,26 @@ class ServiceProbeTests(OriginalFixture, TestCase):
 
     def test_one_direct_history_export(self):
         self.verify('history')
+
+    def test_offline_service_feedback_stays_separate_from_pairs(self):
+        self.verify('automatic')
+        record.write_json(self.home, 'run.private.json', {'program': 'dl04_service', 'format': 1,
+                          'revision': 'a' * 40, 'capture': 'pasta-tap-ipv4'})
+        record.write_json(self.home, 'result.private.json', {'exit': 0, 'recorder_failed': False})
+        record.inspect_capture(self.home, 0)
+        path = str(self.home)
+        with redirect_stdout(StringIO()) as out:
+            self.assertEqual(acks.main(['--service', path]), 0)
+        result = json.loads(out.getvalue())
+        self.assertTrue(result['receipt_checked'])
+        self.assertEqual((result['wakes'], result['duplicate_blocks']), (1, 0))
+        self.assertGreater(result['kcp']['counts']['unique'], 0)
+        self.assertNotIn(path, out.getvalue())
+        with redirect_stdout(StringIO()):
+            self.assertEqual(acks.main([path]), 1)
+            self.assertEqual(acks.main(['--service', path, path]), 1)
+            (self.home / 'capture-summary.json').unlink()
+            self.assertEqual(acks.main(['--service', path]), 1)
 
     def test_preflight_and_cancel_have_no_network_or_state(self):
         self.invoke(live=False)

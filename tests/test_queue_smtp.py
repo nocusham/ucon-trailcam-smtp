@@ -55,6 +55,25 @@ class QueueSMTPTests(unittest.TestCase):
                        build_message=self.build, sender='s@example.invalid', recipient='r@example.invalid',
                        send=send, emit=lambda _: None, mode=mode)
 
+    def test_conflict_after_planning_rolls_back_whole_group_before_submission(self):
+        planned = ready_rows(self.db, 1, 400, 3, for_delivery=True)
+        with self.db:
+            self.db.execute("INSERT INTO events VALUES ('own','later',202,'pending','{}')")
+        send = Mock()
+        with self.assertRaises(DeliveryError):
+            process(self.db, planned, load_image=self.load, build_message=self.build,
+                    sender='a@example.invalid', recipient='b@example.invalid',
+                    mode='grouped', send=send, emit=lambda _: None)
+        send.assert_not_called()
+        self.assertEqual(self.states().count('downloaded'), 2)
+        self.assertNotIn('uncertain', self.states())
+        self.assertEqual([r[1] for r in ready_rows(self.db, 1, 400, 1, for_delivery=True,
+                                                 emit=lambda _: None)], ['a'])
+        with self.db:
+            self.db.execute("UPDATE events SET et_utc=99 WHERE itemid='later'")
+        self.assertEqual([r[1] for r in ready_rows(self.db, 1, 400, 1, for_delivery=True,
+                                                 emit=lambda _: None)], ['b'])
+
     def states(self):
         return [r[0] for r in self.db.execute('SELECT state FROM events ORDER BY et_utc')]
 

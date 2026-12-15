@@ -209,7 +209,8 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
         if send_enabled and pacer is not None and not retry_due(db, p.uid, int(time.time())):
             emit(f'Camera {p.name}: SMTP retry not due; deferred.')
             continue
-        items = ready_rows(db, begin, end, p.limit, state, camera_uid=p.uid)
+        items = ready_rows(db, begin, end, p.limit, state, camera_uid=p.uid,
+                           for_delivery=send_enabled, emit=emit)
         if send_enabled and pacer is not None and p.mode == 'single':
             items = items[:1]
         password = None

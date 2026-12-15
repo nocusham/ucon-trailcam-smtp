@@ -162,6 +162,8 @@ async def run(args):
         if args.download:
             from ucon_trailcam_smtp.history_download import export_history, relay_batch
             _, local, remote = result
+            # Keep even ineligible and out-of-range cloud photos as competing identities.
+            observed = tuple((ident, row[0]) for ident, row in remote.items())
             adjacent = {i: row[0] for i, row in remote.items() if not begin <= row[0] < end}
             local = {i: row for i, row in local.items() if begin <= row[0] < end}
             remote = {i: row for i, row in remote.items() if begin <= row[0] < end}
@@ -179,9 +181,10 @@ async def run(args):
                     return send_export(db, profile, root, pacer,
                         lambda msg: send_message(msg,profile.host,profile.port,profile.security,
                                                  profile.username or None,smtp_password),
-                        resend=args.resend, allow_unknown=args.allow_unknown_history, observation=observation)
+                        resend=args.resend, allow_unknown=args.allow_unknown_history, observation=observation,
+                        observed=observed)
             return await export_history(db, uid, local, remote, args.output_dir, limit, open_batch,
-                                        native_read=native_read, adjacent=adjacent,
+                                        native_read=native_read, adjacent=adjacent, cloud_end=last,
                                         select=select, on_complete=on_complete)
         counts = result
     print(f'History preview: camera={args.camera}; dates={args.first} through {args.last}; tz={args.tz}')

@@ -17,6 +17,7 @@ from ucon_trailcam_smtp.mail_message import mail_heading
 from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE, camera_subject
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
+from ucon_trailcam_smtp.service_download import delivery_hold
 from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, release_unsent, clear_retry, table_exists
 from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, effective_limit, message_bytes, remember_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, DEFAULT_INTERVAL, validate_interval
@@ -27,7 +28,7 @@ class DeliveryError(Exception):
     pass
 
 
-def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None):
+def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None, *, for_delivery=False, emit=print):
     if state not in ('downloaded', 'sent'):
         raise DeliveryError('Invalid selection state')
     scope = ' AND camera_uid=?' if camera_uid is not None else ''
@@ -39,15 +40,30 @@ def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None):
         if eligible:
             raise DeliveryError('Missing original receipts')
         return []
-    return db.execute('''SELECT e.camera_uid,e.itemid,e.et_utc,e.metadata_json,
+    candidates = db.execute('''SELECT e.camera_uid,e.itemid,e.et_utc,e.metadata_json,
                          d.sd_time,d.path,d.sha256,d.size,d.width,d.height
                          FROM events e LEFT JOIN downloads d
                          ON e.camera_uid=d.camera_uid AND e.itemid=d.itemid
                          WHERE e.state=? AND e.et_utc>=? AND e.et_utc<?'''
                       + (' AND e.camera_uid=?' if camera_uid is not None else '')
                       + (exclusion(db,'e') if state=='downloaded' else '')
-                      + ' ORDER BY e.et_utc,e.camera_uid,e.itemid LIMIT ?',
-                      (*params, limit)).fetchall()
+                      + ' ORDER BY e.et_utc,e.camera_uid,e.itemid', params)
+    if not for_delivery:
+        return candidates.fetchmany(limit)
+    # A held item must not starve later independent images on the camera.
+    rows = []
+    holds: dict[str, int] = {}
+    for row in candidates:
+        reason = delivery_hold(db, row)
+        if reason:
+            holds[reason] = holds.get(reason, 0) + 1
+            continue
+        rows.append(row)
+        if len(rows) == limit:
+            break
+    for reason, count in holds.items():
+        emit(f'Originals deferred before SMTP: reason={reason}, count={count}.')
+    return rows
 
 
 def prepare(row, load_image, build_message, sender, recipient, *, camera_name=None,
@@ -179,6 +195,8 @@ def begin_delivery(db, rows, message_id, route=None):
             uid, ident, stamp = row[:3]
             if protected(db,uid,ident):
                 raise DeliveryError('Historical receipt blocks automatic delivery')
+            if len(row) < 5 or delivery_hold(db, row):
+                raise DeliveryError('Original identity or cloud coverage changed before submission')
             cur = db.execute("UPDATE events SET state='uncertain' WHERE camera_uid=? "
                              "AND itemid=? AND et_utc=? AND state='downloaded'", (uid, ident, stamp))
             if cur.rowcount != 1:
@@ -311,7 +329,8 @@ def main():
             if len(cameras) > 1:
                 raise DeliveryError('Multiple cameras require camera_smtp.py with explicit profiles')
             uncertain = bool(cameras and camera_uncertain(db, cameras[0][0]))
-            rows = ready_rows(db, begin, end, args.limit, 'sent' if args.preview_sent else 'downloaded')
+            rows = ready_rows(db, begin, end, args.limit, 'sent' if args.preview_sent else 'downloaded',
+                              for_delivery=args.send)
             print(f'Queue SMTP: ready={len(rows)}, uncertain={uncertain}, limit={args.limit}')
             if uncertain and not args.preview_sent:
                 print('Uncertain delivery requires manual review; not resending or starting another batch.')

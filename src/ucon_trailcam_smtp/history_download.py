@@ -15,6 +15,7 @@ from ucon_trailcam_smtp.history_receipts import event_uncertain, observations
 from ucon_trailcam_smtp.queue_download import sync_directories
 from ucon_trailcam_smtp.service_download import (
     WINDOW_SECONDS,
+    exclusive_original,
     known_captures,
     validate_batch_limit,
 )
@@ -110,7 +111,7 @@ def relay_batch(device, begin, end):
 
 
 async def export_history(db, uid, local, remote, parent, limit, open_batch, *, native_read=None,
-                         adjacent=None, emit=print, select=None, on_complete=None):
+                         adjacent=None, cloud_end=None, emit=print, select=None, on_complete=None):
     """Export independent copies; never write primary queue or receipt state."""
     if (open_batch is None) == (native_read is None):
         raise ValueError('Choose exactly one historical reader')
@@ -150,11 +151,17 @@ async def export_history(db, uid, local, remote, parent, limit, open_batch, *, n
             if select is not None and not select(state):
                 excluded += 1
                 continue
+            if cloud_end is not None and stamp + 4 >= cloud_end:
+                emit('Historical export stopped. The competing cloud window is still open.')
+                return 1
             original = local_original(db,uid,ident,stamp,state)
             if original is None:
                 pending.append((ident,stamp,state,raw))
                 continue
             sd,name,data,details = original
+            if not exclusive_original(db, uid, ident, stamp, sd, known):
+                emit('Historical export stopped. Another event can claim this stored original.')
+                return 1
             folder = event_folder(root,uid,ident)
             dest = folder/name
             fd = os.open(dest,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)

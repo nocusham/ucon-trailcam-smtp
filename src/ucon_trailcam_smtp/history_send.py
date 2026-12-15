@@ -12,6 +12,7 @@ from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, re
 from ucon_trailcam_smtp.smtp_retry import retry_due, record_setup_failure, clear_retry
 from ucon_trailcam_smtp.smtp_size import effective_limit, remember_limit
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
+from ucon_trailcam_smtp.service_download import exclusive_original
 
 
 def eligible(state,resend=False,allow_unknown=False):
@@ -65,9 +66,15 @@ def safe_load(path):
     return data,'jpg',w,h,path.name
 
 
-def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
+def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,observed=(),
                 sleep=time.sleep,now=lambda:int(time.time()),emit=print,observation=None):
     records=records_from_export(root,profile.uid,resend=resend,allow_unknown=allow_unknown)
+    known = list(observed) + [(rec['itemid'], rec['et_utc']) for rec in records]
+
+    def check_identity(rec):
+        if not exclusive_original(db, profile.uid, rec['itemid'], rec['et_utc'], rec['sd_time'], known):
+            raise ValueError('Historical original has a competing cloud identity')
+
     observation = latest_camera_observation(db, profile.uid, observation)
     # Verify the full requested export before the first attempt. Reverify
     # each actual message at preparation, retaining only one group in memory.
@@ -80,6 +87,7 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
         return r,prepare(r,safe_load,build_message,profile.sender,profile.recipient,
                          camera_name=profile.name,observation=observation,timezone=profile.timezone)
     for rec in records:
+        check_identity(rec)
         prepared(rec)
     if profile.security=='none':
         emit('WARNING: SMTP is unencrypted. Configure certificate-verified TLS or STARTTLS when available.')
@@ -115,6 +123,8 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,
             # The service is stopped and the shared queue lock is held.
             while not pacer.reserve():
                 sleep(1)
+            for item in group:
+                check_identity(by_id[item[1]])
             message_id = str(msg['Message-ID'])
             reserve(db,profile.uid,[by_id[item[1]] for item in group],message_id,now(),route,
                     resend=resend,allow_unknown=allow_unknown)

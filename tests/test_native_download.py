@@ -207,6 +207,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(record['source'], 'local')
         self.assertEqual((manifest.parent / record['file']).read_bytes(), HD)
         self.configure('sdk')
+        self.now += 60
         self.invoke('--send')
         self.check_message([HD])
         self.now += 60
@@ -225,6 +226,9 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.states(), {'first': 'downloaded', 'second': 'pending'})
         self.assertEqual(self.sql('SELECT itemid,failures FROM download_retries'), [('first', 0)])
         self.result = TimeoutError('private-error')
+        self.invoke('--send')
+        self.assertFalse(self.sent)
+        self.now += 60
         self.invoke('--send', expect=1)
         self.check_message([HD, SECOND])
         self.assertEqual(set(self.states().values()), {'uncertain'})
@@ -274,6 +278,9 @@ class ServiceTests(unittest.TestCase):
 
     def test_setup_failure_has_cooldown_without_redownload(self):
         self.peer()
+        self.invoke('--send')
+        self.assertFalse(self.sent)
+        self.now += 60
         self.result = SafeSMTPFailure('private-error')
         self.invoke('--send', expect=1)
         self.assertEqual(self.states(), {'first': 'downloaded'})
@@ -376,6 +383,9 @@ class ServiceTests(unittest.TestCase):
         self.now += 300
         self.peer()
         self.invoke('--send')
+        self.assertFalse(self.sent)
+        self.now += 60
+        self.invoke('--send')
         self.check_message([HD])
         self.assertNotEqual(self.sql('SELECT path FROM downloads'), [path])
 
@@ -453,6 +463,9 @@ class ServiceTests(unittest.TestCase):
               patch(PKG + 'h4_events.list_events_staged', return_value=[replace(RECORD, start_time=STAMP + 10)]),
               patch(PKG + 'h4_download.download_photo', side_effect=sdk_file) as fetch):
             self.invoke('--send')
+        self.assertFalse(self.sent)
+        self.now += 60
+        self.invoke('--send')
         self.check_message([HD, SECOND])
         fetch.assert_called_once()
         self.lookup.assert_awaited_once()
@@ -497,6 +510,9 @@ class ServiceTests(unittest.TestCase):
 
     def test_uncertain_single_when_acceptance_commit_fails(self):
         self.peer()
+        self.invoke('--send')
+        self.assertFalse(self.sent)
+        self.now += 60
         with patch(PKG + 'queue_smtp.finish_delivery', side_effect=sqlite3.OperationalError):
             self.invoke('--send', expect=1)
         self.check_message([HD])
@@ -506,6 +522,89 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.states(), {'first': 'uncertain'})
         self.assertEqual(len(self.sent), 1)
         self.sdk.assert_not_called()
+
+    def test_catch_up_boundary_waits_for_entire_competing_window(self):
+        edge = T - 60 + 3600
+        self.now = T + 7200
+        self.items = [item('first', edge - 2), item('next', edge + 2)]
+        self.invoke('--send')
+        self.assertEqual(self.states(), {'first': 'pending'})
+        self.assertFalse(self.sql('SELECT * FROM download_retries'))
+        self.lookup.assert_not_awaited()
+        peer = self.peer(edge)
+        self.invoke('--send', expect=1)
+        self.assertNotIn(260, peer.operations)
+        self.assertEqual(self.sql('SELECT reason FROM download_retries'), [('ambiguous',)])
+        self.assertFalse(self.sent)
+
+    def test_current_day_history_waits_for_competing_window(self):
+        self.now = STAMP + 3
+        self.assertIn('window is still open', self.invoke(history=True, expect=1))
+        self.lookup.assert_not_awaited()
+
+    def test_current_edge_waits_through_four_seconds_before_reserving(self):
+        self.now = STAMP + 4
+        self.invoke('--send')
+        self.lookup.assert_not_awaited()
+        self.assertFalse(self.sql('SELECT * FROM download_retries'))
+        self.now += 1
+        self.peer()
+        self.assertIn('next_poll', self.invoke('--send'))
+        self.assertFalse(self.sent)
+        self.now += 60
+        self.invoke('--send')
+        self.check_message([HD])
+        self.lookup.assert_awaited_once()
+
+    def test_late_competitor_holds_queued_original_across_restart_and_reader_switch(self):
+        self.peer(STAMP + 2)
+        self.assertIn('next_poll', self.invoke('--send'))
+        self.assertFalse(self.sent)
+        self.items.append(item('late', STAMP + 4))
+        self.now += 60
+        other = self.peer(STAMP + 2)
+        self.assertIn('ambiguous', self.invoke('--send', expect=1))
+        self.assertNotIn(260, other.operations)
+        self.configure('sdk')
+        self.now += 60
+        self.assertIn('ambiguous', self.invoke('--send'))
+        self.assertEqual(self.states(), {'first': 'downloaded', 'late': 'pending'})
+        self.assertFalse(self.sent)
+        self.assertFalse(self.sql("SELECT name FROM sqlite_master WHERE name='deliveries'"))
+        self.sdk.assert_not_called()
+
+    def test_first_poll_after_download_must_succeed_before_smtp(self):
+        self.peer()
+        self.invoke('--send')
+        self.now += 60
+        self.failure = ApiError('offline', stage='device discovery')
+        self.invoke('--send', expect=1)
+        self.assertFalse(self.sent)
+        self.failure = None
+        self.now += 1000
+        self.invoke('--send')
+        self.check_message([HD])
+
+    def test_new_cloud_only_neighbor_blocks_local_history_even_when_excluded(self):
+        self.peer(STAMP + 2)
+        self.invoke()
+        self.now += 60
+        self.items.append(item('late', STAMP + 4))
+        for reader in ('native', 'sdk'):
+            self.configure(reader)
+            self.assertIn('claim', self.invoke('--send', history=True, expect=1))
+        self.assertEqual(self.states(), {'first': 'downloaded'})
+        self.assertFalse(self.sent)
+        self.lookup.assert_awaited_once()
+        self.sdk.assert_not_called()
+
+    def test_late_neighbor_outside_sd_tolerance_does_not_hold_delivery(self):
+        self.peer()
+        self.invoke()
+        self.now += 60
+        self.items.append(item('near', STAMP + 3))
+        self.invoke('--send', history=True)
+        self.check_message([HD])
 
     def test_version_guard_and_queue_lock_before_login_on_both_paths(self):
         for history in (False, True):

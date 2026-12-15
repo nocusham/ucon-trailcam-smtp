@@ -93,6 +93,35 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(t['file_keys_by_quarter'], [1, 1, 1, 1])
         self.assertEqual(t['file_copies_by_quarter'], [0, 1, 2, 3])
 
+    def test_failed_connection_shape_zero_route_before_and_after_compact_reply(self):
+        self.packet(1, feedback(7, 8), False)
+        body = struct.pack('<8xI8x', 31)
+        self.trace.observe(2000, True, b'x', wire.encode(0x00421406, body, tag=b'TG'))
+        self.packet(3, feedback(7, 8), False)
+        self.assertEqual(self.report()['transport']['routing'],
+                         {'outbound': 2, 'before_compact': 1, 'zero_route': 2,
+                          'compact_replies': 1, 'differs_from_first': 1})
+
+    def test_route_comparison_is_local_to_attempt_flow_and_conversation(self):
+        body = struct.pack('<8xI8x', 31)
+        observe = self.trace.observe
+        observe(0, True, b'x', wire.encode(0x00421206, bytes(4)))
+        observe(1, True, b'x', wire.encode(0x00421406, body, tag=b'TG'))
+        observe(2, True, b'x', wire.encode(0x00421406, body, tag=b'XX'))
+        observe(3, True, b'y', wire.encode(0x00421406, body + bytes(4), tag=b'TG'))
+        packet = wire.encode(0x00241409, feedback(7, 8) * 2, route=b'TG')
+        observe(4, False, b'x', packet)
+        observe(5, False, b'y', packet)
+        observe(6, False, b'x', wire.encode(0x00241409, segment(7, conv=32), route=b'TG'))
+        other = acks._Attempt(self.trace.marks)
+        other.observe(7, False, b'x', packet)
+        total = acks._Totals()
+        total.add(self.trace)
+        total.add(other)
+        self.assertEqual(total.report()['transport']['routing'],
+                         {'access_replies': 1, 'compact_replies': 2, 'changed_from_first': 1,
+                          'outbound': 4, 'matches_first': 1, 'before_compact': 3})
+
     def test_reject_conflicts_and_malformed_feedback(self):
         self.packet(0, segment())
         with self.assertRaises(ValueError):

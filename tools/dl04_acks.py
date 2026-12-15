@@ -91,16 +91,36 @@ class _Attempt:
         self.windows: dict[bool, Counter[int]] = {True: Counter(), False: Counter()}
         self.transport: Counter[str] = Counter()
         self.tick_deltas: list[int] = []
+        self.routing: Counter[str] = Counter()
+        self.routes: dict[tuple[bytes, int], bytes] = {}
 
     def observe(self, stamp: int, incoming: bool, flow: bytes, datagram: bytes) -> None:
         plain = wire.decode(datagram)
         if not plain:
             raise ValueError
-        if wire.command(plain) != (wire.RELAY_DATA if incoming else _OUTBOUND):
+        # A compact alive reply supplies the route for this flow and conversation.
+        # Access replies and observed routing are separate from proven remote readiness.
+        command = wire.command(plain)
+        if incoming and command == 0x00421206:
+            self.routing['access_replies'] += 1
+        if incoming and command == 0x00421406 and len(plain) == 36:
+            key = flow, int.from_bytes(plain[24:28], 'little')
+            self.routing['compact_replies'] += 1
+            if self.routes.setdefault(key, plain[6:8]) != plain[6:8]:
+                self.routing['changed_from_first'] += 1
+        if command != (wire.RELAY_DATA if incoming else _OUTBOUND):
             return
         data = plain[16:]
         if not wire.valid_segments(data, int.from_bytes(data[:4], 'little')):
             raise ValueError
+        if not incoming:
+            expected = self.routes.get((flow, int.from_bytes(data[:4], 'little')))
+            route = plain[12:14]
+            self.routing['outbound'] += 1
+            self.routing['before_compact' if expected is None else
+                         'matches_first' if route == expected else 'differs_from_first'] += 1
+            if route == bytes(2):
+                self.routing['zero_route'] += 1
         kinds = set()
         position = acknowledgements = 0
         for conv, cmd, fragment, window, sn, una, body in kcp_segments(data):
@@ -166,6 +186,7 @@ class _Totals:
     def __init__(self) -> None:
         self.counts: Counter[str] = Counter()
         self.phases: Counter[str] = Counter()
+        self.routing: Counter[str] = Counter()
         self.transport: Counter[str] = Counter()
         self.windows: dict[bool, Counter[int]] = {True: Counter(), False: Counter()}
         self.blocks = [0] * 4
@@ -179,6 +200,7 @@ class _Totals:
         self.counts.update(attempt.packets)
         self.counts.update(unique=attempt.unique, repeats=attempt.repeats)
         self.transport.update(attempt.transport)
+        self.routing.update(attempt.routing)
         self.tick_deltas.extend(attempt.tick_deltas)
         for direction, windows in attempt.windows.items():
             self.windows[direction].update(windows)
@@ -222,7 +244,8 @@ class _Totals:
                     self.counts['copies_' + relation] += 1
 
     def report(self) -> dict:
-        details = {'counts': dict(self.transport), 'forward_ticks_p50_p90_p99': _distribution(self.tick_deltas, 1),
+        details = {'counts': dict(self.transport), 'routing': dict(self.routing),
+                   'forward_ticks_p50_p90_p99': _distribution(self.tick_deltas, 1),
                    'window_min_median_max': {'in': _window_samples(self.windows[True]),
                                              'out': _window_samples(self.windows[False])},
                    'runs': len(self.runs), 'longest_run': max(self.runs, default=0),

@@ -36,19 +36,51 @@ Ucon populates `DeviceInfo.uconmode` from zero-based byte 333 of the P4P login d
 
 The DL04 motion tests on firmware `2167.0.13.46` verified the recording-mode changes and captured identical advanced-settings replies (`961`) for both modes. The login callback is a separate source. Its equivalence to a device-info payload exposed through the project's pinned Python SDK remains open. The expected device values `1` for picture and `0` for video still need a comparison of fresh callback buffers on that firmware. Compare the value in separate sessions and restore the starting mode afterward. [DL04 mode and preview evidence](TEST_EVIDENCE.md#deatti-dl04-recording-mode-and-preview-2026-12-05)
 
+## DL04 relay and photo selection
+
+The [step 8.1 review](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#step-8-follow-up-and-step-81-investigation) on 2026-12-16 covered Ucon 2.0.13 (200130). The reported SHA-256 digests of the base APK and ARM64 split match the [source builds](#source-builds). The review traced Java, selected DEX instructions, JNI and the ARM64 library selected on Android API 29 and later. Decompiler errors and a partial native index limit coverage. The older Android path and UBox were outside this follow-up.
+
+The review used static analysis and existing measurements. It involved no app execution or new account or camera access. The build and Android API level used for the [phone recording](TEST_EVIDENCE.md#same-image-app-comparison) remain unverified.
+
+### Early media and return routes
+
+Ucon can initialize KCP before relay access succeeds. A valid incoming PUSH can queue an ACK while the return route is still zero. ACKs and KCP data share the outbound route. The matching large access reply supplies the route on this path. Success also starts outgoing keepalives. An incoming compact reply refreshes liveness without installing that route or immediately echoing the packet. Receiving media alone does not establish readiness for SD commands.
+
+In the first two phone attempts, all 729 outgoing KCP datagrams carried only ACKs and used a zero route. Of these, **627** followed the first compact reply in their respective attempts. Neither attempt showed a large access reply or an SD request. This sequence is consistent with the inspected path. The capture cannot establish packet loss or how the relay handled the ACKs.
+
+Ucon can reuse a conversation number across reconnects. Separate attempts by time and directory or access phases before comparing flows, conversations and sequence numbers. A retry in the app does not establish which attempt produced a delayed callback.
+
+The [optional Python reader](../../src/ucon_trailcam_smtp/camera/dl04_relay.py) waits for a matching compact reply, uses its route and starts KCP after binding. It requires a complete video frame and an acknowledged settings exchange before listing. The [capture comparison](../../tools/dl04_acks.py) measures agreement with the first compact route and counts zero routes separately. A match does not establish how Ucon acquired the route.
+
+All **4,448** measured outgoing KCP datagrams in the ten successful VM sessions matched their reference route. The [1,042 extra PUSH copies in four paired comparisons](TEST_EVIDENCE.md#kcp-sender-clocks-and-file-positions) remain unexplained. The two service checks had 18 and 20 additional copies respectively, outside those pairs. Keep feedback, timeouts and session limits unchanged. Host traffic does not establish billed SIM usage.
+
+### SD selection and cleanup
+
+The app can stop live video without ending the session. A fixed delay before listing is unproven. The normal list path compares the accumulated row count with the current total, which accommodates the [observed final-page total](TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13). Count equality alone cannot establish unique coverage.
+
+The app retains seconds even when it displays only minutes. The two motion originals in the same minute occupied different seconds and both matched the independent card copies. A cloud event ID does not resolve a tie between two SD entries in the same second. The general meaning of the SD status byte remains open.
+
+With the timeline disabled, entering playback can automatically select the first row and request a full image if that row is a photo and the file is absent from cache. This could explain the extra HD transfer. The recording cannot establish the timeline setting, cache state or exact trigger. The app can request additional originals in one session.
+
+Keep the [service checks](../INTERNAL_CAMERA_LIBRARY.md#service-integration) in place. Allow one complete list and at most one original per binding. Require an exclusive PIR record with event code 4, status 1 and length 65535. File type 3 identifies an original and cannot establish the motion trigger by itself. Reject previews, verify the entire file and recheck competing identities before submission.
+
+The app can clean up locally after a logout reply or a timeout. Record the echo, local closure and any independent camera observation separately. None establishes remote relay resource release. The service requires positive evidence of local closure before storing an original.
+
+### Account and device observations
+
+One Ucon HTTP path can show an expired-login prompt for application code `10004`. Confirmation clears local session and device state. Other paths can show the same prompt. Its cause on the phone remains unknown. The [offline service comparison](TEST_EVIDENCE.md#dl04-event-list-errors) checks how the worker handles this code and HTTP 401.
+
+Battery and signal can come from the cloud device list, cached state or live media metadata. Measurement age and the physical wake effect of a cloud read are unresolved. The [SIM notice](../INTERNAL_CAMERA_LIBRARY.md#sim-and-battery-observations) has several possible paths involving cloud policy, device information and local checks. A local timer and counter can advance without a visible dialog. The particular prompt remains unidentified. Leave SIM, APN and capture mode unchanged.
+
+The review also confirmed that the app reads capture mode from login device information. The [SDK readback question](#dl04-capture-mode-readback) remains open in [#34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34).
+
 ## Questions for a separate operator run
 
-The operator reports that Ucon can request a new login after a script signs in. For [DL04 field checks](DL04_READ_SESSION.md#optional-phone-observation), keep the whole account exclusive. End all scripted access before opening the phone app. Manual comparison with PCAPdroid is optional. Leave recording off during sign-in and accept partial or absent TLS visibility. Treat each app and camera combination separately.
+Was the app build or Android API level recorded at the time of the phone comparison? A current version check cannot establish either value retrospectively. If a login or SIM prompt recurs naturally, note which view was open and whether the prompt blocked use. No screenshot or reproduction is required.
 
-Any further APK analysis requires its own assignment on the operator's separate test machine. Record the app build and architecture locally. Prioritize the following questions for SDK replacement.
+For [DL04 field checks](DL04_READ_SESSION.md#optional-phone-observation), keep the whole account exclusive. End all scripted access before opening the phone app. Manual comparison with PCAPdroid is optional. Leave recording off during sign-in and accept partial or absent TLS visibility. Treat each app and camera combination separately.
 
-- Which app response triggers the expired-login prompt, and does the client discard a token or the entire account context?
-- How does the app associate the device-info callback, settings reply 961 and current session? Which event indicates actual remote release?
-- Which clock and identifiers connect a motion event, SD listing, native filename, preview and original? How does the UI handle two events in the same second?
-- Which device-list or dynamic-info fields represent cached battery and signal observations? Can a read wake the camera?
-- What triggers the [occasional SIM recommendation](../INTERNAL_CAMERA_LIBRARY.md#sim-and-battery-observations) in Ucon? Does the display decision use a local rule, a cached value, a cloud response or a camera report? Can the app suppress repeat prompts?
-
-Keep app packages, account data, raw captures and proprietary material private. Share only reviewed behavioral findings and synthetic examples. These are open questions. No new APK inspection was performed for the field guide.
+Keep app packages, account data, raw captures and proprietary material private. Share only reviewed behavioral findings and synthetic examples.
 
 ## Source builds
 

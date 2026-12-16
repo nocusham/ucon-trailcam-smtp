@@ -846,7 +846,20 @@ Only the third attempt had an observed relay access reply, outgoing binding echo
 
 The [routing comparison](DL04_MEASUREMENTS.md#compare-host-feedback) at [`7b9c9f7fb579`](https://github.com/nocusham/ucon-trailcam-smtp/commit/7b9c9f7fb579b56ed5116a24fc60001fcdcadcfe) also covered the previous archive and six checked VM recordings. One older app attempt showed the combination of no access reply, 16 access requests, compact replies and 252 zero-route KCP datagrams. The other 28 had an access reply and no observed route disagreement after the first compact reply. On the VM all 4,448 outgoing KCP datagrams matched their first compact reply, including 1,941 native and 1,666 SDK datagrams in the paired series and 318 automatic and 523 historical datagrams in the separate service checks. All ten VM attempts had an access reply.
 
-The zero-route pattern seen during app connection attempts was absent from the successful VM transfers. It cannot prove the relay discarded an ACK or explain all repeats. The matched images do not control for network conditions, live media, app previews, list size or observation time. For the later static review, check how the app handles media arriving before session readiness, activates the return route, processes access replies and resets state on reconnect. Keep reader behavior unchanged.
+The zero-route pattern seen during app connection attempts was absent from the successful VM transfers. It cannot prove the relay discarded an ACK or explain all repeats. The matched images do not control for network conditions, live media, app previews, list size or observation time. The [Ucon 2.0.13 static review](UBOX_UCON_APP_ANALYSIS.md#dl04-relay-and-photo-selection) identified a path for early ACKs with a zero route. Of the 729 zero-route datagrams in the first two attempts, 102 preceded the first compact reply in their attempt (49 + 53) and 627 followed it. The recorded phone build and API level remain unknown.
+
+### DL04 event list errors
+
+On 2026-12-16, an offline check of [the service at step 8](https://github.com/nocusham/ucon-trailcam-smtp/commit/f5e338e5affec4829d635006115d683689d0adaf) used the [one-camera intake fixture](../../tests/test_cloud_intake.py), a temporary SQLite queue and simulated responses. It exercised [event list parsing](../../src/ucon_trailcam_smtp/cloud_api.py) and [session handling](../../src/ucon_trailcam_smtp/cloud_intake.py) on Python 3.12.16. Device discovery and credentials were simulated. No live request was made.
+
+| Simulated event list response | Failed cycle at second 1120 | Successful response after backoff at second 1240 |
+| --- | --- | --- |
+| HTTP 200 with integer API code `10004` | Session retained | Same session, one login in total |
+| HTTP 401 with the same body | Session cleared | New session, two logins in total |
+
+Both cases used a 60-second polling interval. The baseline at 1000 and a successful poll at 1060 preceded the error. Both failures cleared the ready camera set, held the cursor at 1060 and deferred the poll at 1239. The next simulated success advanced the cursor to 1240. A separate device-list refresh failure with code `10004` cleared the session. A login rejection with code `20005` has its own persistent block.
+
+The simulated success does not establish that a real expired session can recover. Stop a bounded trial on the first failed poll, including `10004`. The [ordinary service cycle](../../src/ucon_trailcam_smtp/service_cycle.py) can still dispatch alarms and previously verified images after a cloud error. The trial must prevent further submissions before those callbacks run. A check at the end of the cycle alone would be too late.
 
 ### Step 8 follow-up verification
 

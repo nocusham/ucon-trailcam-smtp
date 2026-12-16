@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import socket
 import stat
 import struct
@@ -17,10 +18,12 @@ from unittest.mock import patch
 
 from ucon_trailcam_smtp.camera import CameraError, Reason, Stage
 
+from . import dl04_coverage as coverage
 from . import dl04_pcap as pcap
 from .dl04_evidence import write_json
 
-_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original', 'dl04_service', 'dl04_worker')
+_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original', 'dl04_service', 'dl04_worker',
+             'dl04_endurance')
 _DNS = '169.254.1.1'  # Namespace-only translation to the host's configured resolver.
 _NS = Path('/proc/self/ns/net')
 _ROOT = Path(__file__).resolve().parents[1]
@@ -82,21 +85,19 @@ def _check_https(boundary: int) -> None:
     """Require new bidirectional TLS payload after each request starts."""
     if _ACTIVE is None or not _ACTIVE.healthy(force=True):
         raise ValueError
-    directions = set()
+    end = _ACTIVE.last_size
     try:
-        with pcap.private_file(_ACTIVE.raw) as stream:
-            for _, data, original in pcap.packets(stream):
-                if stream.tell() - 16 - len(data) < boundary:
-                    continue
-                info = pcap.classify(data)
-                if info and info[0] == 'https' and info[2] and len(data) == original:
-                    directions.add(info[1])
-                    if len(directions) == 2:
-                        return
+        coverage.verify(_ACTIVE.raw, boundary, end)
     except (OSError, ValueError, struct.error):
-        pass
-    _ACTIVE.failed = True
-    raise ValueError
+        _ACTIVE.failed = True
+        raise ValueError from None
+    if _ACTIVE.strict:
+        event('exchange', kind='https', begin=boundary, end=end)
+
+
+def active() -> 'Recorder':
+    check()
+    return _ACTIVE
 
 
 def service_workspace() -> Path:
@@ -123,6 +124,11 @@ class Recorder:
         self.directory = directory
         self.raw = directory / pcap.RAW
         self.failed = False
+        self.strict = False
+        self.limit = pcap.LIMIT
+        self.started = time.monotonic()
+        self.offset = time.time() - self.started
+        self.deadline = float('inf')
         self.last_size = 0
         self.next_check = 0.0
         self.dns_seen = False
@@ -141,7 +147,9 @@ class Recorder:
             info = self.raw.lstat()
             if (not stat.S_ISREG(info.st_mode) or info.st_ino != self.inode or info.st_nlink != 1
                     or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
-                    or not max(24, self.last_size) <= info.st_size < pcap.LIMIT
+                    or not max(24, self.last_size) <= info.st_size < self.limit
+                    or now >= self.deadline
+                    or (self.strict and abs(time.time() - now - self.offset) >= 0.1)
                     or not _private(self.directory) or shutil.disk_usage(self.directory).free < _RESERVE):
                 self.failed = True
             self.last_size = info.st_size
@@ -250,7 +258,11 @@ def _worker(directory: Path, parent_ns: int, program: str, args: list[str]) -> i
         check()
         with patch.object(socket, 'getaddrinfo', _lookup(resolver, recorder)):
             if program == 'check_dns':
+                recorder.limit = 1024**2
+                recorder.deadline = recorder.started + 60
+                signal.alarm(60)
                 event('dns_check')
+                check()
                 socket.getaddrinfo('portal-uni-acc.ubiam.com.', 443, socket.AF_INET, socket.SOCK_STREAM)
                 code = 0
             else:
@@ -258,6 +270,8 @@ def _worker(directory: Path, parent_ns: int, program: str, args: list[str]) -> i
     except (KeyboardInterrupt, Exception):  # noqa: BLE001 - private child errors stay local
         recorder.log(event='interrupted')
     finally:
+        if program in ('check_dns', 'dl04_endurance'):
+            signal.alarm(0)
         _ACTIVE = None
         recorder.log(event='finished', exit_code=code)
         try:

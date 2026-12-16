@@ -10,7 +10,7 @@ The goal is reliable private operation with the optional native reader. Each con
 
 The [three-cycle trial](DL04_SERVICE.md#three-cycle-worker-trial) uses a fresh queue with both mail paths disabled. The [idle run](TEST_EVIDENCE.md#recorded-cloud-only-worker-trial) verified cloud polling and capture. It provided no delivery evidence. The two originals compared with the card came from earlier sessions.
 
-Develop and verify the separate test setup offline first. Keep the existing short trial intact.
+Verify the [separate delivery trial](DL04_TRIAL.md) offline first. Keep the existing short trial intact.
 
 | Area | Evidence required |
 | --- | --- |

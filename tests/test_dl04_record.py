@@ -7,12 +7,13 @@ import struct
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from tools import dl04_coverage as coverage
 from tools import dl04_pcap as pcap
 from tools import dl04_record as record
 from tools import dl04_repeats as repeats
@@ -100,6 +101,48 @@ class RecorderTests(unittest.TestCase):
         for data in (b'', HEADER[:13], HEADER[:-4] + bytes(4), HEADER + b'\0', HEADER + entry(SECRET)[:-1]):
             with self.subTest(length=len(data)), self.assertRaises((ValueError, struct.error)):
                 list(pcap.packets(BytesIO(data)))
+
+    def test_https_reads_only_new_records_even_after_a_large_prefix(self):
+        begin = 120 * 1024**2
+        data = pair(443)
+        with self.raw.open('r+b') as out:
+            out.seek(begin)
+            out.write(data)
+        with pcap.private_file(self.raw) as file:
+            stream = Mock(wraps=file)
+            with patch.object(pcap, 'private_file', return_value=nullcontext(stream)):
+                coverage.verify(self.raw, begin, begin + len(data))
+            stream.seek.assert_called_once_with(begin)
+            self.assertEqual(sum(call.args[0] for call in stream.read.call_args_list), 24 + len(data))
+
+    def test_two_directions_on_different_tcp_flows_are_insufficient(self):
+        other = bytearray(frame(443, True))
+        struct.pack_into('!H', other, 36, 49153)
+        self.append(entry(frame(443)) + entry(bytes(other)))
+        with self.assertRaises(ValueError):
+            coverage.verify(self.raw, 24, self.raw.stat().st_size)
+
+    def test_timeline_limit_includes_exactly_4096_complete_rows(self):
+        path = self.home / pcap.TIMELINE
+        row = b'{"event":"test","utc_ns":1,"monotonic_ns":1}\n'
+        path.write_bytes(row * 4096)
+        path.chmod(0o600)
+        rows, clean = pcap.read_events(self.home)
+        self.assertEqual((len(rows), clean), (4096, True))
+        with path.open('ab') as out:
+            out.write(row)
+        rows, clean = pcap.read_events(self.home)
+        self.assertEqual((len(rows), clean), (4096, False))
+
+    def test_abrupt_exit_keeps_the_prefix_but_cannot_certify_it(self):
+        recorder = self.start()
+        recorder.log(event='delivery_start', port=587, phase='endurance')
+        self.append(pair(53))
+        recorder.logfile.close()
+        result = record.inspect_capture(self.home)
+        self.assertEqual(result['capture']['status'], 'incomplete')
+        self.assertIsNone(result['probe_exit'])
+        self.assertEqual(result['capture']['packets'], 2)
 
     def test_offline_review_counts_transport_repeats_without_identifiers(self):
         body = struct.pack('<4I', 0x1000004, 0, 1224, 263) + SECRET.ljust(1224, b'\0')

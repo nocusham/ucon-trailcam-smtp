@@ -204,6 +204,20 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         await self.worker.cycle(1240)
         self.assertEqual(self.logins, 2)
 
+    async def test_api_10004_and_http_401_hold_cursor_with_different_session_outcomes(self):
+        self.assertEqual(await self.worker.cycle(1060), 'ok')
+        session = self.worker.session
+        self.assertIsNotNone(session)
+        self.api_error = ApiError('provider', stage='cloud event list', api_code=10004)
+        self.assertEqual(await self.worker.cycle(1120), 'error')
+        self.assertIs(self.worker.session, session)
+        self.assertEqual(self.db.execute('SELECT last_end FROM cloud_cursors').fetchone(), (1060,))
+        self.api_error = ApiError('expired', stage='cloud event list', http_status=401)
+        self.assertEqual(await self.worker.cycle(1240), 'error')
+        self.assertIsNone(self.worker.session)
+        self.assertEqual(self.logins, 1)
+        self.assertEqual(self.db.execute('SELECT last_end FROM cloud_cursors').fetchone(), (1060,))
+
     async def test_code_20005_outside_login_does_not_block(self):
         self.api_error = ApiError('error', stage='cloud event list', api_code=20005)
         self.assertEqual(await self.worker.cycle(1001), 'error')

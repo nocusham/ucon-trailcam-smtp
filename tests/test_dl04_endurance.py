@@ -20,6 +20,7 @@ from tools import dl04_delivery as evidence
 from tools import dl04_endurance as tool
 from tools import dl04_pcap as pcap
 from tools import dl04_record as record
+from tools import dl04_trial_guard as guard
 from ucon_trailcam_smtp import health_alerts, mail_message, queue_smtp, smtp_transport
 
 from . import dl04_namespace
@@ -156,8 +157,11 @@ class DeliveryTests(ServiceFixture, TestCase):
 
     async def sleep(self, seconds):
         self.sleeps.append(seconds)
+        if self.elapsed == 120 and self.fault == 'after_cue':
+            raise KeyboardInterrupt
         self.elapsed += 60
-        if self.elapsed == 240 and self.fault == 'competitor':
+        if ((self.elapsed == 240 and self.fault == 'competitor')
+                or (self.elapsed == 300 and self.fault == 'after_acceptance')):
             self.events.append(dict(self.events[0], itemid='late', et_utc=T + 141))
         if self.elapsed == 240 and self.fault == 'limit':
             self.recorder.limit = self.raw.stat().st_size
@@ -206,6 +210,7 @@ class DeliveryTests(ServiceFixture, TestCase):
         if alerts:
             args.append('--send-alerts')
         self.output = self.invoke(args, expected)
+        self.outcome = json.loads(self.output.splitlines()[-1])
         self.review = self.complete(expected)
         if not expected:
             self.assertEqual(self.review['status'], 'checked', self.review)
@@ -220,6 +225,7 @@ class DeliveryTests(ServiceFixture, TestCase):
 
     def test_pilot_and_offline_private_inbox(self):
         path = self.start()
+        self.assertEqual(self.outcome['cloud_events_per_cue'], [1])
         self.assertIn('"environment_ready": true', self.output)
         self.assertTrue((self.home / 'dl04-packets-pilot-dns' / 'probe.used').is_file())
         self.assertEqual(self.state(), [('sent',)])
@@ -287,6 +293,7 @@ class DeliveryTests(ServiceFixture, TestCase):
     def test_full_endurance_and_same_queue_restart_under_a_new_recording(self):
         self.make_events((15, 45, 90))
         path = self.start('endurance', alerts=True)
+        self.assertEqual(self.outcome['cloud_events_per_cue'], [1, 1, 1])
         self.assertEqual(self.review['exchanges'], dict(https=130, image=3, alert=0))
         self.assertEqual(len(self.review['captured_by_read']), 3)
         self.assertTrue(all(row['relay']['received'] for row in self.review['captured_by_read']))
@@ -297,6 +304,7 @@ class DeliveryTests(ServiceFixture, TestCase):
         self.inbox_check(path)
         self.elapsed += 60
         second = self.start('restart', source=path)
+        self.assertEqual(self.outcome['cloud_events_per_cue'], [])
         self.assertEqual(self.review['exchanges'], dict(https=5, image=0, alert=0))
         self.assertEqual((self.directories, self.udp.call_count, self.connections), (3, 3, 3))
         self.assertEqual(evidence.read_proof(second)['state'], evidence.prior(path)['state'])
@@ -314,11 +322,49 @@ class DeliveryTests(ServiceFixture, TestCase):
             self.invoke(args, 1)
         self.assertFalse(self.requests or self.connections)
 
+    def test_port_warning_is_offline_and_leaves_the_route_unchanged(self):
+        config = self.file.read_text()
+        for mode, port, warning in (('starttls', 465, True), ('tls', 587, True), ('tls', 465, False),
+                                    ('starttls', 587, False), ('tls', 2465, False)):
+            with self.subTest(mode=mode, port=port):
+                values = config.replace('SECURITY=tls', 'SECURITY=' + mode).replace('PORT=2465', f'PORT={port}')
+                self.file.write_text(values)
+                result = self.invoke(['--phase', 'pilot', '--secrets-file', str(self.file)], 0)
+                self.assertIs(json.loads(result)['smtp_port_warning'], warning)
+                self.assertEqual(self.file.read_text(), values)
+        self.assertFalse(self.requests or self.connections or self.udp.called)
+
+    def check_multiple(self, count):
+        self.start(expected=1)
+        self.assertEqual(self.outcome['stopped'], 'multiple_cloud_events')
+        self.assertEqual(self.outcome['cloud_events_per_cue'], [count])
+        self.assertFalse(self.outcome['retry'])
+        self.assertEqual(self.review['status'], 'incomplete')
+        self.assertEqual(self.output.count('One controlled movement'), 1)
+
+    def test_two_events_for_one_movement_stop_before_wake(self):
+        self.events.append(dict(self.events[0], itemid='second', et_utc=T + 150))
+        self.check_multiple(2)
+        self.assertEqual(self.state(), [('pending',)] * 2)
+        self.assertFalse(self.udp.called or self.directories or self.connections)
+
+    def test_three_distinct_events_in_one_second_stop_before_wake(self):
+        self.events.extend(dict(self.events[0], itemid=i) for i in ('second', 'third'))
+        self.check_multiple(3)
+        self.assertEqual(self.state(), [('pending',)] * 3)
+        self.assertFalse(self.udp.called or self.directories or self.connections)
+
     def test_late_competitor_blocks_mail_and_second_read(self):
         self.fault = 'competitor'
-        self.start(expected=1)
+        self.check_multiple(2)
         self.assertEqual((self.connections, self.directories, len(self.sleeps)), (0, 1, 4))
-        self.assertIn('unexpected_identity', self.output)
+        self.assertEqual(self.state(), [('downloaded',), ('pending',)])
+
+    def test_late_competitor_preserves_acceptance_and_blocks_another_read(self):
+        self.fault = 'after_acceptance'
+        self.check_multiple(2)
+        self.assertEqual((self.connections, self.directories, len(self.messages)), (1, 1, 1))
+        self.assertEqual(self.state(), [('sent',), ('pending',)])
 
     def failed_poll(self, fault):
         self.fault = fault
@@ -341,6 +387,7 @@ class DeliveryTests(ServiceFixture, TestCase):
     def test_unknown_smtp_outcome(self):
         self.fault = 'uncertain'
         directory = self.start(expected=1)
+        self.assertEqual(self.outcome['smtp_failure'], dict(stage='submission', category='timeout'))
         self.assertEqual(self.state(), [('uncertain',)])
         self.assertEqual((self.connections, len(self.messages)), (1, 1))
         with self.assertRaises(ValueError):
@@ -357,12 +404,52 @@ class DeliveryTests(ServiceFixture, TestCase):
     def test_definite_setup_failure_has_no_automatic_retry(self):
         self.fault = 'setup'
         self.start(expected=1)
+        self.assertEqual(self.outcome['smtp_failure'], dict(stage='connect', category='os_error'))
         self.assertEqual(self.state(), [('downloaded',)])
         self.assertEqual((self.connections, len(self.messages)), (1, 0))
+
+    def test_starttls_greeting_failure_preserves_diagnostics_without_response_text(self):
+        self.file.write_text(self.file.read_text().replace('SECURITY=tls', 'SECURITY=starttls')
+                             .replace('PORT=2465', 'PORT=465'))
+        with patch.object(socket, 'create_connection') as connect:
+            sock = connect.return_value
+            sock.makefile.return_value.readline.side_effect = TimeoutError('mail-secret')
+            path = self.start(expected=1)
+        connect.assert_called_once()
+        sock.makefile.return_value.readline.assert_called_once()
+        sock.sendall.assert_not_called()
+        sock.close.assert_called_once()
+        self.assertTrue(json.loads(self.output.splitlines()[0])['smtp_port_warning'])
+        self.assertEqual(self.outcome['stopped'], 'smtp')
+        diagnostic = dict(stage='connect', category='smtp_disconnect')
+        self.assertEqual(self.outcome['smtp_failure'], diagnostic)
+        self.assertEqual(self.outcome['cloud_events_per_cue'], [1])
+        rows, clean = pcap.read_events(path)
+        self.assertTrue(clean)
+        self.assertEqual([r['smtp_failure'] for r in rows if r.get('event') == 'stopped'], [diagnostic])
+        self.assertNotIn('mail-secret', json.dumps(rows))
+        self.assertEqual(self.state(), [('downloaded',)])
+        self.assertFalse(self.messages)
+
+    def test_smtp_diagnostic_rejects_unrecognized_fields(self):
+        error = smtp_transport.SafeSMTPFailure('mail-secret', stage='mail-secret', kind='mail-secret')
+        self.assertEqual(guard.smtp_failure(error, submitting=False), dict(stage='unknown', category='unknown'))
+        self.assertEqual(guard.smtp_failure(smtp_transport.SMTPSizeLimit(100), submitting=False),
+                         dict(stage='ehlo', category='size_limit'))
+
+    def test_authentication_response_is_never_printed_or_recorded(self):
+        with patch.object(Client, 'login', side_effect=smtplib.SMTPAuthenticationError(535, b'mail-secret')):
+            path = self.start(expected=1)
+        self.assertEqual(self.outcome['smtp_failure'], dict(stage='auth', category='smtp_auth'))
+        self.assertNotIn(b'mail-secret', (path / pcap.TIMELINE).read_bytes())
+        self.assertEqual(self.state(), [('downloaded',)])
+        self.assertFalse(self.messages)
 
     def test_one_way_setup_blocks_submission(self):
         self.fault = 'one_way'
         self.start(expected=1)
+        self.assertEqual(self.outcome['stopped'], 'smtp_capture')
+        self.assertNotIn('smtp_failure', self.outcome)
         self.assertEqual((self.connections, len(self.messages)), (1, 0))
         self.assertEqual(self.review['status'], 'incomplete')
 
@@ -436,8 +523,40 @@ class DeliveryTests(ServiceFixture, TestCase):
     def test_empty_run_is_incomplete_and_never_uses_relay(self):
         self.events.clear()
         self.start(expected=1)
-        self.assertIn('incomplete', self.output)
+        self.assertEqual(self.outcome['stopped'], 'no_cloud_event')
+        self.assertEqual(self.outcome['cloud_events_per_cue'], [0])
+        self.assertEqual(self.review['status'], 'incomplete')
+        self.assertEqual(self.output.count('One controlled movement'), 1)
+        self.assertEqual(len(self.sleeps), 10)
         self.assertEqual((self.connections, self.directories), (0, 0))
+
+    def test_missing_event_stops_endurance_before_the_next_cue(self):
+        self.events.clear()
+        self.start('endurance', expected=1)
+        self.assertEqual(self.outcome['stopped'], 'no_cloud_event')
+        self.assertEqual(self.outcome['cloud_events_per_cue'], [0])
+        self.assertEqual(self.output.count('One controlled movement'), 1)
+        self.assertFalse(self.udp.called or self.directories or self.connections)
+
+    def test_event_first_seen_several_polls_late_is_counted_once(self):
+        event = self.events.pop()
+        original = self.http
+
+        def delayed(request):
+            if self.elapsed == 300 and not self.events:
+                self.events.append(event)
+            return original(request)
+
+        with patch.object(self, 'http', delayed):
+            self.start()
+        self.assertEqual(self.outcome['cloud_events_per_cue'], [1])
+        self.assertEqual((self.directories, self.connections), (1, 1))
+
+    def test_interruption_before_first_post_cue_poll_is_not_a_zero_observation(self):
+        self.fault = 'after_cue'
+        self.start(expected=1)
+        self.assertEqual(self.outcome['cloud_events_per_cue'], [None])
+        self.assertFalse(self.udp.called or self.directories or self.connections)
 
     def test_unplanned_type_cannot_be_silently_discarded(self):
         self.events[0]['type'] = 2

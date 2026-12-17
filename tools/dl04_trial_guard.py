@@ -10,8 +10,9 @@ from unittest.mock import patch
 from ucon_trailcam_smtp import camera_smtp, cloud_api, trailcam_service as worker
 from ucon_trailcam_smtp.camera.dl04_discovery import DirectoryEvidence
 from ucon_trailcam_smtp.camera.dl04_metrics import Meter
+from ucon_trailcam_smtp.safe_diagnostics import KINDS, SMTP_STAGES, allowed, error_kind
 from ucon_trailcam_smtp.service_download import plan_download
-from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
+from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit
 
 from . import dl04_coverage as coverage
 from . import dl04_pcap as pcap
@@ -71,6 +72,16 @@ class Transfer:
 
     def save(self):
         record.attempt({'measurements': asdict(self.meter.data), 'directory': asdict(self.directory)})
+
+
+def smtp_failure(exc, *, submitting):
+    """Expose the transport stage and error class without a server response or message data."""
+    if isinstance(exc, SMTPSizeLimit):
+        return dict(stage='ehlo', category='size_limit')
+    if isinstance(exc, SafeSMTPFailure):
+        return dict(stage=allowed(exc.diagnostic_stage, SMTP_STAGES),
+                    category=allowed(exc.diagnostic_kind, KINDS))
+    return dict(stage='submission' if submitting else 'setup', category=error_kind(exc))
 
 
 class Mail:
@@ -157,8 +168,8 @@ class Mail:
             with (patch.object(smtplib.SMTP, 'send_message', submit_once),
                   patch.object(socket, 'getaddrinfo', first_address)):
                 send()
-        except BaseException:
-            trial.stop('smtp')
+        except BaseException as exc:
+            trial.stop('smtp', smtp_failure=smtp_failure(exc, submitting=split is not None))
             raise
         # Never turn an actual acceptance into a failed submission. Commit its receipt,
         # then stop the worker before any further action if the recording is incomplete.

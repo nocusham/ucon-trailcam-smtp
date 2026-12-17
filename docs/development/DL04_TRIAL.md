@@ -16,6 +16,8 @@ python -B -m tools.dl04_endurance --help
 
 The [recorder tests](../../tests/test_dl04_record.py) include a read after a 120 MiB prefix, the exact 4,096-line journal boundary, one additional line, two unrelated TCP flows, missing completion records and storage failure. The [cloud tests](../../tests/test_cloud_intake.py) distinguish API code `10004` from HTTP 401. Both stop this trial immediately.
 
+The delivery tests exercise zero, one, two and three distinct cloud items for one movement. They also cover a second item appearing after download and after SMTP acceptance. The trial preserves an existing receipt in both cases and stops before another read or submission.
+
 ## Check the VM namespaces without a DNS probe
 
 After [recorder setup](DL04_MEASUREMENTS.md#prepare-once-on-the-test-vm), run the [optional namespace test](../../tests/dl04_namespace.py) as the regular operator from the clean checkout. Use the same virtual environment as the trial.
@@ -46,12 +48,14 @@ python -B -m tools.dl04_endurance --phase pilot --secrets-file "$TRIAL_SECRETS"
 
 The check reports the phase, limits, mail flags and local environment readiness. A valid configuration can pass with `environment_ready=false`. Live mode requires the capture dependencies, a clean Git checkout at a known revision, an unprivileged user and at least 4 GiB free. Independently verify the reviewed revision, dependency versions, time synchronization, time zone and account exclusivity before each phase.
 
+Check the mail provider's submission settings before entering `START`. The [usual pairings](https://www.rfc-editor.org/rfc/rfc8314.html#section-3.3) are `tls` for immediate TLS on port 465 and `starttls` for an SMTP greeting followed by a TLS upgrade on port 587. The preflight flags the reversed pairs with `smtp_port_warning=true`. Resolve the warning with the provider's documented settings. The check makes no SMTP connection and never changes the route. Other port choices still require independent verification.
+
 The controller refuses host UID 0. Inside the recorded trial, pasta can give the operator UID 0 in a new user namespace. The child accepts this only when its network namespace also changed, its entire UID map consists of one entry mapping that single ID to the launching user, and the private recorder is healthy. A failed check stops the trial before confirmation or consumption of the DNS proof. Preserve the recording. A change of revision requires a fresh, separately approved DNS probe.
 
 ## Understand the controls before requesting a live phase
 
 1. Obtain separate approval for VM setup and each recorded DNS probe. Use the [private recording procedure](DL04_MEASUREMENTS.md). A DNS probe has a 60-second limit and a 1 MiB stop threshold. Review its exact directory. A worker requires `--dns-from` pointing to an unused, successfully completed DNS capture from the same revision.
-2. Agree on the account window, trigger schedule, destination, attempts and applicable limits in the [plan](DL04_STEP_9.md#proposed-limits). The explicit `--live` switch starts the recorder in a new namespace. The child requires interactive confirmation before the worker starts. The user lock supplements the queue's writer lock. It cannot detect an app or another host using the account.
+2. Agree on the account window, movement schedule, destination, attempts and applicable limits in the [plan](DL04_STEP_9.md#proposed-limits). The explicit `--live` switch starts the recorder in a new namespace. The child requires interactive confirmation before the worker starts. The user lock supplements the queue's writer lock. It cannot detect an app or another host using the account.
 3. Pilot and endurance each require a new directory and `--send-image`. Only endurance accepts the separate `--send-alerts` opt-in. The existing [three-cycle tool](DL04_SERVICE.md#three-cycle-worker-trial) remains available for the distinct mail-disabled test. No phase proceeds automatically to the next.
 4. After the baseline, wait for the movement cue. Make one movement within the following minute. A camera timestamp may differ by up to two seconds at either edge of that minute. Record actual movement and any additional wake photo independently. A cue proves only the planned opportunity. A missing event cannot authorize another movement. The next cue requires all prior images to have committed receipts.
 5. For the zero-attempt restart, `--restart-from` must select the exact completed endurance directory. Review the previous recording, inbox and process exit first. The tool checks the original private configuration, account, media, receipts and pacing, then consumes a one-use marker. The fresh recording covers the same worker's normal selection decisions. Any unexpected identity or attempted read or submission fails the trial. A failed or interrupted run has no automatic retry.
@@ -61,6 +65,10 @@ The controller refuses host UID 0. Inside the recorded trial, pasta can give the
 Leave 45 seconds and 256 KiB for in-flight work and cleanup before each worker limit. The hard timer can leave a partial recording. An operator delay consumes the time budget. Capture thresholds measure the host file, including headers. Traffic in flight can cross them. Preserve every partial directory and determine process status before any action after an interruption.
 
 ## Review evidence offline
+
+For pilot and endurance, `cloud_events_per_cue` lists the distinct queued cloud items in each issued movement window at the last successful poll. A `null` entry means that the worker has yet to complete a poll for that cue. A restart has no cues. Follow the [movement decisions](DL04_STEP_9.md#interpret-each-movement) for `no_cloud_event` and `multiple_cloud_events`. Both leave the trial incomplete. An identity outside the window or an ambiguous SD match still blocks delivery.
+
+On a transport error, the first stop record and console summary include `smtp_failure.stage` and `smtp_failure.category`. The `connect` stage can include waiting for the server greeting or setting up implicit TLS. The diagnostic omits server text, addresses, headers and credentials. Check the stored delivery state separately. A connection attempt alone cannot establish acceptance.
 
 Use the same revision. The following commands take absolute paths to the exact recording directory and a separate private export of the test messages.
 

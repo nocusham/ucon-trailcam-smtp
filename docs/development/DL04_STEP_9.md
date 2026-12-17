@@ -2,7 +2,7 @@
 
 **Step 9 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#proposed-step-9-checks) · Proposed on 2026-12-16 · No authorization to run**
 
-The goal is reliable private operation with the optional native reader. Each controlled motion event should deliver exactly one verified original to the test inbox. Restarting the worker must leave previously delivered images alone.
+The goal is reliable private operation with the optional native reader. Each uniquely matched event in the approved trial should deliver exactly one verified original to the test inbox. Restarting the worker must leave previously delivered images alone.
 
 [Step 8 implementation](https://github.com/nocusham/ucon-trailcam-smtp/pull/51) · [Ucon review](UBOX_UCON_APP_ANALYSIS.md#dl04-relay-and-photo-selection) · [Documentation PR](https://github.com/nocusham/ucon-trailcam-smtp/pull/52)
 
@@ -34,7 +34,7 @@ Each column requires separate approval. Counts are upper bounds. Unused allowanc
 | Cycles at a nominal 60-second interval | 11 | 121 | 3 |
 | Nominal first to last cycle start | 10 min | 120 min | 2 min |
 | Time limit including cleanup | 13 min | 125 min | 5 min |
-| Controlled PIR triggers | 1 | 3 | 0 |
+| Planned movements | 1 | 3 | 0 |
 | Logins / device list queries | 1 / 1 | 1 / 9 | 1 / 1 |
 | Event list queries | 11 | 121 | 3 |
 | Directory lookups / outbound directory datagrams | 1 / 6 | 3 / 18 | 0 / 0 |
@@ -44,13 +44,25 @@ Each column requires separate approval. Counts are upper bounds. Unused allowanc
 | Alert SMTP attempts if approved separately | 0 | 2 | 0 |
 | Host PCAP size stop threshold | 32 MiB | 128 MiB | 8 MiB |
 
-**Pilot.** Wait for the baseline and at least one successful event query. Plan one movement around minute 2, then observe for about eight more minutes. A missing event does not authorize another trigger. Inbox verification requires advance approval for single-image mail.
+**Pilot.** Wait for the baseline and at least one successful event query. Plan one movement around minute 2, then observe for about eight more minutes. Inbox verification requires advance approval for single-image mail.
 
-**Endurance.** Start with a new test queue. Plan one movement around minutes 15, 45 and 90. Leave roughly 30 minutes after the last trigger. Suspend further movement while an identity is unresolved. Never induce faults on the live account.
+**Endurance.** Start with a new test queue. Plan one movement around minutes 15, 45 and 90. Leave roughly 30 minutes after the last movement. Suspend further movement while an identity is unresolved. Never induce faults on the live account.
 
 **Restart.** Use only the completed endurance run's queue, media and configuration. Start a new RAW recording. Evaluate due downloads and mail, block any unexpected attempt before network access and fail the check. Disabling mail entirely would leave duplicate prevention untested.
 
 The first cycle may establish a baseline without an event query. A 15-minute overlap cannot guarantee cloud completeness. A wake can create a photo. Count those photos separately. Stop on an unexpected new cloud identity and review the match before any further read or submission.
+
+## Interpret each movement
+
+The operator controls the movement. The camera may capture no photo, one photo or several. Record each movement, any observed app notifications, distinct cloud events, wake photos, verified originals and inbox deliveries separately. Repeated polls of the same cloud item count once. A notification alone cannot establish the number of originals.
+
+| Distinct cloud items in the movement window | Single-image trial decision |
+| --- | --- |
+| Zero | Allow for delayed visibility through the observation period. Before the next cue or at the end of the phase, record an inconclusive observation. Leave the delivery path untested for that movement. |
+| One | Apply all identity, SD matching and integrity checks. Require exactly one matching message for an accepted event. |
+| Two or more | Record the count and stop. Preserve previous receipts. Do not select the first image, wake again or send another message. Multiple camera events alone do not establish duplicate delivery. |
+
+These are observations within a bounded trial. Neither a missing event nor a burst authorizes extra movement, reads or mail. Report any independently observed but unmatched photos as unresolved. Keep the delivery targets below open until a separately approved run supplies enough unambiguous evidence.
 
 ## Private test VM
 
@@ -80,8 +92,8 @@ Keep one private row per event. Distinguish planned motion, observed capture, wa
 
 | Phase | Measurable target |
 | --- | --- |
-| Pilot | One fresh PIR event, one verified original, one accepted image message and one inbox arrival with a matching attachment |
-| Endurance | Three independently observed PIR events, three verified originals, three acceptances and three matching inbox arrivals. Zero unexplained gaps or extra deliveries |
+| Pilot | One unambiguous event in the observed movement window, one verified original, one accepted image message and one inbox arrival with a matching attachment |
+| Endurance | One unambiguous event in each of three observed movement windows, three verified originals, three acceptances and three matching inbox arrivals. Zero unexplained gaps or extra deliveries |
 | Restart | Zero new downloads, wakes or SMTP attempts. Unchanged receipts, Message-IDs and last SMTP attempt time. Zero inbox duplicates |
 | Entire series | Reviewable complete recordings, respected limits, no pending or uncertain deliveries and alert decisions consistent with observed conditions |
 

@@ -34,6 +34,10 @@ from .dl04_trial_guard import Mail, interlocks
 from .dl04_worker import _REQUESTS
 
 
+def in_cue(stamp, cue):
+    return -2 <= stamp - cue <= 62
+
+
 class Trial:
     def __init__(self, phase, values, root, profile, alerts, prior=None):
         self.budget = PHASES[phase]
@@ -47,12 +51,16 @@ class Trial:
         self.db = self.result = self.failure = None
         self.seen = {}
         self.cues = []
+        self.cloud_events_per_cue = []
         self.output = sys.stdout
 
-    def stop(self, stage):
+    def stop(self, stage, *, smtp_failure=None):
         if not self.failure:
-            self.failure = stage
-            record.event('stopped', stage=stage, cycle=self.cycle)
+            details = dict(cloud_events_per_cue=self.cloud_events_per_cue.copy())
+            if smtp_failure is not None:
+                details['smtp_failure'] = smtp_failure
+            self.failure = dict(stopped=stage, retry=False, **details)
+            record.event('stopped', stage=stage, cycle=self.cycle, **details)
 
     def check(self):
         if self.failure:
@@ -106,12 +114,21 @@ class Trial:
                 raise ValueError
             return
         rows = db.execute('SELECT camera_uid,itemid,et_utc,state FROM events ORDER BY et_utc').fetchall()
+        # Count distinct queue identities, including late arrivals. Repeated polls
+        # can report the same cloud item many times for one movement.
+        self.cloud_events_per_cue = [
+            sum(uid == self.uid and in_cue(stamp, cue) for uid, _, stamp, _ in rows)
+            for cue in self.cues
+        ]
+        if any(count > 1 for count in self.cloud_events_per_cue):
+            self.stop('multiple_cloud_events')
+            raise ValueError
         if not len(self.seen) <= len(rows) <= len(self.cues):
             self.stop('unexpected_identity')
             raise ValueError
         for index, (uid, ident, stamp, state) in enumerate(rows):
             if (uid != self.uid or state not in ('pending', 'downloaded', 'sent')
-                    or not -2 <= stamp - self.cues[index] <= 62):
+                    or not in_cue(stamp, self.cues[index])):
                 self.stop('identity')
                 raise ValueError
             if ident not in self.seen:
@@ -137,11 +154,18 @@ class Trial:
         sent, = db.execute("SELECT COUNT(*) FROM events WHERE state='sent'").fetchone()
         record.event('worker_checked', cycle=cycle, sent=sent, reads=self.reads)
         self.check()
-        if cycle - 1 in self.budget.cues:
+        # Give delayed events the full observation period. Never add a cue
+        # to compensate for a movement with no corresponding cloud event.
+        cue_due = cycle - 1 in self.budget.cues
+        if (cue_due or cycle == self.budget.cycles) and 0 in self.cloud_events_per_cue:
+            self.stop('no_cloud_event')
+            raise ValueError
+        if cue_due:
             if sent != len(self.cues) or not self.queries['events']:
                 self.stop('unresolved')
                 raise ValueError
             self.cues.append(int(time.time()))
+            self.cloud_events_per_cue.append(None)  # No successful poll since this cue yet.
             record.event('motion_cue', cycle=cycle, number=len(self.cues))
             self.check()
             print('One controlled movement now. Do not repeat.', file=self.output, flush=True)
@@ -255,7 +279,8 @@ def execute(args, values, config, prior):
     try:
         exchanges = asyncio.run(trial.run())
     except (Exception, KeyboardInterrupt):
-        print(json.dumps({'stopped': trial.failure or 'worker', 'retry': False}))
+        trial.stop('worker')
+        print(json.dumps(trial.failure))
         return 1
     proof = dict(phase=args.phase, directory=str(recorder.directory), state=trial.result, exchanges=exchanges,
                  source=str(args.restart_from) if prior else None, observations=trial.seen,
@@ -263,7 +288,8 @@ def execute(args, values, config, prior):
                  alerts=prior['alerts'] if prior else args.send_alerts)
     evidence.create(recorder.directory / evidence.PROOF, json.dumps(proof).encode())
     record.check()
-    print(json.dumps(dict(cycles=trial.cycle, reads=trial.reads, exchanges=exchanges, inbox='unverified')))
+    print(json.dumps(dict(cycles=trial.cycle, reads=trial.reads, exchanges=exchanges,
+                          cloud_events_per_cue=trial.cloud_events_per_cue, inbox='unverified')))
     return 0
 
 
@@ -299,13 +325,18 @@ def main(argv=None):
             signal.alarm(PHASES[args.phase].minutes * 60)
         values, config, prior = preflight(args)
         supported = ready()
+        pairing = values['DL04_TEST_SECURITY'], int(values['DL04_TEST_PORT'])
+        port_warning = pairing in (('starttls', 465), ('tls', 587))
         print(json.dumps(dict(phase=args.phase, network=False, environment_ready=supported,
+                              smtp_port_warning=port_warning,
                               limits=asdict(PHASES[args.phase]), image=args.send_image, alerts=args.send_alerts)))
         if not args.live:
             return 0
         if not supported:
             raise ValueError
         with exclusive():
+            if port_warning:
+                print('Unusual SMTP security and port combination. Check provider settings before starting.')
             print('Confirm exclusive account use. Login can displace an app session.')
             if not prior:
                 print('One wake per planned motion may use mobile data and take a photo. Test mail enabled.')

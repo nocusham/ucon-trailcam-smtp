@@ -226,7 +226,7 @@ def preflight(args):
 
 def ready():
     root = Path(__file__).resolve().parents[1]
-    return (record._supported() and Path.cwd() == root and revision() != 'unknown'
+    return (record.trial_supported() and Path.cwd() == root and revision() != 'unknown'
             and not subprocess.check_output(['git', 'status', '--porcelain'], timeout=10)
             and shutil.disk_usage(Path.home()).free >= 4096 * MIB)
 

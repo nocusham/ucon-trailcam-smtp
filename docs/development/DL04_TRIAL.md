@@ -16,6 +16,16 @@ python -B -m tools.dl04_endurance --help
 
 The [recorder tests](../../tests/test_dl04_record.py) include a read after a 120 MiB prefix, the exact 4,096-line journal boundary, one additional line, two unrelated TCP flows, missing completion records and storage failure. The [cloud tests](../../tests/test_cloud_intake.py) distinguish API code `10004` from HTTP 401. Both stop this trial immediately.
 
+## Check the VM namespaces without a DNS probe
+
+After [recorder setup](DL04_MEASUREMENTS.md#prepare-once-on-the-test-vm), run the [optional namespace test](../../tests/dl04_namespace.py) as the regular operator from the clean checkout. Use the same virtual environment as the trial.
+
+```sh
+python -EsB -m tests.dl04_namespace
+```
+
+Require exit 0 with both `host_ready` and `isolated_ready` true. This exercises the recorder's child command and the offline trial preflight with a temporary synthetic configuration. It disables TCP, UDP, ICMP and DNS forwarding, reads no operator credentials and starts no delivery worker. Its temporary files are removed on exit. A pass establishes local readiness only. Each live trial still requires its own approved DNS capture.
+
 ## Prepare a private configuration
 
 Use an absolute path to a separate file outside the checkout. Require mode `0600` on files and `0700` on directories, owned by the operator. Supply literal `KEY=value` entries. Omitted credentials never fall back to environment variables or the checkout's default file.
@@ -35,6 +45,8 @@ python -B -m tools.dl04_endurance --phase pilot --secrets-file "$TRIAL_SECRETS"
 ```
 
 The check reports the phase, limits, mail flags and local environment readiness. A valid configuration can pass with `environment_ready=false`. Live mode requires the capture dependencies, a clean Git checkout at a known revision, an unprivileged user and at least 4 GiB free. Independently verify the reviewed revision, dependency versions, time synchronization, time zone and account exclusivity before each phase.
+
+The controller refuses host UID 0. Inside the recorded trial, pasta can give the operator UID 0 in a new user namespace. The child accepts this only when its network namespace also changed, its entire UID map consists of one entry mapping that single ID to the launching user, and the private recorder is healthy. A failed check stops the trial before confirmation or consumption of the DNS proof. Preserve the recording. A change of revision requires a fresh, separately approved DNS probe.
 
 ## Understand the controls before requesting a live phase
 

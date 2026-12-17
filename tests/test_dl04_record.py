@@ -365,6 +365,75 @@ class RecorderTests(unittest.TestCase):
             self.assertEqual(command[command.index(flag) + 1], 'none')
         self.assertEqual(command[-3:], ['dl04_session', '--live', '--directory-only'])
 
+    def test_trial_controller_rejects_host_root_before_launch(self):
+        with (patch.object(record, '_dependencies', return_value=True),
+              patch.object(record.os, 'geteuid', return_value=0) as uid,
+              patch.object(record.subprocess, 'run') as command, redirect_stdout(StringIO())):
+            self.assertFalse(record.trial_supported())
+            self.assertEqual(record.launch('dl04_endurance', ['--live']), 1)
+            command.assert_not_called()
+            uid.return_value = 1200
+            self.assertTrue(record.trial_supported())
+
+    def test_trial_launcher_identity_round_trips_without_changing_cli_arguments(self):
+        args = ['--phase', 'pilot', '--live']
+        with (patch.object(record.os, 'geteuid', return_value=1200),
+              patch.object(record, '_NS') as net, patch.object(record, '_USER_NS') as user):
+            user.stat.return_value.st_ino = 11
+            net.stat.return_value.st_ino = 21
+            command = record._command(self.home, 'dl04_endurance', args)
+        directory, parent_ns, program, *internal = command[command.index('--worker') + 1:]
+        seen = []
+
+        def trial(argv):
+            seen.append((record.active().trial_launcher, argv))
+            return 0
+
+        resolver = SimpleNamespace(Resolver=lambda **kw: SimpleNamespace())
+        with (patch.dict('sys.modules', {'dns.resolver': resolver}), patch.object(record, 'importlib') as modules,
+              patch.object(record.signal, 'alarm'), patch.object(record.os, 'umask')):
+            modules.import_module.return_value.main = trial
+            self.assertEqual(record._worker(Path(directory), int(parent_ns), program, internal), 0)
+            modules.import_module.assert_called_once_with('tools.dl04_endurance')
+        self.assertEqual(seen, [(record.TrialIdentity(1200, 11, 21), args)])
+        self.assertFalse(record.isolated())
+
+    def test_trial_child_requires_the_launchers_single_uid_mapping(self):
+        launcher = record.TrialIdentity(1200, 11, 21)
+        mapping = self.home / 'uid_map'
+        with (patch.object(record, '_UID_MAP', mapping), patch.object(record.TrialIdentity, 'current') as current):
+            current.return_value = record.TrialIdentity(0, 12, 22)
+            self.assertFalse(launcher.matches_child())  # Missing map.
+            for data in (b'', b'\xff', b'0 0 4294967295', b'0 0 1', b'0 1201 1', b'1 1200 1',
+                         b'0 1200 2', b'0 1200 1\n1 1500 1', b'0 1200 1 extra'):
+                with self.subTest(data=data):
+                    mapping.write_bytes(data)
+                    self.assertFalse(launcher.matches_child())
+            mapping.write_text('0 0 1\n')
+            self.assertFalse(record.TrialIdentity(0, 11, 21).matches_child())
+            mapping.write_text('0 1200 1\n')
+            self.assertTrue(launcher.matches_child())
+            for child in ((0, 11, 22), (0, 12, 21), (1201, 11, 22)):
+                with self.subTest(child=child):
+                    current.return_value = record.TrialIdentity(*child)
+                    self.assertFalse(launcher.matches_child())
+            current.return_value = record.TrialIdentity(1200, 11, 22)
+            self.assertTrue(launcher.matches_child())
+            current.return_value = record.TrialIdentity(1200, 12, 22)
+            self.assertFalse(launcher.matches_child())
+            mapping.write_text('1200 1200 1\n')
+            self.assertTrue(launcher.matches_child())
+
+    def test_trial_requires_launcher_and_healthy_private_recorder(self):
+        recorder = self.start()
+        with (patch.object(record, '_ACTIVE', recorder), patch.object(record, '_dependencies', return_value=True),
+              patch.object(record.TrialIdentity, 'current', return_value=record.TrialIdentity(1200, 11, 22))):
+            self.assertFalse(record.trial_supported())
+            recorder.trial_launcher = record.TrialIdentity(1200, 11, 21)
+            self.assertTrue(record.trial_supported())
+            self.raw.chmod(0o644)
+            self.assertFalse(record.trial_supported())
+
     def test_absent_dependency_or_no_space_never_runs_child(self):
         with (patch.object(record.os, 'access', return_value=False), redirect_stdout(StringIO()),
               patch.object(record.subprocess, 'run') as command):

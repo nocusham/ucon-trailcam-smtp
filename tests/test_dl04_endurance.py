@@ -9,6 +9,7 @@ from contextlib import closing, redirect_stdout
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -21,6 +22,7 @@ from tools import dl04_pcap as pcap
 from tools import dl04_record as record
 from ucon_trailcam_smtp import health_alerts, mail_message, queue_smtp, smtp_transport
 
+from . import dl04_namespace
 from .test_dl04_original import T, OriginalRelay, data_frames, jpeg, metadata, response
 from .test_dl04_record import HEADER, SECRET, entry, frame, pair
 from .test_dl04_relay import CONV, UID
@@ -66,7 +68,14 @@ class DeliveryTests(ServiceFixture, TestCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(Path, 'home', return_value=self.home))
-        self.enterContext(patch.object(tool, 'ready', return_value=True))
+        self.enterContext(patch.object(Path, 'cwd', return_value=record._ROOT))
+        self.enterContext(patch.object(tool, 'subprocess')).check_output.return_value = b''
+        self.enterContext(patch.object(tool, 'shutil')).disk_usage.return_value.free = 4096 * tool.MIB
+        self.enterContext(patch.object(record, '_dependencies', return_value=True))
+        self.enterContext(patch.object(record.TrialIdentity, 'current', return_value=record.TrialIdentity(0, 12, 22)))
+        self.uid_map = self.home / 'uid_map'
+        self.uid_map.write_text('         0       1200          1\n')
+        self.enterContext(patch.object(record, '_UID_MAP', self.uid_map))
         self.enterContext(patch.object(evidence, 'revision', return_value='d' * 40))
         self.enterContext(patch.object(tool, 'revision', return_value='d' * 40))
         self.enterContext(patch.object(tool.signal, 'alarm'))
@@ -82,11 +91,7 @@ class DeliveryTests(ServiceFixture, TestCase):
         wall, mono = time.time_ns, time.monotonic_ns
         self.enterContext(patch('time.time_ns', lambda: wall() + self.elapsed * 10**9))
         self.enterContext(patch('time.monotonic_ns', lambda: mono() + self.elapsed * 10**9))
-        self.values = dict(PRIVATE, DL04_TEST_HOST='test.invalid', DL04_TEST_PORT='2465',
-                           DL04_TEST_SECURITY='tls', DL04_TEST_USERNAME='fixture',
-                           DL04_TEST_PASSWORD='mail-secret', DL04_TEST_FROM='a@example.invalid',
-                           DL04_TEST_TO='b@example.invalid', DL04_TEST_MAIL_TIMEZONE='UTC')
-        self.file.write_text(''.join(f'{k}={v}\n' for k, v in self.values.items()))
+        self.file.write_text(dl04_namespace.fixture())
         self.inbox = self.home / 'inbox'
         self.inbox.mkdir(mode=0o700)
         self.make_events((2,))
@@ -128,6 +133,8 @@ class DeliveryTests(ServiceFixture, TestCase):
         self.raw = directory / pcap.RAW
         evidence.create(self.raw, HEADER)
         self.recorder = record.Recorder(directory)
+        if program == 'dl04_endurance':
+            self.recorder.trial_launcher = record.TrialIdentity(1200, 11, 21)
         self.enterContext(patch.object(record, '_ACTIVE', self.recorder))
         self.addCleanup(self.recorder.logfile.close)
         self.recorder.log(event='ready')
@@ -213,6 +220,8 @@ class DeliveryTests(ServiceFixture, TestCase):
 
     def test_pilot_and_offline_private_inbox(self):
         path = self.start()
+        self.assertIn('"environment_ready": true', self.output)
+        self.assertTrue((self.home / 'dl04-packets-pilot-dns' / 'probe.used').is_file())
         self.assertEqual(self.state(), [('sent',)])
         self.assertEqual(self.review['exchanges'], dict(https=12, image=1, alert=0))
         self.assertEqual((self.connections, self.directories, len(self.sleeps)), (1, 1, 10))
@@ -227,6 +236,53 @@ class DeliveryTests(ServiceFixture, TestCase):
         duplicate.unlink()
         file.write_bytes(self.messages[0].replace(b'/9j/', b'xxxx'))
         self.inbox_check(path, 1)
+
+    def test_wrong_mapping_stops_before_confirmation_or_dns_consumption(self):
+        self.uid_map.write_text('0 1201 1\n')
+        with patch('builtins.input') as prompt:
+            path = self.start(expected=1)
+        prompt.assert_not_called()
+        self.assertIn('"environment_ready": false', self.output)
+        self.assertIn('"stopped": "preflight"', self.output)
+        self.assertFalse((self.home / 'dl04-packets-pilot-dns' / 'probe.used').exists())
+        self.assertFalse((path / 'service').exists())
+        self.assertFalse(self.requests or self.udp.called or self.connections)
+
+    def test_mapped_child_still_requires_dependencies_clean_revision_and_space(self):
+        self.capture_dir('pilot', 'dl04_endurance')
+        self.assertTrue(tool.ready())
+        for target, name, value in ((record, '_dependencies', False), (Path, 'cwd', self.home),
+                                    (tool, 'revision', 'unknown'), (tool.subprocess, 'check_output', b'M file')):
+            with self.subTest(name=name), patch.object(target, name, return_value=value):
+                self.assertFalse(tool.ready())
+        tool.shutil.disk_usage.return_value.free -= 1
+        self.assertFalse(tool.ready())
+
+    def test_namespace_check_runs_only_the_recorded_offline_preflight(self):
+        directory = self.home / 'rehearsal'
+        directory.mkdir(mode=0o700)
+
+        def pasta(command, **kwargs):
+            for flag in ('--no-tcp', '--no-udp', '--no-icmp', '--no-dhcp'):
+                self.assertIn(flag, command)
+            self.assertEqual(command[command.index('-D') + 1], 'none')
+            self.assertNotIn('--dns-forward', command)
+            self.assertNotIn('--live', command)
+            path, net, program, *args = command[command.index('--worker') + 1:]
+            self.assertEqual(Path(path), directory)
+            evidence.create(directory / pcap.RAW, HEADER)
+            with redirect_stdout(StringIO()) as out:
+                self.assertEqual(record._worker(directory, int(net), program, args), 0)
+            return SimpleNamespace(stdout=out.getvalue())
+
+        resolver = SimpleNamespace(Resolver=lambda **kw: SimpleNamespace())
+        identities = [record.TrialIdentity(1200, 11, 21), record.TrialIdentity(0, 12, 22)]
+        with (patch.dict('sys.modules', {'dns.resolver': resolver}), patch.object(record, '_ACTIVE', None),
+              patch.object(record.os, 'umask'), patch.object(record.TrialIdentity, 'current', side_effect=identities),
+              patch.object(dl04_namespace.subprocess, 'run', side_effect=pasta), patch('builtins.input') as prompt):
+            self.assertTrue(dl04_namespace.check_child(directory))
+        prompt.assert_not_called()
+        self.assertFalse(self.requests or self.udp.called or self.connections)
 
     def test_full_endurance_and_same_queue_restart_under_a_new_recording(self):
         self.make_events((15, 45, 90))

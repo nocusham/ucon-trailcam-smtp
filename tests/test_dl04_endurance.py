@@ -32,9 +32,10 @@ from .test_dl04_service import ServiceFixture
 from .test_dl04_session_probe import PRIVATE
 
 
-def smtp_frame(incoming=False, *, syn=False, port=2465):
-    raw = bytearray(frame(443, incoming, b'' if syn else SECRET))
+def smtp_frame(incoming=False, *, syn=False, port=2465, payload=SECRET, client=49152):
+    raw = bytearray(frame(443, incoming, b'' if syn else payload))
     struct.pack_into('!H', raw, 34 if incoming else 36, port)
+    struct.pack_into('!H', raw, 36 if incoming else 34, client)
     raw[47] = 2 if syn else 24
     return entry(bytes(raw))
 
@@ -80,6 +81,7 @@ class DeliveryTests(ServiceFixture, TestCase):
         self.enterContext(patch.object(evidence, 'revision', return_value='d' * 40))
         self.enterContext(patch.object(tool, 'revision', return_value='d' * 40))
         self.enterContext(patch.object(tool.signal, 'alarm'))
+        self.close_wait = self.enterContext(patch.object(guard.time, 'sleep'))
         self.enterContext(patch.object(mail_message, 'send_message', smtp_transport.transmit))
         self.enterContext(patch.object(smtplib, 'SMTP_SSL', self.connect))
         self.enterContext(patch('socket.getfqdn', return_value='fixture.invalid'))
@@ -399,6 +401,7 @@ class DeliveryTests(ServiceFixture, TestCase):
         with patch.object(queue_smtp, 'mark_accepted', side_effect=sqlite3.OperationalError):
             self.start(expected=1)
         self.assertEqual(self.state(), [('uncertain',)])
+        self.close_wait.assert_not_called()
         self.assertEqual((self.connections, len(self.messages)), (1, 1))
 
     def test_definite_setup_failure_has_no_automatic_retry(self):
@@ -460,6 +463,75 @@ class DeliveryTests(ServiceFixture, TestCase):
         self.assertEqual((len(self.sleeps), len(self.messages)), (4, 1))
         self.assertIn('smtp_capture', self.output)
         self.assertEqual(self.review['status'], 'incomplete')
+        self.close_wait.assert_not_called()
+
+    def test_smtp_close_after_receipt_is_separate_from_submission(self):
+        def delayed_reply(seconds):
+            self.assertEqual(self.state(), [('sent',)])
+            self.append(smtp_frame(True, payload=bytes(24)) + smtp_frame(payload=b''))
+
+        self.close_wait.side_effect = delayed_reply
+        path = self.start()
+        self.close_wait.assert_called_once_with(0.5)
+        self.assertEqual((self.connections, len(self.messages)), (1, 1))
+        self.assertEqual(self.review['exchanges']['image'], 1)
+        self.assertEqual(record.inspect_capture(path)['capture']['status'], 'checked')
+        rows, _ = pcap.read_events(path)
+        tail, = [r for r in rows if r.get('event') == 'smtp_close']
+        prior = rows[rows.index(tail) - 1]
+        self.assertEqual((prior['event'], prior['kind'], prior['end']), ('exchange', 'image', tail['begin']))
+        # Older recordings have no close window. Never infer one or expand a boundary.
+        for change in (None, dict(end=tail['end'] - 1), dict(begin=tail['begin'] - 1),
+                       dict(monotonic_ns=prior['monotonic_ns'] + 3 * 10**9)):
+            changed = rows.copy()
+            i = changed.index(tail)
+            changed[i:i + 1] = [dict(tail, **change)] if change else []
+            with self.subTest(change=change), patch.object(pcap, 'read_events', return_value=(changed, True)):
+                self.assertEqual(pcap.review(path)['status'], 'incomplete')
+
+        # Moving the only inbound submission packet into the close interval must fail.
+        prior['end'] -= len(smtp_frame(True))
+        tail['begin'] = prior['end']
+        with patch.object(pcap, 'read_events', return_value=(rows, True)):
+            self.assertEqual(pcap.review(path)['status'], 'incomplete')
+
+    def check_rejected_close(self, packet):
+        self.close_wait.side_effect = lambda _: self.append(packet)
+        self.start(expected=1)
+        self.assertEqual(self.state(), [('sent',)])
+        self.assertEqual(self.outcome['stopped'], 'smtp_capture')
+        self.assertEqual((self.connections, len(self.messages)), (1, 1))
+        self.assertEqual(self.review['status'], 'incomplete')
+
+    def test_close_rejects_another_flow(self):
+        self.check_rejected_close(smtp_frame(True, client=49153))
+
+    def test_close_rejects_outbound_data(self):
+        self.check_rejected_close(smtp_frame())
+
+    def test_close_rejects_new_syn(self):
+        self.check_rejected_close(smtp_frame(syn=True))
+
+    def test_slow_close_stops_without_losing_receipt(self):
+        def delayed_reply(seconds):
+            self.elapsed += 3
+            self.append(smtp_frame(True))
+
+        self.close_wait.side_effect = delayed_reply
+        self.start(expected=1)
+        self.assertEqual(self.state(), [('sent',)])
+        self.assertEqual(self.outcome['stopped'], 'smtp_capture')
+        self.assertEqual(self.connections, 1)
+
+    def test_close_checks_same_flow_again_at_offline_review(self):
+        self.close_wait.side_effect = lambda _: self.append(smtp_frame(True))
+        path = self.start()
+        rows, _ = pcap.read_events(path)
+        tail, = [r for r in rows if r.get('event') == 'smtp_close']
+        with self.raw.open('r+b') as out:
+            out.seek(tail['begin'] + 16 + 36)
+            out.write(struct.pack('!H', 49153))
+        self.assertEqual(record.inspect_capture(path)['capture']['status'], 'incomplete')
 
     def test_one_smtp_address_even_if_dns_returns_more(self):
         connect = self.connect
@@ -487,10 +559,12 @@ class DeliveryTests(ServiceFixture, TestCase):
                 for when in (now - 1800, now):
                     health_alerts.observe(db, 'api', 'ucon', healthy=False, now=when)
 
+        self.close_wait.side_effect = lambda _: self.append(smtp_frame(True))
         with patch.object(tool.Trial, 'poll', incident):
             path = self.start('endurance', alerts=True)
         self.assertEqual(self.review['exchanges'], dict(https=130, image=3, alert=2))
         rows, _ = pcap.read_events(path)
+        self.assertEqual(sum(r.get('event') == 'smtp_close' for r in rows), 5)
         starts = [(r['event'], r['cycle']) for r in rows if r.get('event', '').endswith('_connect')]
         self.assertEqual(starts[:3], [('alert_connect', 18), ('alert_connect', 19), ('image_connect', 20)])
         for i, data in enumerate(self.messages):

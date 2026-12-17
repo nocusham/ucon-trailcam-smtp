@@ -91,6 +91,7 @@ class Mail:
         self.pacing = None
         self.counts = Counter()
         self.incident = None
+        self.pending_close = None
 
     def reservation(self, db, kind, message):
         mid, = message.get_all('Message-ID', [])
@@ -152,7 +153,7 @@ class Mail:
 
         try:
             trial.check()
-            if (self.counts[kind] >= trial.limits[kind] or
+            if (self.pending_close is not None or self.counts[kind] >= trial.limits[kind] or
                     self.last is not None and time.monotonic() - self.last < 30):
                 raise ValueError
             self.reservation(db, kind, message)
@@ -175,10 +176,30 @@ class Mail:
         # then stop the worker before any further action if the recording is incomplete.
         try:
             end = record._request_boundary()
-            coverage.verify(raw, begin, end, port=port, kind=kind, split=split)
+            exchange = coverage.verify(raw, begin, end, port=port, kind=kind, split=split)
+            self.pending_close = exchange, time.monotonic_ns()
             record.event('exchange', kind=kind, begin=begin, split=split, end=end)
         except Exception:
             trial.stop('smtp_capture')
+
+    def finish_capture(self):
+        """Only wait for buffered traffic once the worker has committed its receipt."""
+        if self.pending_close is None:
+            return
+        self.trial.check()
+        exchange, started = self.pending_close
+        try:
+            time.sleep(0.5)
+            end = record._request_boundary()
+            if end != exchange.end:
+                coverage.verify_close(record.active().raw, exchange, end, self.trial.profile.port)
+                if time.monotonic_ns() - started > coverage.SMTP_CLOSE_LIMIT_NS:
+                    raise ValueError
+                record.event('smtp_close', begin=exchange.end, end=end)
+            self.pending_close = None
+        except Exception:
+            self.trial.stop('smtp_capture')
+            raise
 
 
 @contextmanager
@@ -264,6 +285,8 @@ def interlocks(trial):
             ready = False
             trial.check()
             result = alerts(status)
+            if not result:
+                mail.finish_capture()
             ready = not result
             return result
 
@@ -272,7 +295,10 @@ def interlocks(trial):
                 trial.stop('alerts')
                 return 1
             trial.check()
-            return deliver(selected)
+            result = deliver(selected)
+            if not result:
+                mail.finish_capture()
+            return result
 
         return await cycle(profiles, cloud=checked_poll, download=checked_download, alerts=checked_alerts,
                            deliver=checked_images, **kwargs)

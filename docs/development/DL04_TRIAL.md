@@ -70,6 +70,10 @@ For pilot and endurance, `cloud_events_per_cue` lists the distinct queued cloud 
 
 On a transport error, the first stop record and console summary include `smtp_failure.stage` and `smtp_failure.category`. The `connect` stage can include waiting for the server greeting or setting up implicit TLS. The diagnostic omits server text, addresses, headers and credentials. Check the stored delivery state separately. A connection attempt alone cannot establish acceptance.
 
+After the worker commits a mail receipt, the trial waits 0.5 seconds for packets still arriving as the connection closes. If the capture grows, the recorder checks the additional bytes and logs a separate `smtp_close` range. Its boundaries must coincide with packet boundaries and it must immediately follow the verified exchange within two seconds, including the receipt commit. The interval permits incoming SMTP data and payload-free control packets on that same TCP connection. A new SYN, a different SMTP connection or outbound SMTP data fails the check. The trial preserves the receipt and stops.
+
+The offline reviewer checks the close range independently. Late packets cannot supply a missing submission response. Their encrypted content does not establish a particular TLS message. An older recording without a close range keeps its original boundaries. Preserve incomplete recordings and never resend on that basis.
+
 Use the same revision. The following commands take absolute paths to the exact recording directory and a separate private export of the test messages.
 
 ```sh

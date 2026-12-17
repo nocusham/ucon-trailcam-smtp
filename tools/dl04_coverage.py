@@ -18,11 +18,26 @@ PHASES = {'pilot': Budget(11, 13, 32, 1, (2,)),
           'endurance': Budget(121, 125, 128, 9, (15, 45, 90)),
           'restart': Budget(3, 5, 8, 1, ())}
 
+# Allow for the receipt commit and scheduling around the short post-send observation.
+SMTP_CLOSE_LIMIT_NS = 2 * 10**9
+
 
 def smtp_port(value):
     if type(value) is not int or not 1 <= value <= 65535 or value in (53, 443):
         raise ValueError
     return value
+
+
+def _tcp(frame, direction):
+    tcp = 14 + (frame[14] & 15) * 4
+    src = frame[26:30] + frame[tcp:tcp + 2]
+    dst = frame[30:34] + frame[tcp + 2:tcp + 4]
+    flow = (src, dst) if direction == 'sent' else (dst, src)
+    return flow, frame[tcp + 13]
+
+
+def _unclassified_transport(frame):
+    return frame[12:14] == b'\x08\x00' and frame[23] in (6, 17)
 
 
 class Exchange:
@@ -35,6 +50,7 @@ class Exchange:
         if (kind in ('image', 'alert')) != (split is not None) or (split is not None and not begin < split < end):
             raise ValueError
         self.kind, self.begin, self.end, self.split = kind, begin, end, split
+        self.close_end = end
         self.flow = None
         self.payload = set()
         self.connects = 0
@@ -43,11 +59,8 @@ class Exchange:
         scope, direction, size = info
         if scope != ('smtp' if self.mail else 'https'):
             return
-        tcp = 14 + (frame[14] & 15) * 4
-        src = frame[26:30] + frame[tcp:tcp + 2]
-        dst = frame[30:34] + frame[tcp + 2:tcp + 4]
-        flow = (src, dst) if direction == 'sent' else (dst, src)
-        if self.mail and direction == 'sent' and frame[tcp + 13] & 2:
+        flow, flags = _tcp(frame, direction)
+        if self.mail and direction == 'sent' and flags & 2:
             self.connects += 1
         elif not size:
             return
@@ -59,6 +72,13 @@ class Exchange:
 
     def complete(self):
         return len(self.payload) == (4 if self.split is not None else 2) and self.connects == int(self.mail)
+
+    def permits_close(self, frame, info):
+        # A late reply cannot supply missing submission evidence or start a new connection.
+        _, direction, size = info
+        flow, flags = _tcp(frame, direction)
+        return (self.split is not None and self.complete() and flow == self.flow and not flags & 2
+                and (direction == 'received' or not size))
 
 
 def verify(path, begin, end, *, port=None, kind='https', split=None):
@@ -73,6 +93,20 @@ def verify(path, begin, end, *, port=None, kind='https', split=None):
                 exchange.observe(stream.tell(), frame, info)
     if not exchange.complete():
         raise ValueError
+    return exchange
+
+
+def verify_close(path, exchange, end, port):
+    """Recheck only bytes added after the independently verified SMTP exchange."""
+    with pcap.private_file(path) as stream:
+        for _, frame, original in pcap.packets(stream, begin=exchange.end, end=end):
+            if len(frame) != original:
+                raise ValueError
+            info = pcap.classify(frame, port)
+            if not info and _unclassified_transport(frame):
+                raise ValueError
+            if info and info[0] == 'smtp' and not exchange.permits_close(frame, info):
+                raise ValueError
 
 
 class Coverage:
@@ -84,6 +118,7 @@ class Coverage:
         self.port = None
         self.index = 0
         self.ranges = []
+        self.close_boundaries = set()
         self.valid = False
         if not self.strict:
             return
@@ -92,7 +127,7 @@ class Coverage:
             self.port = smtp_port(start['port'])
             pending = None
             previous = 24
-            for mark in marks:
+            for index, mark in enumerate(marks):
                 label = mark['event']
                 if label in ('login', 'devices', 'events', 'image_connect', 'alert_connect'):
                     if pending:
@@ -104,6 +139,16 @@ class Coverage:
                     self.ranges.append(Exchange(pending, mark['begin'], mark['end'], mark.get('split')))
                     previous = mark['end']
                     pending = None
+                elif label == 'smtp_close':
+                    if not self.ranges or not self.ranges[-1].mail or marks[index - 1]['event'] != 'exchange':
+                        return
+                    elapsed = mark['monotonic_ns'] - marks[index - 1]['monotonic_ns']
+                    if (not 0 <= elapsed <= SMTP_CLOSE_LIMIT_NS or mark['begin'] != previous
+                            or type(mark['end']) is not int or not previous < mark['end'] <= pcap.LIMIT):
+                        return
+                    self.close_boundaries.update((previous, mark['end']))
+                    previous = mark['end']
+                    self.ranges[-1].close_end = previous
             self.valid = not pending and self.sequence(start, marks)
         except (KeyError, ValueError, TypeError):
             pass
@@ -132,13 +177,18 @@ class Coverage:
         return True
 
     def observe(self, offset, data, info):
+        self.close_boundaries.discard(offset)
         if not info:
-            if data[12:14] == b'\x08\x00' and data[23] in (6, 17):
+            if _unclassified_transport(data):
                 self.valid = False
             return
-        while self.index < len(self.ranges) and offset > self.ranges[self.index].end:
+        while self.index < len(self.ranges) and offset > self.ranges[self.index].close_end:
             self.index += 1
         current = self.ranges[self.index] if self.index < len(self.ranges) else None
+        if current and offset > current.end:
+            if info[0] == 'smtp' and not current.permits_close(data, info):
+                self.valid = False
+            return
         if current and current.begin < offset:
             current.observe(offset, data, info)
         if info[0] == 'smtp' and (not current or not current.mail or offset <= current.begin):
@@ -148,7 +198,7 @@ class Coverage:
                 self.valid = False
 
     def complete(self):
-        return self.valid and all(r.complete() for r in self.ranges)
+        return self.valid and not self.close_boundaries and all(r.complete() for r in self.ranges)
 
     def totals(self):
         counts = Counter(r.kind for r in self.ranges if r.complete())

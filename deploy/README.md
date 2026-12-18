@@ -31,7 +31,9 @@ bash deploy/check-package.sh "$REF_PY"
 bash deploy/check-install.sh "$REF_PY"
 ```
 
-For commit-bound dependency evidence, pass an absolute JSON output path as the second argument to `check-package.sh`. The check records the resolved source URLs and SHA-256 values, native wheel build evidence, target interpreter and platform, development bundle digest, and OSV results. Review a nonzero advisory result before release. The evidence describes the tested package inputs. It does not distribute dependency wheels.
+For commit-bound dependency evidence, pass a fresh absolute JSON output path as the second argument to `check-package.sh`. This mode reinstalls the pinned build tools in a disposable environment so the report includes the pip artifact even when the version already matches. It resolves the checkout recorder separately with a dry run. The recorder stays outside the worker environment.
+
+The report includes the development ZIP digest, interpreter and platform, package URLs and SHA-256 values, native wheel build evidence and OSV results. Review `packages`, `native.isolated_inputs` and `capture_inputs`. Isolated build dependencies come from pip's verbose log and have version evidence only. A returned advisory in any group makes the check exit unsuccessfully after writing the report. An incomplete build or query can fail before the report exists. [Artifact hashes, notices and review limits](../docs/development/DEPENDENCY_REVIEW.md)
 
 Use the verified install syntax below.
 

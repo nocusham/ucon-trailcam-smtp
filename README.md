@@ -33,11 +33,11 @@ Rehearse locally with `python -m tools.dl04_field --rehearse` after [setup](docs
 | Configure cameras, credentials, SMTP, logging and retention | [Configuration](docs/CONFIGURATION.md) · [Credentials](docs/CREDENTIALS.md) |
 | Understand the worker, historical delivery, alerts and systemd behavior | [Service](docs/SERVICE.md) · [Alerts](docs/ALERTS.md) · [Debian LXC](docs/LXC.md) |
 | Review source boundaries, SQLite state and development tests | [Architecture](docs/ARCHITECTURE.md) · [Repository layout](docs/REPOSITORY_LAYOUT.md) · [Tests](tests/README.md) |
-| Follow the staged SDK replacement | [Internal camera library plan](docs/INTERNAL_CAMERA_LIBRARY.md) · [XG-23 offline tests and third-party notices](research/xg23/README.md) |
+| Review the completed SDK replacement | [Internal camera library plan](docs/INTERNAL_CAMERA_LIBRARY.md) · [XG-23 offline tests and third-party notices](research/xg23/README.md) |
 | Review project progress and evidence | [Release roadmap](docs/RELEASE_ROADMAP.md) · [Readiness](docs/PRODUCTION_READINESS.md) · [Verification evidence](docs/development/TEST_EVIDENCE.md) |
 
 Use private configuration and backup locations and certificate-verified SMTP. An SMTP acceptance receipt records the server accepting a message. Confirmed inbox delivery needs separate evidence. Preserve in-flight receipts when investigating failures. [Credentials and data handling](docs/CREDENTIALS.md) · [Delivery and interruption limits](docs/SERVICE.md)
 
 ## License
 
-Project code is available under the [MIT License](LICENSE). The [DL04 wire codec](src/ucon_trailcam_smtp/camera/_p4p.py) retains the upstream MIT notice and disclaimer. KCP 0.1.6 remains a separate dependency. The development ZIP contains no third-party wheels. [Dependency review and release decisions](docs/RELEASE_ROADMAP.md#phase-d-implementation-decision)
+Project code is available under the [MIT License](LICENSE). The [DL04 wire codec](src/ucon_trailcam_smtp/camera/_p4p.py) retains the upstream MIT notice and disclaimer. KCP 0.1.6 remains a separate dependency. The development ZIP contains no third-party wheels. [Dependency review](docs/development/DEPENDENCY_REVIEW.md) · [Release decisions](docs/RELEASE_ROADMAP.md#phase-d-implementation-decision)

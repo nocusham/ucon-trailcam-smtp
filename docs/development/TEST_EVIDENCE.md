@@ -35,7 +35,7 @@ All three processes exited successfully and all three private captures passed re
 | Upgrade from `a60ed3386e98` | Prepare refused the old implicit reader and preserved active files. The fixture explicitly set the native reader and camera zone, then passed both checks. Unit tests also cover explicit SDK selection, missing or invalid zones, disabled profiles and offline resolution. |
 | Apply, rollback, apply again and rollback again | [Program exchange checks](../../deploy/check_update_fixture.py) verified the SDK only in the old environments. Five accepted deliveries, one uncertain submission created after the first apply and one pending retry survived in the current database. Checks covered identifiers, delivery holds, retry timing, SMTP pacing and media. Rotation retained three sealed groups and protected manual and incomplete backups. No service started. |
 
-The [migration procedure](../../deploy/README.md#dl04-migration) keeps the current queue and originals on a program rollback. Rebuilding the old program can still require the SDK. The [live follow-up](#sdk-free-dl04-live-check) used the merged sources. Release artifact provenance, notices, build locking and advisory review remain under [#31](https://github.com/nocusham/ucon-trailcam-smtp/issues/31). Release and production use require a separate [decision](https://github.com/nocusham/ucon-trailcam-smtp/issues/36).
+The [migration procedure](../../deploy/README.md#dl04-migration) keeps the current queue and originals on a program rollback. Rebuilding the old program can still require the SDK. The [live follow-up](#sdk-free-dl04-live-check) used the merged sources. The [dependency review](DEPENDENCY_REVIEW.md) covers private source builds with separately installed dependencies. A complete native build lock remains open. Release and production use require a separate [decision](https://github.com/nocusham/ucon-trailcam-smtp/issues/36).
 
 ## SDK-free DL04 live check
 
@@ -53,6 +53,10 @@ One controlled movement produced one cloud event. The operator exported the rece
 Restart preserved the receipt, Message-ID and last SMTP attempt time. The operator confirmed one matching email in total and no additional mail after restart. Both worker captures passed review. For the pilot, directory and relay datagram and byte counts matched the socket counters. The restart capture showed no directory, relay or SMTP traffic. Both processes and the final check exited successfully.
 
 This run verifies one automatic delivery and an idle restart. The [four earlier deliveries](#step-9-acceptance) used the native reader with the SDK installed. The short check did not exercise grouped mail, alerts, direct historical retrieval or sustained operation. It cannot establish complete event detection, packet loss, remote relay release or carrier billing. Release and production decisions remain in [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36).
+
+## Private source installation
+
+**2026-12-18 · Phase D.** The [local builder](../../deploy/build-local.sh) and [disposable installation check](../../deploy/check-install.sh) ran on Debian 13 x86-64 with CPython 3.12.16, 3.13.5 and 3.14.4. Each run built a project wheel from a committed export, verified the development ZIP with 12 payload files and installed dependencies separately. The SDK was absent. The installer preserved the verified archive and passed fresh-state inspection. The checks also covered paths with spaces, refusal to overwrite a ZIP or dangling symlink, incorrect digests and existing installation targets. The installed service test used synthetic peers. The [SDK-free camera test](#sdk-free-dl04-live-check) used a separate checkout.
 
 ## Reference runs L1-L3
 

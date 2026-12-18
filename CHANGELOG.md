@@ -4,6 +4,7 @@
 
 ### Dependency review
 
+- Added `deploy/build-local.sh` for private DL04 installations from a trusted Git checkout. It writes a verified local ZIP and prints its SHA-256. Use the existing installer from the matching checkout to install dependencies separately.
 - Updated the checkout recorder to dnspython 2.9.2. Install the updated `tools/requirements-capture.txt` in a dedicated test environment before new recordings. Runtime pins are unchanged.
 - The optional dependency report now checks the pinned pip input, isolated native build versions and the separately resolved recorder dependency. See `docs/development/DEPENDENCY_REVIEW.md` in the checkout for evidence and hashes.
 

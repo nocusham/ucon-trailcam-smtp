@@ -15,6 +15,8 @@ The reference camera is **DEATTI DL04**. The historical label **H4** refers to t
 
 ## Requirements and status
 
+**[Private installation from source](deploy/README.md#private-source-installation).** Build the application ZIP locally from a trusted Git checkout. The installer fetches the Python dependencies separately and leaves the worker stopped. The [current scope](docs/RELEASE_ROADMAP.md#private-dl04-source-builds) covers the DL04 on Linux x86-64.
+
 Linux, an unprivileged account and Python 3.12 or later are required. The historical S1–S5.5 acceptance covers Ubuntu with Python 3.14.4 and an unprivileged Debian 13 x86-64 Proxmox LXC with Python 3.13.5. The application can also be installed as a normal user on Linux. Native KCP may need build tools where a compatible wheel is unavailable. [Validation evidence](docs/PRODUCTION_READINESS.md)
 
 **DL04 downloads.** The worker and historical export use the [internal camera library](docs/INTERNAL_CAMERA_LIBRARY.md). An enabled camera requires `reader = "native"` and the IANA zone of its clock in `[cameras.download]`. The previous default and explicit SDK profiles require [manual migration](docs/CONFIGURATION.md#dl04-reader-selection). A new automatic download normally waits for the next successful cloud poll before mail. [Limits and rollback](docs/SERVICE.md#dl04-downloads-and-rollback)

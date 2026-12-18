@@ -34,24 +34,30 @@ echo "=== Committed source ==="
 COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 echo "$COMMIT"
 SOURCE="$WORK/source"
-mkdir "$SOURCE" "$WORK/wheels" "$WORK/empty"
+mkdir "$SOURCE" "$WORK/empty"
 git -C "$ROOT" archive "$COMMIT" | tar -xf - -C "$SOURCE"
 
-echo "=== Isolated wheel build ==="
-"$REF_PY" -I -m venv "$WORK/build"
-BUILD_PY="$WORK/build/bin/python"
-"$BUILD_PY" -I -m pip --isolated install -r "$SOURCE/deploy/requirements-build.txt"
-"$BUILD_PY" -I -m pip --isolated check
-"$BUILD_PY" -I -m pip --isolated wheel --no-deps --no-build-isolation --wheel-dir "$WORK/wheels" "$SOURCE"
-WHEEL="$WORK/wheels/ucon_trailcam_smtp-0.0.0.dev0-py3-none-any.whl"
-"$BUILD_PY" -I "$SOURCE/deploy/check_wheel.py" "$WHEEL" "$SOURCE/src"
-BUNDLE="$WORK/development.zip"
+echo "=== Private source build ==="
+BUNDLE="$WORK/local application.zip"
+cmp "$SOURCE/deploy/build-local.sh" "$ROOT/deploy/build-local.sh"
+DIGEST="$(bash "$ROOT/deploy/build-local.sh" "$REF_PY" "$BUNDLE")"
+[[ "$DIGEST" =~ ^[0-9a-f]{64}$ && "$DIGEST" == "$(sha256sum < "$BUNDLE" | cut -d ' ' -f 1)" ]]
+[[ "$(stat -c %a "$BUNDLE")" == 600 ]]
 (
     cd "$SOURCE"
-    "$BUILD_PY" -m deploy.release_bundle build --source "$SOURCE" --wheel "$WHEEL" --commit "$COMMIT" --destination "$BUNDLE"
-    "$BUILD_PY" -m deploy.release_bundle verify --bundle "$BUNDLE" --commit "$COMMIT"
+    "$REF_PY" -B -m deploy.release_bundle verify --bundle "$BUNDLE" --commit "$COMMIT"
 )
-DIGEST="$(sha256sum "$BUNDLE" | cut -d ' ' -f 1)"
+# Reject both an existing ZIP and a dangling symlink before another build.
+ln -s "$WORK/absent" "$WORK/link.zip"
+for taken in "$BUNDLE" "$WORK/link.zip"; do
+    if bash "$ROOT/deploy/build-local.sh" "$REF_PY" "$taken" > "$WORK/refusal.out" 2> "$WORK/refusal.err"; then
+        echo "Unexpected acceptance of an existing output path." >&2
+        exit 1
+    fi
+    [[ ! -s "$WORK/refusal.out" ]]
+    grep -q 'unused ZIP path' "$WORK/refusal.err"
+done
+[[ -L "$WORK/link.zip" && ! -e "$WORK/absent" ]]
 
 echo "=== Actual fresh installation ==="
 TARGET="$WORK/install with spaces"
@@ -65,7 +71,7 @@ PY="$TARGET/.venv/bin/python"
 echo "=== Installed layout, metadata and runtime ==="
 (
     cd "$WORK/empty"
-    "$PY" -I - "$TARGET" "$SOURCE" "$COMMIT" "$DIGEST" "$WHEEL" <<'PY'
+    "$PY" -I - "$TARGET" "$SOURCE" "$COMMIT" "$DIGEST" "$BUNDLE" <<'PY'
 from importlib import import_module, metadata, util
 from pathlib import Path
 import hashlib
@@ -74,12 +80,13 @@ import os
 import pkgutil
 import stat
 import sys
+import zipfile
 import ucon_trailcam_smtp as package
 from ucon_trailcam_smtp.local_credentials import _default_secret_path, read_secret_values
 
 target, source = map(Path, sys.argv[1:3])
 commit, digest = sys.argv[3:5]
-wheel = Path(sys.argv[5])
+bundle = Path(sys.argv[5])
 for path in [target, *(target / name for name in ('config','data','media','logs','backups','artifacts'))]:
     assert path.is_dir() and not path.is_symlink(), path.name
     assert stat.S_IMODE(path.stat().st_mode) == 0o700, path.name
@@ -93,7 +100,9 @@ assert (target/'config/.env').read_bytes() == (source/'config/.env.example').rea
 info = json.loads((target/'install-info.json').read_text())
 assert info['format'] == 1 and info['status'] == 'development-only'
 assert info['source_commit'] == commit and info['bundle_sha256'] == digest
-assert info['wheel_sha256'] == hashlib.sha256(wheel.read_bytes()).hexdigest()
+with zipfile.ZipFile(bundle) as archive:
+    wheel, = [name for name in archive.namelist() if name.endswith('.whl')]
+    assert info['wheel_sha256'] == hashlib.sha256(archive.read(wheel)).hexdigest()
 assert info['directory'] == str(target)
 artifact = target/'artifacts/current.zip'
 assert artifact.stat().st_mode & 0o777 == 0o600

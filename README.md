@@ -15,11 +15,13 @@ The reference camera is **DEATTI DL04**. The historical label **H4** refers to t
 
 ## Requirements and status
 
+**[Private installation from source](deploy/README.md#private-source-installation).** Build the application ZIP locally from a trusted Git checkout. The installer fetches the Python dependencies separately and leaves the worker stopped. The [current scope](docs/RELEASE_ROADMAP.md#private-dl04-source-builds) covers the DL04 on Linux x86-64.
+
 Linux, an unprivileged account and Python 3.12 or later are required. The historical S1–S5.5 acceptance covers Ubuntu with Python 3.14.4 and an unprivileged Debian 13 x86-64 Proxmox LXC with Python 3.13.5. The application can also be installed as a normal user on Linux. Native KCP may need build tools where a compatible wheel is unavailable. [Validation evidence](docs/PRODUCTION_READINESS.md)
 
 **DL04 downloads.** The worker and historical export use the [internal camera library](docs/INTERNAL_CAMERA_LIBRARY.md). An enabled camera requires `reader = "native"` and the IANA zone of its clock in `[cameras.download]`. The previous default and explicit SDK profiles require [manual migration](docs/CONFIGURATION.md#dl04-reader-selection). A new automatic download normally waits for the next successful cloud poll before mail. [Limits and rollback](docs/SERVICE.md#dl04-downloads-and-rollback)
 
-**Verification.** The owner [accepted the step 9 trial](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#step-9-acceptance) on the previous build with the SDK installed. The native reader delivered four verified originals in single-image emails. Restart generated no new delivery. The [SDK-free candidate checks](docs/development/TEST_EVIDENCE.md#sdk-removal) use synthetic peers. No new live acceptance is claimed.
+**Verification.** In the [SDK-free DL04 live check](docs/development/TEST_EVIDENCE.md#sdk-free-dl04-live-check), one movement produced one original and one matching email. Restarting on the same queue produced no duplicate. The [earlier step 9 trial](docs/development/TEST_EVIDENCE.md#step-9-acceptance) verified four deliveries using the native reader with the SDK installed. [Installation, migration and rollback checks](docs/development/TEST_EVIDENCE.md#sdk-removal)
 
 Rehearse locally with `python -m tools.dl04_field --rehearse` after [setup](docs/development/DL04_READ_SESSION.md#rehearse-without-equipment). Set up [automatic private capture](docs/development/DL04_MEASUREMENTS.md) before live DL04 tests. Use the account exclusively and finish all scripted access before a phone comparison.
 
@@ -33,11 +35,11 @@ Rehearse locally with `python -m tools.dl04_field --rehearse` after [setup](docs
 | Configure cameras, credentials, SMTP, logging and retention | [Configuration](docs/CONFIGURATION.md) · [Credentials](docs/CREDENTIALS.md) |
 | Understand the worker, historical delivery, alerts and systemd behavior | [Service](docs/SERVICE.md) · [Alerts](docs/ALERTS.md) · [Debian LXC](docs/LXC.md) |
 | Review source boundaries, SQLite state and development tests | [Architecture](docs/ARCHITECTURE.md) · [Repository layout](docs/REPOSITORY_LAYOUT.md) · [Tests](tests/README.md) |
-| Follow the staged SDK replacement | [Internal camera library plan](docs/INTERNAL_CAMERA_LIBRARY.md) · [XG-23 offline tests and third-party notices](research/xg23/README.md) |
+| Review the completed SDK replacement | [Internal camera library plan](docs/INTERNAL_CAMERA_LIBRARY.md) · [XG-23 offline tests and third-party notices](research/xg23/README.md) |
 | Review project progress and evidence | [Release roadmap](docs/RELEASE_ROADMAP.md) · [Readiness](docs/PRODUCTION_READINESS.md) · [Verification evidence](docs/development/TEST_EVIDENCE.md) |
 
 Use private configuration and backup locations and certificate-verified SMTP. An SMTP acceptance receipt records the server accepting a message. Confirmed inbox delivery needs separate evidence. Preserve in-flight receipts when investigating failures. [Credentials and data handling](docs/CREDENTIALS.md) · [Delivery and interruption limits](docs/SERVICE.md)
 
 ## License
 
-Project code is available under the [MIT License](LICENSE). The [DL04 wire codec](src/ucon_trailcam_smtp/camera/_p4p.py) retains the upstream MIT notice and disclaimer. KCP 0.1.6 remains a separate dependency. The development ZIP contains no third-party wheels. [Dependency review and release decisions](docs/RELEASE_ROADMAP.md#phase-d-implementation-decision)
+Project code is available under the [MIT License](LICENSE). The [DL04 wire codec](src/ucon_trailcam_smtp/camera/_p4p.py) retains the upstream MIT notice and disclaimer. KCP 0.1.6 remains a separate dependency. The development ZIP contains no third-party wheels. [Dependency review](docs/development/DEPENDENCY_REVIEW.md) · [Release decisions](docs/RELEASE_ROADMAP.md#phase-d-implementation-decision)

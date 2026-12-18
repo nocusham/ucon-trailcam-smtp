@@ -1,6 +1,6 @@
 # DL04 delivery trial tools
 
-**[Step 9 was accepted](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#step-9-acceptance) for `b38f3aff167e`.** The [historical plan](DL04_STEP_9.md) records the limits. The [step 10 checks](TEST_EVIDENCE.md#sdk-removal) use simulated traffic. Any further live phase requires new authorization.
+**[Step 9 was accepted](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#step-9-acceptance) for `b38f3aff167e`.** The [historical plan](DL04_STEP_9.md) records the limits. The [step 10 regression checks](TEST_EVIDENCE.md#sdk-removal) used simulated traffic. The separate [SDK-free live check](TEST_EVIDENCE.md#sdk-free-dl04-live-check) used local test tools to restart after one verified pilot email. The commands below still require three endurance receipts for restart. Any further live phase requires new authorization.
 
 ## Run the offline checks
 

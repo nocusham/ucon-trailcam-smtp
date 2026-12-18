@@ -17,13 +17,46 @@ Linux and Python 3.12 or later with `venv`/`pip` are required. Run installation,
 
 The installer creates the target and inner directories with mode `0700` and private configuration, marker and bundle files with mode `0600`. It rejects an existing target, including an empty directory. A failed install may leave a new incomplete directory. Verify the completion record and use the [configuration reference](../docs/CONFIGURATION.md) before any authorized first run.
 
+## Private source installation
+
+Use this procedure for a **new private DL04 installation** on Linux x86-64. For an existing installation, follow [migration](#dl04-migration) and [update](#update-and-software-rollback) to preserve its state. Keep the checkout, build output and installation in separate directories outside any protected installation.
+
+Start at the root of a clean, trusted Git checkout of [this repository](https://github.com/nocusham/ucon-trailcam-smtp) at the revision you intend to run. Check the full commit against the version you reviewed. Use Bash, Git, tar, sha256sum and a Python 3.12 or newer interpreter with `venv` and `pip`. Package downloads need network access. If KCP has no compatible wheel, install a C compiler and the matching Python development headers first. See the [tested combinations](../docs/development/DEPENDENCY_REVIEW.md#artifacts-and-advisory-checks).
+
+The example uses `python3` on your path. Set `REF_PY` to a different absolute interpreter path if needed. Choose a new installation path before running the block.
+
+```bash
+(
+    set -euo pipefail
+    umask 077
+    REF_PY="$(command -v python3)"
+    COMMIT="$(git rev-parse --verify 'HEAD^{commit}')"
+    INSTALL="$HOME/ucon-dl04"
+    if [[ -e "$INSTALL" || -L "$INSTALL" ]]; then
+        echo 'Choose an unused installation path.' >&2
+        exit 1
+    fi
+    BUILD="$(mktemp -d "$HOME/ucon-build.XXXXXXXX")"
+    BUNDLE="$BUILD/application.zip"
+    SHA256="$(bash deploy/build-local.sh "$REF_PY" "$BUNDLE")"
+    printf 'Commit %s\nZIP %s\nSHA-256 %s\n' "$COMMIT" "$BUNDLE" "$SHA256"
+    PYTHON="$REF_PY" bash install.sh --bundle "$BUNDLE" --commit "$COMMIT" \
+        --sha256 "$SHA256" --directory "$INSTALL"
+    "$REF_PY" -EsB -m deploy.program_backup inspect-fresh --directory "$INSTALL"
+)
+```
+
+The [builder](build-local.sh) exports committed `HEAD`, builds in a temporary environment and checks the wheel and ZIP. Uncommitted files stay out. It refuses to overwrite a file or symlink. Progress goes to standard error. Only the digest of the newly built ZIP goes to standard output. Save that value with the commit and the private archive. A new build can have a different digest.
+
+Installation creates a separate virtual environment, installs the pinned runtime dependencies and retains the exact ZIP in `artifacts/current.zip`. The final check inspects the fresh installation before you edit the [configuration](../docs/CONFIGURATION.md) and [credentials](../docs/CREDENTIALS.md). The worker stays stopped. The installation makes no camera or account requests and sends no email. Keep the matching checkout for maintenance.
+
 ## Development bundle
 
 The wheel contains the runtime and project metadata. The development ZIP contains the wheel, project license, changelog, public templates, selected helpers and requirements, plus `manifest.json`. Its README is sourced from `deploy/RELEASE_README.md`. The ZIP contains no dependency wheels, private state or credentials. Python requirements and reference pins live in [pyproject.toml](../pyproject.toml), [requirements.txt](../requirements.txt) and [deployment requirements](requirements-reference.txt). [Build tools](requirements-build.txt)
 
-Use the matching trusted checkout. The builder operates on a committed source export and the corresponding built wheel. Verify the commit, ZIP allowlist and per-file digests. Installation additionally requires a full SHA-256 obtained from an independently trusted copy or channel. These checks establish consistency with trusted inputs. They provide no signature or publication provenance. The installer builds the virtual environment at its final path and fetches the pinned dependencies. A later rollback rebuild can also need those dependencies. The reference pins are version constraints and do not provide a hash-locked, offline artifact set.
+Use the matching trusted checkout. The builder operates on a committed source export and the corresponding built wheel. Verify the commit, ZIP allowlist and per-file digests. Installation also requires the full SHA-256 from the trusted local build or an independently trusted channel. Calculating a new digest from an unfamiliar ZIP cannot establish trust. These checks establish consistency with trusted inputs. They provide no signature or publication provenance. The installer builds the virtual environment at its final path and fetches the pinned dependencies. A later rollback rebuild can also need those dependencies. The reference pins are version constraints and do not provide a hash-locked, offline artifact set.
 
-Run the existing build and development package checks from a separate checkout with an absolute Python path containing `venv` support. They use temporary data and public package dependencies.
+For disposable verification, run these checks from a separate checkout with an absolute Python path containing `venv` support. They use temporary data and public package dependencies. The checks remove their own test installations on success.
 
 ```sh
 REF_PY=/absolute/path/to/python3
@@ -31,9 +64,11 @@ bash deploy/check-package.sh "$REF_PY"
 bash deploy/check-install.sh "$REF_PY"
 ```
 
-For commit-bound dependency evidence, pass an absolute JSON output path as the second argument to `check-package.sh`. The check records the resolved source URLs and SHA-256 values, native wheel build evidence, target interpreter and platform, development bundle digest, and OSV results. Review a nonzero advisory result before release. The evidence describes the tested package inputs. It does not distribute dependency wheels.
+For commit-bound dependency evidence, pass a fresh absolute JSON output path as the second argument to `check-package.sh`. This mode reinstalls the pinned build tools in a disposable environment so the report includes the pip artifact even when the version already matches. It resolves the checkout recorder separately with a dry run. The recorder stays outside the worker environment.
 
-Use the verified install syntax below.
+The report includes the development ZIP digest, interpreter and platform, package URLs and SHA-256 values, native wheel build evidence and OSV results. Review `packages`, `native.isolated_inputs` and `capture_inputs`. Isolated build dependencies come from pip's verbose log and have version evidence only. A returned advisory in any group makes the check exit unsuccessfully after writing the report. An incomplete build or query can fail before the report exists. [Artifact hashes, notices and review limits](../docs/development/DEPENDENCY_REVIEW.md)
+
+To install a previously verified local bundle, use its original commit and digest from the matching trusted checkout.
 
 ```sh
 bash install.sh --bundle "$BUNDLE" --commit "$COMMIT" --sha256 "$SHA256" \

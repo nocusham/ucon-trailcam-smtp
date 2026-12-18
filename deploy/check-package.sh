@@ -39,11 +39,17 @@ echo "=== Separate Python environment ==="
 "$REF_PY" -I -m venv "$WORK/venv"
 PY="$WORK/venv/bin/python"
 "$PY" -c 'import sys, platform; assert sys.prefix != sys.base_prefix; print(sys.version.split()[0], platform.machine())'
-"$PY" -I -m pip --isolated install --no-cache-dir --report "$WORK/build.json" -r "$SOURCE/deploy/requirements-build.txt"
 if [[ -n "$REPORT" ]]; then
+    # A venv can already contain the pinned pip. Include its artifact in this run.
+    "$PY" -I -m pip --isolated install --no-cache-dir --force-reinstall --report "$WORK/build.json" \
+        -r "$SOURCE/deploy/requirements-build.txt"
+    # Resolve the optional recorder separately. Keep it out of the installation.
+    "$PY" -I -m pip --isolated install --no-cache-dir --dry-run --ignore-installed --only-binary=:all: \
+        --report "$WORK/capture.json" -r "$SOURCE/tools/requirements-capture.txt"
     "$PY" -I -m pip --isolated install --no-cache-dir --verbose --report "$WORK/runtime.json" \
         -r "$SOURCE/deploy/requirements-reference.txt" 2>&1 | tee "$WORK/runtime.log"
 else
+    "$PY" -I -m pip --isolated install --no-cache-dir -r "$SOURCE/deploy/requirements-build.txt"
     "$PY" -I -m pip --isolated install --no-cache-dir -r "$SOURCE/deploy/requirements-reference.txt"
 fi
 "$PY" -I -m pip --isolated check
@@ -131,6 +137,7 @@ echo "=== Full source regression using freshly installed dependencies ==="
 )
 if [[ -n "$REPORT" ]]; then
     "$PY" -I "$SOURCE/deploy/dependency_evidence.py" --output "$REPORT" --commit "$COMMIT" \
-        --bundle "$BUNDLE" --native-log "$WORK/runtime.log" "$WORK/build.json" "$WORK/runtime.json"
+        --bundle "$BUNDLE" --native-log "$WORK/runtime.log" --capture-report "$WORK/capture.json" \
+        "$WORK/build.json" "$WORK/runtime.json"
 fi
 echo "Package and development bundle checks passed."

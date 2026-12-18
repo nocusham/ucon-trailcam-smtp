@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Dependency review
+
+- Added `deploy/build-local.sh` for private DL04 installations from a trusted Git checkout. It writes a verified local ZIP and prints its SHA-256. Use the existing installer from the matching checkout to install dependencies separately.
+- Updated the checkout recorder to dnspython 2.9.2. Install the updated `tools/requirements-capture.txt` in a dedicated test environment before new recordings. Runtime pins are unchanged.
+- The optional dependency report now checks the pinned pip input, isolated native build versions and the separately resolved recorder dependency. See `docs/development/DEPENDENCY_REVIEW.md` in the checkout for evidence and hashes.
+
 ### Migration required
 
 - The internal DL04 reader now handles automatic and historical originals without `p4p-camera-sdk`. Ucon/UBIA and KCP 0.1.6 remain required. [Set the native reader and camera time zone](docs/CONFIGURATION.md#dl04-reader-selection) before upgrading. Enabled profiles with an explicit or implicit SDK selection stop before network use. [Software rollback](deploy/README.md#dl04-migration) preserves current delivery evidence.

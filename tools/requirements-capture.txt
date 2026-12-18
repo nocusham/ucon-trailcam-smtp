@@ -1,2 +1,2 @@
 # Only for the isolated Linux checkout probes. Never install into the worker.
-dnspython==2.8.0
+dnspython==2.9.2

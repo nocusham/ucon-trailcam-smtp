@@ -1,10 +1,12 @@
 """S5.2 synthetic state helper. Only use in the disposable check-update workspace."""
 from contextlib import closing
 import hashlib
+from importlib import metadata, util
 import json
 from pathlib import Path
 import sqlite3
 import sys
+import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deploy.schema_compatibility import DDL, check_schema
@@ -20,7 +22,35 @@ from ucon_trailcam_smtp.queue_download import batch_lock
 from PIL import Image
 
 
-def append(root, db, name, stamp):
+def check_environment(root):
+    """Match both the installed distribution and import path to this exact program."""
+    with zipfile.ZipFile(root/'artifacts/current.zip') as archive:
+        pins = archive.read('deploy/requirements-reference.txt').decode().splitlines()
+    name = 'p4p-camera-sdk'
+    expected = [line.split('==')[1] for line in pins if line.startswith(name + '==')]
+    try:
+        version = metadata.version(name)
+    except metadata.PackageNotFoundError:
+        version = None
+    assert expected == ([] if version is None else [version])
+    assert (util.find_spec(name.replace('-', '_')) is not None) == bool(expected)
+    print('Runtime matches retained bundle. Camera SDK present:', bool(expected))
+
+
+def migrate(root):
+    cfg = root/'config/config.toml'
+    check_environment(root)
+    with cfg.open('a') as out:
+        out.write('\n[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n')
+    check_config(cfg, root/'config/.env')
+    from ucon_trailcam_smtp.camera_smtp import load_profiles
+    profile, = load_profiles(cfg)
+    assert (profile.reader, profile.camera_timezone) == ('native', 'UTC')
+    print('Explicit native profile verified offline by the previous program.')
+
+
+def append(root, db, name, stamp, *, uncertain=False):
+    uid = 'held' if uncertain else 'fixture'
     path = root/'media'/f'{name}.jpg'
     assert not path.exists()
     Image.new('RGB',(16,16),(stamp % 255,50,100)).save(path,format='JPEG')
@@ -28,15 +58,17 @@ def append(root, db, name, stamp):
     raw = path.read_bytes()
     with db:
         db.execute('INSERT INTO events VALUES (?,?,?,?,?)',
-                   ('fixture',name,stamp,'{"type":1}','sent'))
+                   (uid, name, stamp, json.dumps({'type': 1, 'itemid': name, 'et_utc': stamp}),
+                    'uncertain' if uncertain else 'sent'))
         db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
-                   ('fixture',name,stamp,str(path),hashlib.sha256(raw).hexdigest(),
+                   (uid,name,stamp,str(path),hashlib.sha256(raw).hexdigest(),
                     len(raw),16,16))
         db.execute('INSERT INTO deliveries (camera_uid,itemid,message_id,started_utc,accepted_utc) VALUES (?,?,?,?,?)',
-                   ('fixture',name,f'<{name}@example.invalid>',stamp+10,stamp+20))
+                   (uid,name,f'<{name}@example.invalid>',stamp+10,None if uncertain else stamp+20))
 
 
 def seed(root):
+    check_environment(root)
     cfg = root/'config/config.toml'
     cfg.write_text(cfg.read_text().replace('REPLACE_WITH_CAMERA_UID','fixture'))
     (root/'config/.env').write_text('UCON_ACCOUNT=fixture@example.invalid\nUCON_PASSWORD=synthetic-only\nSMTP_PASSWORD=synthetic-only\n')
@@ -71,8 +103,8 @@ def receipts(path):
 
 
 def verify(root,group,old,new,old_sha,new_sha):
-    from importlib import metadata
     import ucon_trailcam_smtp as package
+    check_environment(root)
     assert Path(sys.prefix) == root/'.venv'
     assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
     assert metadata.version('ucon-trailcam-smtp') == '0.0.0.dev0'
@@ -102,18 +134,44 @@ def append_next(root, step):
     assert step in (1,2,3)
     queue = root/'data/events.sqlite3'
     with batch_lock(queue), closing(sqlite3.connect(queue)) as db:
-        assert db.execute('SELECT count(*) FROM deliveries').fetchone() == (step+1,)
+        assert db.execute("SELECT count(accepted_utc) FROM deliveries").fetchone() == (step+1,)
         append(root,db,f'rollback-{step}',(step+2)*100)
+        if step == 1:
+            # New evidence created under the candidate, after the update snapshots.
+            # Another camera can still submit while this one is held.
+            append(root, db, 'uncertain', 350, uncertain=True)
+            with db:
+                db.execute(DDL['smtp_pacing'])
+                db.execute('INSERT INTO smtp_pacing VALUES (1,?)', (360 * 10**9,))
+                db.execute(DDL['delivery_routes'])
+                db.execute('INSERT INTO delivery_routes VALUES (?,?,?)',
+                           ('held', 'uncertain', '{"host":"test.example.invalid"}'))
+                db.execute("INSERT INTO events VALUES ('held','retry',340,?, 'pending')", ('{"type":1}',))
+                db.execute("INSERT INTO download_retries VALUES ('held','retry',345,645,1,345,345,345,'missing')")
+        check_holds(db)
+
+
+def check_holds(db):
+    from ucon_trailcam_smtp.automatic_receipts import list_uncertain
+    from ucon_trailcam_smtp.history_receipts import camera_uncertain
+    assert camera_uncertain(db, 'held') and not camera_uncertain(db, 'fixture')
+    group, = list_uncertain(db, 'held')
+    assert (group.message_id, group.started_utc, group.items) == (
+        '<uncertain@example.invalid>', 360, (('uncertain', 350),))
+    assert json.loads(group.route_json) == {'host': 'test.example.invalid'}
+    assert db.execute('SELECT last_attempt_ns FROM smtp_pacing').fetchall() == [(360 * 10**9,)]
+    assert db.execute('SELECT next_due,failures,reason FROM download_retries').fetchall() == [(645, 1, 'missing')]
 
 
 def expected_receipts(step):
     return sorted([('first',120),('second',220)] +
-                  [(f'rollback-{i}',(i+2)*100+20) for i in range(1,step+1)])
+                  [(f'rollback-{i}',(i+2)*100+20) for i in range(1,step+1)] +
+                  ([('uncertain', None)] if step else []))
 
 
 def verify_rollback(root,group,old,new,old_sha,new_sha,step):
-    from importlib import metadata
     import ucon_trailcam_smtp as package
+    check_environment(root)
     assert step in (1,2,3)
     assert Path(sys.prefix) == root/'.venv'
     assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
@@ -129,10 +187,12 @@ def verify_rollback(root,group,old,new,old_sha,new_sha,step):
         backup = group/name
         manifest = verify_backup(backup,allow_without_media=partial)
         assert manifest['format'] == (2 if partial else 1)
-        assert manifest['event_counts'] == {'sent':step+2}
+        assert manifest['event_counts'] == {'sent':step+2, 'uncertain':1, 'pending':1}
         assert receipts(backup/'state/events.sqlite3') == expected
         assert (backup/'state/media').is_dir() != partial
     assert receipts(root/'data/events.sqlite3') == expected
+    with closing(sqlite3.connect((root/'data/events.sqlite3').as_uri()+'?mode=ro', uri=True)) as db:
+        check_holds(db)
     assert not (group/'failed.json').exists()
     verified_group(root,group)
     assert not any((root/'logs').iterdir())
@@ -141,7 +201,7 @@ def verify_rollback(root,group,old,new,old_sha,new_sha,step):
     if step < 3:
         retained.add('update-S5-2')
     assert {p.name for p in (root/'backups').iterdir()} == retained
-    print(f'Rollback {step}: {len(expected)} receipts preserved; {"partial" if partial else "full"} backup verified.')
+    print(f'Exchange {step}: {len(expected)} receipts preserved; {"partial" if partial else "full"} backup verified.')
 
 
 def verify_rotation(root):
@@ -164,6 +224,8 @@ if __name__ == '__main__':
     assert root.name == 'install with spaces' and root.parent.name.startswith('ucon-update-check.')
     if action == 'seed':
         seed(root)
+    elif action == 'migrate':
+        migrate(root)
     elif action == 'later':
         later(root)
     elif action == 'verify':

@@ -11,8 +11,8 @@ REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/pyth
 MODE="${2:-}"
 [[ ( "$#" -le 2 || "$#" == 4 ) && ( -z "$MODE" || "$MODE" == --rollback-rotation || "$MODE" == --uninstall || "$MODE" == --recover ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
-OLD="${3:-842a90dc63a52c968fce8cf0d44377e50a521d22}"
-NEW="${4:-6f4a6b7d129905bf842abc11c88653b959a50fa6}"
+OLD="${3:-a60ed3386e98eb07239f3084b5e2825a57a34fbc}"
+NEW="${4:-$(git -C "$ROOT" rev-parse HEAD)}"
 [[ "$OLD" =~ ^[0-9a-f]{40}$ && "$NEW" =~ ^[0-9a-f]{40}$ && "$OLD" != "$NEW" ]]
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-update-check.XXXXXXXX")"
 WORK="$(cd -- "$WORK" && pwd -P)"
@@ -66,6 +66,25 @@ echo "=== Seed exclusively synthetic state ==="
     "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" seed "$TARGET"
 )
 sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" "$TARGET/media/first.jpg" "$TARGET/install-info.json" "$TARGET/artifacts/current.zip" > "$WORK/before-prepare.sha256"
+# Exercise the old implicit reader independently from successful migration.
+if grep -q '^p4p-camera-sdk==' "$WORK/old-source/deploy/requirements-reference.txt" &&
+   ! grep -q '^p4p-camera-sdk==' "$WORK/new-source/deploy/requirements-reference.txt"; then
+    echo "=== Reject the old implicit reader without changing the active installation ==="
+    rejected="$TARGET/backups/update-legacy"
+    if PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WORK/new.zip" \
+            --commit "$NEW" --sha256 "$NEW_SHA" --destination "$rejected" > "$WORK/legacy.log" 2>&1; then
+        echo "Unexpected acceptance of an implicit legacy reader." >&2
+        exit 1
+    fi
+    grep -q 'camera_timezone' "$WORK/legacy.log"
+    [[ ! -e "$rejected/prepared.json" && ! -e "$TARGET/.maintenance-in-progress" ]]
+    sha256sum -c "$WORK/before-prepare.sha256"
+    # Retain this failed rehearsal separately from the rotation fixtures.
+    mv -- "$rejected" "$WORK/rejected-legacy"
+    "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" migrate "$TARGET"
+    sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" \
+        "$TARGET/media/first.jpg" "$TARGET/install-info.json" "$TARGET/artifacts/current.zip" > "$WORK/before-prepare.sha256"
+fi
 echo "=== Prepare actual candidate ==="
 PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WORK/new.zip" --commit "$NEW" --sha256 "$NEW_SHA" --destination "$GROUP"
 sha256sum -c "$WORK/before-prepare.sha256"
@@ -244,7 +263,7 @@ active_sha="$NEW_SHA"
 expected_commit="$OLD"
 expected_sha="$OLD_SHA"
 for step in 1 2 3; do
-    echo "=== S5.3 actual rollback $step ==="
+    echo "=== S5.3 program exchange $step ==="
     # Add one synthetic acceptance while the current installation is inert.
     (
         cd "$WORK/empty"
@@ -252,12 +271,15 @@ for step in 1 2 3; do
     )
     sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" "$TARGET/data/events.sqlite3.lock" "$TARGET/media/"*.jpg > "$WORK/before-rollback.sha256"
     destination="$TARGET/backups/update-S5-3-$step"
-    args=()
-    # Exercise both full and explicitly partial backups in real maintenance.
     if [[ "$step" == 2 ]]; then
-        args+=(--without-media)
+        # Reapply the same reviewed candidate by the ordinary update path.
+        PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WORK/new.zip" \
+            --commit "$NEW" --sha256 "$NEW_SHA" --destination "$destination" --without-media
+        PYTHON="$REF_PY" bash "$MAINT/update.sh" --apply --directory "$TARGET" --prepared "$destination"
+    else
+        PYTHON="$REF_PY" bash "$MAINT/update.sh" --rollback --directory "$TARGET" \
+            --source "$previous" --destination "$destination"
     fi
-    PYTHON="$REF_PY" bash "$MAINT/update.sh" --rollback --directory "$TARGET" --source "$previous" --destination "$destination" "${args[@]}"
     sha256sum -c "$WORK/before-rollback.sha256"
     sha256sum -c "$WORK/protected.sha256"
     (
@@ -282,4 +304,4 @@ sha256sum -c "$WORK/protected.sha256"
     cd "$WORK/empty"
     "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" verify-rotation "$TARGET"
 )
-echo "S5.3 actual rollback and backup rotation checks passed; five receipts preserved; three sealed groups retained; no service started."
+echo "S5.3 actual rollback and backup rotation checks passed; five acceptances and one uncertain receipt preserved; three sealed groups retained; no service started."

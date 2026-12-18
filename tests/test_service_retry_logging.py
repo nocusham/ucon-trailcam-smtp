@@ -1,18 +1,16 @@
-"""Offline service retry logging with the real SDK output suppression scope."""
+"""Offline service retry logging for one native reservation."""
 import asyncio
 import io
 import json
 import sqlite3
-import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from ucon_trailcam_smtp.download_retry import RetryPolicy, init_retry
-from ucon_trailcam_smtp.h4_traffic import TrafficStats
 from ucon_trailcam_smtp.health_alerts import AlertSettings
 from ucon_trailcam_smtp.trailcam_service import download_one
 
@@ -35,35 +33,18 @@ class ServiceRetryLoggingTests(unittest.TestCase):
         init_retry(self.db)
         self.args = SimpleNamespace(batch_limit=None, queue_db=root/'unused.sqlite3',
                                     output_dir=root/'unused-media')
-        self.profile = SimpleNamespace(uid=self.uid,name='fixture',download_batch_limit=3,reader='sdk')
+        self.profile = SimpleNamespace(uid=self.uid,name='fixture',download_batch_limit=3,reader='native')
         self.devices = [{'device_uid':self.uid,'device_pwd':'PRIVATE-PASSWORD'}]
         self.policy = RetryPolicy()
         self.settings = AlertSettings(enabled=True)
         self.out, self.err = io.StringIO(), io.StringIO()
-        self.session = MagicMock()
-        self.session.traffic = TrafficStats(lambda: 'fixture')
-        self.session.__enter__.return_value = self.session
-        self.session.__exit__.return_value = False
 
-    def run_download(self, download=None, listing_timeout=False):
-        def listing(*args, **kwargs):
-            print('PRIVATE-SDK-STDOUT')
-            print('PRIVATE-SDK-STDERR',file=sys.stderr)
-            if listing_timeout:
-                raise TimeoutError('PRIVATE-ERROR')
-            return []
+    def run_download(self, download):
         with (redirect_stdout(self.out), redirect_stderr(self.err),
-              patch('ucon_trailcam_smtp.sdk_relay.DiagnosticRelay',return_value=self.session),
-              patch('ucon_trailcam_smtp.queue_download.load_rows',return_value=[]),
-              patch('ucon_trailcam_smtp.h4_events.list_events_staged',side_effect=listing),
-              patch('ucon_trailcam_smtp.queue_download.download_batch',side_effect=download) as batch,
+              patch('ucon_trailcam_smtp.native_download.download_pending', side_effect=download),
               patch('ucon_trailcam_smtp.trailcam_service.time.time',return_value=self.now)):
-            try:
-                return asyncio.run(download_one(self.db,self.args,self.profile,self.devices,
-                                    self.policy,self.settings))
-            finally:
-                if listing_timeout:
-                    batch.assert_not_called()
+            return asyncio.run(download_one(self.db,self.args,self.profile,self.devices,
+                                            self.policy,self.settings))
 
     def reasons(self):
         prefix = 'Camera fixture: original retry scheduled; reason='
@@ -78,60 +59,37 @@ class ServiceRetryLoggingTests(unittest.TestCase):
         self.assertEqual(self.err.getvalue(),'')
         self.assertEqual(self.out.getvalue().count('relay finished;'),1)
 
-    def test_missing_and_ambiguous_are_logged_once_after_context(self):
-        def batch(*args,on_failure,**kwargs):
-            self.assertIsNot(sys.stdout,self.out)
-            on_failure(self.ids[0],'missing')
-            on_failure(self.ids[1],'ambiguous')
-            self.assertEqual(self.reasons(),[])
-            return 2
-        self.assertEqual(self.run_download(batch),1)
-        self.assertEqual(self.reasons(),['missing','ambiguous'])
-        self.assertEqual(self.receipts(),[(1,self.now+300,'missing'),(1,self.now+300,'ambiguous')])
+    def test_only_one_reserved_failure_logged_after_commit(self):
+        def read(db, args, profile, device, ident, stamp, failed, **kwargs):
+            self.assertEqual(ident, self.ids[0])
+            failed(ident, 'missing')
+            self.assertEqual(self.reasons(), [])
+            return 1
+        self.assertEqual(self.run_download(read), 1)
+        self.assertEqual(self.reasons(), ['missing'])
+        self.assertEqual(self.receipts(), [(1, self.now + 300, 'missing')])
         self.assert_private()
 
-    def test_listing_timeout_logs_each_committed_failure_once(self):
-        self.assertEqual(self.run_download(listing_timeout=True),1)
-        self.assertEqual(self.reasons(),['relay_timeout','relay_timeout'])
-        self.assertEqual(self.receipts(),[(1,self.now+300,'relay_timeout')]*2)
-        self.assertIn('stage=relay_or_list',self.out.getvalue())
+    def test_rejected_second_failure_is_not_logged(self):
+        def read(db, args, profile, device, ident, stamp, failed, **kwargs):
+            failed(ident, 'missing')
+            failed(ident, 'missing')
+        with self.assertRaises(ValueError):
+            self.run_download(read)
+        self.assertEqual(self.reasons(), ['missing'])
+        self.assertEqual(self.receipts(), [(1, self.now + 300, 'missing')])
         self.assert_private()
 
-    def test_file_timeout_keeps_prior_failure_and_logs_timeout_once(self):
-        def batch(*args,on_failure,**kwargs):
-            on_failure(self.ids[0],'missing')
-            on_failure(self.ids[1],'download_timeout')
-            raise TimeoutError('PRIVATE-ERROR')
-        self.assertEqual(self.run_download(batch),1)
-        self.assertEqual(self.reasons(),['missing','download_timeout'])
-        self.assertEqual(self.receipts(),[(1,self.now+300,'missing'),(1,self.now+300,'download_timeout')])
-        self.assertIn('stage=file_transfer',self.out.getvalue())
-        self.assert_private()
-
-    def test_unexpected_exception_does_not_hide_prior_committed_failure(self):
-        def batch(*args,on_failure,**kwargs):
-            on_failure(self.ids[0],'missing')
+    def test_unexpected_error_does_not_hide_committed_failure(self):
+        def read(db, args, profile, device, ident, stamp, failed, **kwargs):
+            failed(ident, 'download_timeout')
             raise RuntimeError('PRIVATE-ERROR')
         with self.assertRaises(RuntimeError):
-            self.run_download(batch)
-        self.assertEqual(self.reasons(),['missing'])
-        self.assertEqual(self.receipts(),[(1,self.now+300,'missing'),(0,self.now+300,None)])
+            self.run_download(read)
+        self.assertEqual(self.reasons(), ['download_timeout'])
         self.assert_private()
 
-    def test_rejected_failure_is_not_logged_as_committed(self):
-        def batch(*args,on_failure,**kwargs):
-            on_failure(self.ids[0],'missing')
-            on_failure(self.ids[0],'missing')
-        with self.assertRaises(ValueError):
-            self.run_download(batch)
-        self.assertEqual(self.reasons(),['missing'])
-        self.assertEqual(self.receipts(),[(1,self.now+300,'missing'),(0,self.now+300,None)])
-        self.assert_private()
-
-    def test_successful_batch_does_not_log_retry(self):
-        def batch(*args,**kwargs):
-            return 0
-        self.assertEqual(self.run_download(batch),0)
-        self.assertEqual(self.reasons(),[])
-        self.assertEqual(self.receipts(),[(0,self.now+300,None)]*2)
+    def test_successful_read_does_not_log_retry(self):
+        self.assertEqual(self.run_download(lambda *a, **k: 0), 0)
+        self.assertEqual(self.reasons(), [])
         self.assert_private()

@@ -92,7 +92,7 @@ echo "=== Installed package smoke test outside checkout ==="
 (
     cd "$WORK/empty"
     "$PY" -I - <<'PYTHON'
-from importlib import import_module, metadata
+from importlib import import_module, metadata, util
 from pathlib import Path
 import pkgutil
 import sys
@@ -106,7 +106,14 @@ if _default_secret_path() is not None:
     raise SystemExit('Installed runtime must not search an implicit .env')
 if metadata.version('ucon-trailcam-smtp') != '0.0.0.dev0':
     raise SystemExit('Unexpected installed project version')
-modules = list(pkgutil.iter_modules(package.__path__, package.__name__ + '.'))
+assert util.find_spec('p4p_camera_sdk') is None
+try:
+    metadata.distribution('p4p-camera-sdk')
+except metadata.PackageNotFoundError:
+    print('SDK_ABSENT=OK')
+else:
+    raise SystemExit('Retired SDK distribution found')
+modules = list(pkgutil.walk_packages(package.__path__, package.__name__ + '.'))
 for module in modules:
     import_module(module.name)
 print(f'Installed package imports OK: {len(modules)} modules')

@@ -113,7 +113,7 @@ async def _exercise(root: Path, values: dict, selected: Target, zone: str, mode:
             raise ValueError
         reader = refuse if mode == 'automatic' else partial(read_native, profile, device,
                                                             meter=meter, directory=directory)
-        if await export_history(db, uid, local, remote, root / 'exports', 1, None,
+        if await export_history(db, uid, local, remote, root / 'exports', 1,
                                 native_read=reader, emit=lambda _: None):
             raise ValueError
         manifest, = (root / 'exports').glob('*/manifest.jsonl')
@@ -169,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         values = read_secret_values({}, path=args.secrets_file)
         _p4p.field(values['DL04_UID'], 20)
         if (not values['UCON_ACCOUNT'].strip() or not values['UCON_PASSWORD']
-                or version('p4p-camera-sdk') != '0.1.16'):
+                or version('kcp') != '0.1.6'):
             raise ValueError
         chosen = target(read_run(args.field_run), args.sd_copy, ZoneInfo(args.zone), False, sample=args.sample)
         if any(abs(other - chosen.capture) <= 4 for other in chosen.others):

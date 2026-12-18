@@ -141,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
         _p4p.field(values['DL04_UID'], 20)
         ZoneInfo(args.zone)
         if (not values['UCON_ACCOUNT'].strip() or not values['UCON_PASSWORD']
-                or version('p4p-camera-sdk') != '0.1.16'):
+                or version('kcp') != '0.1.6'):
             raise ValueError
         print(json.dumps({'preflight': 'ok', 'network': False, 'cycles': _CYCLES, 'interval': _INTERVAL,
                               'download_one': args.download_one, 'smtp': False}))

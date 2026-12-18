@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+### Migration required
+
+- The internal DL04 reader now handles automatic and historical originals without `p4p-camera-sdk`. Ucon/UBIA and KCP 0.1.6 remain required. [Set the native reader and camera time zone](docs/CONFIGURATION.md#dl04-reader-selection) before upgrading. Enabled profiles with an explicit or implicit SDK selection stop before network use. [Software rollback](deploy/README.md#dl04-migration) preserves current delivery evidence.
+- The inventory and original probes now make one native read. See the [tool guide](tools/README.md) for historical comparison commands and offline recording review.
+- Added [SDK-free regression and installation checks](docs/development/TEST_EVIDENCE.md#sdk-removal) after [step 9 acceptance](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#step-9-acceptance) on the previous build.
+
 ### Added
 
-- [Per-camera DL04 reader selection](docs/CONFIGURATION.md#dl04-reader-selection) for automatic downloads and historical exports. Existing profiles keep the SDK. The native reader verifies one original per binding and uses the same durable download and mail records. [Limits and rollback](docs/SERVICE.md#dl04-downloads-and-rollback)
+- [Per-camera DL04 reader configuration](docs/CONFIGURATION.md#dl04-reader-selection) for automatic downloads and historical exports. The native reader verifies one original per binding and uses the same durable download and mail records. [Limits and rollback](docs/SERVICE.md#dl04-downloads-and-rollback)
 - An [isolated service check](docs/development/DL04_SERVICE.md) for either indexed motion sample, a [recorded three-cycle worker trial](docs/development/DL04_SERVICE.md#three-cycle-worker-trial) without SMTP, and [offline KCP feedback analysis](docs/development/DL04_MEASUREMENTS.md#compare-host-feedback).
 - [Automatic private PCAP recording and comparable measurements](docs/development/DL04_MEASUREMENTS.md) for all six live DL04 checkout probes. Test runs require Linux, `pasta` and a separate test dependency. The installed worker starts no recorder.
 - A [DL04 motion-original comparison](docs/development/DL04_ORIGINAL.md) for private testing. The [hardware run](docs/development/TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) verified one PIR original against the independent card copy and the SDK download in a separate session. The wide list narrowed eight other index differences to the status byte.
@@ -13,7 +19,7 @@
 - A [guided DL04 field check](docs/development/DL04_READ_SESSION.md) with an offline rehearsal, broad motion windows and one Ucon login. The optional phone comparison starts after scripted account access ends. Private offline checks cover SD photos, logs, small databases and PCAPdroid timing. [Verification](docs/development/TEST_EVIDENCE.md#guided-dl04-field-checks-2026-12-13)
 - An [opt-in DL04 readiness probe](docs/development/DL04_READ_SESSION.md) for private testing with an SDK-independent relay reader. The [field comparison](docs/development/TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads, camera disconnects and reconnect after idle. Follow-up changes correct logout routing, distinguish two reply layouts and reconcile split SD timestamps, duplicate indexes and preview roles. Relay resource release remains unconfirmed.
 - [Ucon account discovery](docs/INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) in the internal camera package, with account-specific authorization, explicit UID selection and [offline request comparisons](docs/development/TEST_EVIDENCE.md#ucon-account-discovery-2026-12-12).
-- An [internal read-only camera interface](docs/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) with [offline tests](docs/development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) for two simulated readers. The service still requires SDK 0.1.16.
+- An [internal read-only camera interface](docs/INTERNAL_CAMERA_LIBRARY.md#read-only-interface) with [offline tests](docs/development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) for two simulated readers.
 - A namespaced runtime wheel, a development bundle and an installed `ucon-trailcam-smtp` entry point. Existing checkout wrappers keep their CLI roles.
 - Private installation layout, User systemd and system service rendering, verified state and program backups, prepare/apply update, code rollback, managed rotation and both uninstall modes.
 - Configurable SMTP pacing, original retries, telemetry, optional alerts, retention and an explicit historical export and delivery workflow.
@@ -21,7 +27,7 @@
 
 ### Changed
 
-- Both readers [wait for cloud coverage](docs/SERVICE.md#dl04-downloads-and-rollback) before reserving recent originals. New automatic downloads normally need another successful poll before submission. Automatic and historical senders recheck competing photo identities before reserving mail.
+- Automatic downloads [wait for cloud coverage](docs/SERVICE.md#dl04-downloads-and-rollback) before reserving recent originals. New automatic downloads normally need another successful poll before submission. Automatic and historical senders recheck competing photo identities before reserving mail.
 - Photo emails now start with the running version and show readable capture times, camera and image details, attachment MD5, event battery level and the last available signal observation. Set the top-level `timezone` to change the default `Europe/Berlin` in the subject and body. [Photo email configuration](docs/CONFIGURATION.md#photo-email-time-zone)
 - Deployment uses a single owner-selected, unprivileged Linux installation. Current configuration and credential paths are documented separately from checkout paths.
 - Automatic processing and local retention use distinct evidence and age rules. Historical acceptance has its own delivery receipts.
@@ -30,7 +36,7 @@
 ### Fixed
 
 - Synthetic retention fixtures now work under a restrictive or group-writable umask without weakening runtime ownership checks.
-- Retry logging reports persisted allowlisted outcomes after the muted SDK relay exits.
+- Retry logging reports persisted allowlisted outcomes after the read finishes.
 - Grouped SMTP splits messages at the route limit. When the serialized message for an individual original exceeds the limit, the queue preserves the original and can proceed with later events.
 
 ### Removed
@@ -45,7 +51,7 @@
 ### Documentation
 
 - Established phases A–G in the release roadmap and consolidated the configuration, service and deployment references in the approved Phase B documentation. Archived the prior decisions and verification scope.
-- Documented the [ten-step plan for an internal camera library](docs/INTERNAL_CAMERA_LIBRARY.md) for private DL04 use. The service still requires SDK 0.1.16.
+- Documented the [ten-step plan for an internal camera library](docs/INTERNAL_CAMERA_LIBRARY.md) for private DL04 use.
 
 ### Tests
 

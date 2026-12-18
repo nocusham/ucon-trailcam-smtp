@@ -95,6 +95,9 @@ interval_seconds = 30
 [[cameras]]
 name = "dl04"
 uid = "synthetic-dl04"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
 [cameras.smtp]
 host = "smtp.example.invalid"
 security = "tls"

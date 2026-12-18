@@ -1,6 +1,6 @@
 # DL04 delivery trial tools
 
-**Step 9 remains open.** The [acceptance plan](DL04_STEP_9.md) defines the limits and the owner's decisions. These checkout tools have been exercised with simulated traffic. No live phase is authorized by this document.
+**[Step 9 was accepted](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#step-9-acceptance) for `b38f3aff167e`.** The [historical plan](DL04_STEP_9.md) records the limits. The [step 10 checks](TEST_EVIDENCE.md#sdk-removal) use simulated traffic. Any further live phase requires new authorization.
 
 ## Run the offline checks
 
@@ -60,7 +60,7 @@ The controller refuses host UID 0. Inside the recorded trial, pasta can give the
 4. After the baseline, wait for the movement cue. Make one movement within the following minute. A camera timestamp may differ by up to two seconds at either edge of that minute. Record actual movement and any additional wake photo independently. A cue proves only the planned opportunity. A missing event cannot authorize another movement. The next cue requires all prior images to have committed receipts.
 5. For the zero-attempt restart, `--restart-from` must select the exact completed endurance directory. Review the previous recording, inbox and process exit first. The tool checks the original private configuration, account, media, receipts and pacing, then consumes a one-use marker. The fresh recording covers the same worker's normal selection decisions. Any unexpected identity or attempted read or submission fails the trial. A failed or interrupted run has no automatic retry.
 
-[The trial controller](../../tools/dl04_endurance.py) calls the real service. [The callback guards](../../tools/dl04_trial_guard.py) apply only inside that isolated child. They withhold both mail paths after a poll or read failure, check reservations and attachments before SMTP and enforce one resolved address per connection attempt. The service keeps its normal SDK default, retry policy and shared pacing. The generated native profile disables retention. The trial runs independent telemetry pruning in preview mode. No test code enters the installed wheel.
+[The trial controller](../../tools/dl04_endurance.py) calls the real service. [The callback guards](../../tools/dl04_trial_guard.py) apply only inside that isolated child. They withhold both mail paths after a poll or read failure, check reservations and attachments before SMTP and enforce one resolved address per connection attempt. The service uses the same native reader, retry policy and shared pacing as the worker. The generated native profile disables retention. The trial runs independent telemetry pruning in preview mode. No test code enters the installed wheel.
 
 Leave 45 seconds and 256 KiB for in-flight work and cleanup before each worker limit. The hard timer can leave a partial recording. An operator delay consumes the time budget. Capture thresholds measure the host file, including headers. Traffic in flight can cross them. Preserve every partial directory and determine process status before any action after an interruption.
 

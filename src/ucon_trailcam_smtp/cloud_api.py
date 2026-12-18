@@ -2,9 +2,9 @@
 from uuid import uuid4
 
 import httpx
-from ucon_trailcam_smtp.sdk_credentials import HOST, USER_AGENT, encode_password
+from ucon_trailcam_smtp.camera import ucon_protocol as protocol
 from ucon_trailcam_smtp.safe_diagnostics import error_kind
-from ucon_trailcam_smtp.camera_selection import SelectionError, select_device, relay_credentials
+from ucon_trailcam_smtp.camera_selection import SelectionError, select_device
 
 
 class ApiError(Exception):
@@ -18,7 +18,7 @@ class ApiError(Exception):
 
 async def post_json(client, path, headers, body, stage):
     try:
-        response = await client.post(HOST + path, headers=headers, json=body)
+        response = await client.post(protocol.ORIGIN + path, headers=headers, json=body)
     except httpx.HTTPError as exc:
         raise ApiError(f'{stage}: transport failure ({error_kind(exc)})', stage=stage,
                        diagnostic_kind=error_kind(exc)) from None
@@ -30,7 +30,7 @@ async def post_json(client, path, headers, body, stage):
         raise ApiError(f'{stage}: invalid JSON', stage=stage, diagnostic_kind='invalid_json') from None
     if not isinstance(payload, dict):
         raise ApiError(f'{stage}: unexpected response shape', stage=stage, diagnostic_kind='invalid_schema')
-    if payload.get('code') != 0:
+    if type(payload.get('code')) is not int or payload['code'] != 0:
         code = payload.get('code')
         code = code if type(code) is int else 'unavailable'
         raise ApiError(f'{stage}: API code {code}', stage=stage, api_code=code if type(code) is int else None,
@@ -42,29 +42,18 @@ async def post_json(client, path, headers, body, stage):
 
 
 async def discover_devices(client, account, password):
-    # Match the pinned SDK's Ucon login, host and account discovery.
     app_uuid = str(uuid4())
-    headers = {
-        'Content-Type': 'application/json; charset=utf-8',
-        'User-Agent': USER_AGENT,
-        'X-Ubiaapi-Callcontext': f'source=app&app=ucon&ver=2.0.10&uuid={app_uuid}&lang=en',
-    }
-    login = await post_json(client, '/api/v3/login', headers, {
-        'account': account, 'password': encode_password(password),
-        'app': 'ucon', 'app_version': '2.0.10', 'device_type': 1,
-        'lang': 'en', 'brand': 'Linux',
-    }, 'login')
+    login = await post_json(client, protocol.LOGIN, protocol.headers(app_uuid),
+                            protocol.login_body(account, protocol.encode_password(password)), 'login')
     token = login.get('Token') or login.get('token')
     if not isinstance(token, str) or not token:
         raise ApiError('login: missing token', stage='login', diagnostic_kind='invalid_schema')
-    headers = {**headers, 'X-Ubia-Auth-Usertoken': token,
-               'X-Ubiaapi-Callcontext': (
-                   f"source=app&app=ucon&ver=2.0.10&uuid={login.get('uuid', app_uuid)}&lang=en")}
+    headers = protocol.headers(login.get('uuid', app_uuid), token)
     return headers, await list_devices(client, headers)
 
 
 async def list_devices(client, headers):
-    return (await post_json(client, '/api/v2/user/device_list', headers, {},
+    return (await post_json(client, protocol.DEVICES, headers, {},
                             'device discovery')).get('infos')
 
 
@@ -77,16 +66,8 @@ async def authenticate(client, account, password, index, *, camera_uid=None):
     return headers, device['device_uid']
 
 
-async def get_device_by_uid(account, password, uid):
-    """Use one authenticated device-list response for UID and relay password."""
-    from ucon_trailcam_smtp.sdk_credentials import DeviceCredentials
-    async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
-        _, devices = await discover_devices(client, account, password)
-    return DeviceCredentials(*relay_credentials(select_device(devices, uid=uid)))
-
-
 async def list_cloud_events(client, headers, uid, begin, end):
-    result = await post_json(client, '/api/user/qry/cloudvideo/list/v2', headers,
+    result = await post_json(client, protocol.EVENTS, headers,
                              {'device_uids': [uid], 'begin': begin, 'end': end},
                              'cloud event list')
     items = result.get('items')

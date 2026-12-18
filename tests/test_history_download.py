@@ -5,12 +5,13 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
 
 from PIL import Image
 
+from ucon_trailcam_smtp.camera import CameraError, Original, Reason, Recording, Stage
+from ucon_trailcam_smtp.camera.dl04 import match_photo
 from ucon_trailcam_smtp.history_download import export_history
 
 
@@ -50,21 +51,24 @@ class HistoryDownloadTests(unittest.TestCase):
     def cloud(self,ident,stamp):
         self.remote[ident]=(stamp,self.raw(ident,stamp))
 
-    def sd(self,*stamps):
-        self.events=[SimpleNamespace(start_time=t,event_type=4,length=65535) for t in stamps]
+    def sd(self, *stamps):
+        self.events = [Recording(t, 65535, 4, 4, 1) for t in stamps]
 
-    @contextmanager
-    def relay(self,begin,end):
-        self.calls.append((begin,end))
-        def fetch(event,dest):
-            Image.new('RGB',(12,8)).save(dest,'JPEG')
-            return dest
-        yield self.events,fetch
+    async def relay(self, stamp, others, claimed):
+        self.calls.append((stamp, others, claimed))
+        record = match_photo(stamp - 2, stamp + 3, tuple(self.events), stamp, others)
+        if record.start_time in claimed:
+            raise CameraError(Stage.MATCH, Reason.AMBIGUOUS)
+        buf = BytesIO()
+        Image.new('RGB', (12, 8)).save(buf, 'JPEG')
+        data = buf.getvalue()
+        return Original(record, 'original.jpg', data, hashlib.md5(data).hexdigest(),
+                        hashlib.sha256(data).hexdigest(), 12, 8)
 
     def run_export(self,limit=3):
         before=self.db.serialize()
         code=asyncio.run(export_history(self.db,'a',self.local,self.remote,self.root/'exports',
-                            limit,self.relay,emit=lambda _:None))
+                            limit,native_read=self.relay,emit=lambda _:None))
         self.assertEqual(self.db.serialize(),before)
         folder=next((self.root/'exports').iterdir())
         records=[json.loads(line) for line in (folder/'manifest.jsonl').read_text().splitlines()]
@@ -82,11 +86,17 @@ class HistoryDownloadTests(unittest.TestCase):
         self.add('a',100,'expired')
         self.cloud('b',200)
         self.sd(100,200)
-        code,root,records=self.run_export(limit=1)
+        code,root,records=self.run_export(limit=2)
         self.assertEqual(code,0)
         self.assertEqual(len(self.calls),2)
         self.assertEqual([r['prior_state'] for r in records],['expired','unknown_history'])
         self.assertTrue(all((root/r['file']).exists() for r in records))
+
+    def test_whole_export_limit_checked_before_first_wake(self):
+        self.cloud('a',100)
+        self.cloud('b',200)
+        code,_,records = self.run_export(limit=1)
+        self.assertEqual((code, records, self.calls), (1, [], []))
 
     def test_cleaned_original_downloaded_again(self):
         path=self.add('a',100,'sent',original=True)
@@ -121,5 +131,7 @@ class HistoryDownloadTests(unittest.TestCase):
         self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
                         ('a','other',100,'/unused','digest',1,1,1))
         self.sd(100)
-        code,_,records=self.run_export()
-        self.assertEqual((code,records),(1,[]))
+        with self.assertRaises(CameraError) as caught:
+            self.run_export()
+        self.assertEqual(caught.exception.reason, Reason.AMBIGUOUS)
+        self.assertEqual(self.calls, [(100, [], {100})])

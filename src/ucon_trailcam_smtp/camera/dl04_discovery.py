@@ -13,7 +13,7 @@ from .dl04_metrics import UDP, Meter
 
 # SHA-256 of each public bootstrap A record (four network-order bytes), m1 through m6.
 # Source: mahumadad/ubox-p4p at 6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8,
-# docs/ENDPOINTS.md section 6.1. The reference test checks the SDK independently.
+# docs/ENDPOINTS.md section 6.1. Synthetic vector tests cover the reviewed set.
 # Pins constrain DNS changes. They cannot authenticate the contents of UDP packets.
 _MASTER_PINS = (
     '040fc1cb9e9920c293847d8847dd8df20e4f9ca75fed46b4152d15be47967a0c',

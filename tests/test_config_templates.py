@@ -28,6 +28,7 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(profile.security, 'starttls')
         self.assertEqual(profile.mode, 'single')
         self.assertEqual(profile.download_batch_limit, 3)
+        self.assertEqual((profile.reader, profile.camera_timezone), ('native', 'Europe/Berlin'))
         self.assertEqual(profile.timezone, 'Europe/Berlin')
         with path.open('rb') as source:
             raw = tomllib.load(source)
@@ -50,16 +51,16 @@ class ConfigTemplateTests(unittest.TestCase):
                                     ('timezone = "America/New_York"\n', 'America/New_York'),
                                     ('timezone = "UTC"\n', 'UTC')):
                 with self.subTest(entry=entry):
-                    path.write_text(template.replace(setting, entry), encoding='utf-8')
+                    path.write_text(template.replace(setting, entry, 1), encoding='utf-8')
                     self.assertEqual(load_profiles(path)[0].timezone, expected)
             for value in ('""', '"Unknown/Zone"', '"../UTC"', '0', 'true'):
                 with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'valid IANA name'):
-                    path.write_text(template.replace(setting, f'timezone = {value}\n'), encoding='utf-8')
+                    path.write_text(template.replace(setting, f'timezone = {value}\n', 1), encoding='utf-8')
                     load_profiles(path)
 
     def test_shared_profile_parser_validates_logging_and_unknown_sections(self):
         entry = ('[[cameras]]\nname = "one"\nuid = "fixture"\n'
-                 '[cameras.smtp]\nhost = "smtp.example.invalid"\n'
+                 '[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n[cameras.smtp]\nhost = "smtp.example.invalid"\n'
                  'from = "sender@example.invalid"\nto = "recipient@example.invalid"\n')
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'config.toml'
@@ -83,7 +84,7 @@ class ConfigTemplateTests(unittest.TestCase):
     def test_global_and_per_camera_download_limits(self):
         entry = (
             '[[cameras]]\nname = "one"\nuid = "fixture1"\n'
-            '[cameras.smtp]\nhost = "smtp.example.invalid"\n'
+            '[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n[cameras.smtp]\nhost = "smtp.example.invalid"\n'
             'from = "sender@example.invalid"\nto = "recipient@example.invalid"\n'
         )
         second = entry.replace('"one"', '"two"').replace('"fixture1"', '"fixture2"')
@@ -91,15 +92,15 @@ class ConfigTemplateTests(unittest.TestCase):
             path = Path(tmp) / 'config.toml'
             path.write_text(entry + second)
             self.assertEqual([p.download_batch_limit for p in load_profiles(path)], [3, 3])
-            path.write_text('[download]\nbatch_limit = 12\n' + entry + second +
-                            '[cameras.download]\nbatch_limit = 100\n')
+            path.write_text('[download]\nbatch_limit = 12\n' + entry +
+                            second.replace('[cameras.download]', '[cameras.download]\nbatch_limit = 100'))
             profiles = load_profiles(path)
             self.assertEqual([p.download_batch_limit for p in profiles], [12, 100])
             self.assertEqual([p.limit for p in profiles], [3, 3])
             for suffix in ('[cameras.download]\nbatch_limit = 101\n',
                            '[cameras.download]\nbatch_limit = true\n',
                            '[cameras.download]\nunknown = 2\n'):
-                path.write_text(entry + suffix)
+                path.write_text(entry.replace('[cameras.download]\n', suffix))
                 with self.subTest(suffix=suffix), self.assertRaises(ValueError):
                     load_profiles(path)
 

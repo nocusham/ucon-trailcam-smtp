@@ -1,5 +1,7 @@
 """Run the DL04 short test with stubs in a fresh disposable installation."""
+import datetime as dt
 import hashlib
+import json
 import os
 import shutil
 import smtplib
@@ -11,7 +13,7 @@ import sys
 import time
 import unittest
 import zipfile
-from contextlib import closing, nullcontext
+from contextlib import closing
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -24,6 +26,7 @@ CLOCK = FIXTURE / 'clock'
 ORIGINAL = FIXTURE / 'original.jpg'
 OUTBOX = FIXTURE / 'message.eml'
 CONNECTIONS = FIXTURE / 'smtp-connections'
+READS = FIXTURE / 'native-reads'
 SECRET = INSTALL / 'config/.env'
 CONFIG = INSTALL / 'config/config.toml'
 QUEUE = INSTALL / 'data/events.sqlite3'
@@ -36,6 +39,9 @@ enabled = false
 [[cameras]]
 name = "dl04"
 uid = "synthetic-dl04"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
 [cameras.smtp]
 host = "test.example.invalid"
 port = 465
@@ -58,7 +64,8 @@ def install_offline_hook():
 
     socket.socket.connect = socket.socket.connect_ex = socket.create_connection = socket.getaddrinfo = blocked
     socket.socket.sendto = blocked
-    from ucon_trailcam_smtp import cloud_api, h4_download, h4_events, sdk_relay
+    from ucon_trailcam_smtp import cloud_api, native_download
+    from ucon_trailcam_smtp.camera import Recording, SDPage, Transfer
 
     time.time = lambda: int(CLOCK.read_text())
     time.time_ns = lambda: time.time() * 1_000_000_000
@@ -72,25 +79,35 @@ def install_offline_hook():
         return {'items': [dict(uid=uid, itemid='photo', type=1, et_utc=CAPTURED)]
                 if begin <= CAPTURED <= end else []}
 
-    class Relay:
-        def __init__(self, uid, password):
+    async def directory(uid, report, *, meter):
+        assert uid == UID
+        return ('192.0.2.1',)
+
+    class Reader:
+        def __init__(self, uid, password, *, relay, alternatives, listing, camera_zone):
             assert (uid, password) == (UID, 'synthetic-relay')
-            self.stage_notes = []
+            assert listing and camera_zone.key == 'UTC'
+            assert relay == '192.0.2.1' and not alternatives
+            self.evidence = SimpleNamespace(local_closed=False)
 
-        def __enter__(self):
-            return self
+        def open(self):
+            with READS.open('a') as stream:
+                stream.write('open\n')
+            return UID
 
-        def __exit__(self, *_args):
+        def pages(self, begin, end):
+            assert (begin, end) == (CAPTURED - 2, CAPTURED + 3)
+            yield SDPage(1, (Recording(CAPTURED, 65535, 4, 4, 1),))
+
+        def original(self, recording):
+            assert recording.start_time == CAPTURED
+            data = ORIGINAL.read_bytes()
+            name = dt.datetime.fromtimestamp(CAPTURED, dt.UTC).strftime('%Y%m%d_%H%M%S_000_65535_PH.jpg')
+            return Transfer(recording, 3, name, len(data), hashlib.md5(data).digest(), (data,))
+
+        def close(self):
+            self.evidence.local_closed = True
             return False
-
-    def list_sd(_session, begin, end, *, flow):
-        assert flow == 'app' and begin <= CAPTURED <= end
-        return [SimpleNamespace(start_time=CAPTURED, event_type=4, length=65535)]
-
-    def download(_session, event, _channel, path, *, preserve_filename, require_native_filename):
-        assert event.start_time == CAPTURED and preserve_filename and require_native_filename
-        shutil.copyfile(ORIGINAL, path)
-        return path
 
     class SMTP:
         def __init__(self, host, port, *, timeout, context):
@@ -118,8 +135,7 @@ def install_offline_hook():
             return False
 
     cloud_api.discover_devices, cloud_api.list_cloud_events = discover, events
-    sdk_relay.DiagnosticRelay, sdk_relay.relay_compat = Relay, nullcontext
-    h4_events.list_events_staged, h4_download.download_photo = list_sd, download
+    native_download.discover_relays, native_download.DL04Reader = directory, Reader
     smtplib.SMTP_SSL = SMTP
 
 
@@ -144,10 +160,22 @@ def delivery_evidence():
 
 class InstalledSmokeTest(unittest.TestCase):
     def worker(self, stamp, *options):
+        self.command(stamp, '--output-dir', str(INSTALL / 'media'), '--cycles', '1', '--interval', '30', *options)
+
+    def history(self, stamp, expected_source):
+        day = dt.datetime.fromtimestamp(CAPTURED, dt.UTC).date().isoformat()
+        parent = FIXTURE / expected_source
+        self.command(stamp, 'history', '--camera', 'dl04', '--tz', 'UTC', '--from', day, '--to', day,
+                     '--download', '--output-dir', str(parent))
+        manifest, = parent.glob('history-*/manifest.jsonl')
+        row = json.loads(manifest.read_text())
+        self.assertEqual(row['source'], expected_source)
+        self.assertEqual((manifest.parent / row['file']).read_bytes(), ORIGINAL.read_bytes())
+
+    def command(self, stamp, *options):
         CLOCK.write_text(str(stamp))
         result = subprocess.run(
-            [str(WORKER), '--config', str(CONFIG), '--queue-db', str(QUEUE),
-             '--output-dir', str(INSTALL / 'media'), '--cycles', '1', '--interval', '30', *options],
+            [str(WORKER), *options, '--config', str(CONFIG), '--queue-db', str(QUEUE)],
             cwd=INSTALL, env={'PATH': os.defpath, 'LANG': 'C.UTF-8', 'UCON_SECRETS_FILE': str(SECRET)},
             text=True, capture_output=True, timeout=30,
         )
@@ -164,7 +192,9 @@ class InstalledSmokeTest(unittest.TestCase):
 
         self.worker(BASE)
         self.assertEqual(read_queue('SELECT et_utc FROM events'), [])
-        self.worker(CAPTURED + 10, '--download', '--batch-limit', '1')
+        self.history(CAPTURED + 5, 'sd')
+        self.assertEqual(read_queue('SELECT et_utc FROM events'), [])
+        self.worker(CAPTURED + 10, '--download', '--batch-limit', '1', '--send')
         self.assertEqual(originals(), [(CAPTURED, 'downloaded', digest)])
         self.assertFalse(CONNECTIONS.exists())
 
@@ -176,7 +206,9 @@ class InstalledSmokeTest(unittest.TestCase):
         sent = delivery_evidence()
         self.assertEqual(sent, [(str(message['Message-ID']), CAPTURED + 20, (CAPTURED + 20) * 1_000_000_000)])
 
-        self.worker(CAPTURED + 60, '--send')
+        self.history(CAPTURED + 30, 'local')
+        self.worker(CAPTURED + 60, '--download', '--send')
+        self.assertEqual(READS.read_text().splitlines(), ['open', 'open'])
         self.assertEqual(originals(), [(CAPTURED, 'sent', digest)])
         self.assertEqual(delivery_evidence(), sent)
         self.assertEqual(CONNECTIONS.read_text().splitlines(), ['connected'])

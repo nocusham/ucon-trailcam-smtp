@@ -1,5 +1,7 @@
 # Compare one DL04 motion original
 
+> **Historical paired procedure.** These SDK comparisons and their commands belong to the [earlier checkout](https://github.com/nocusham/ucon-trailcam-smtp/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc). The [current tools](../../tools/README.md) perform one native read and retain offline analysis of existing pairs. This record grants no authorization for another live test.
+
 [Step 6 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) compares the same existing still through the independent reader and the installed service's SDK download function. Both results must match the HD file in the private card copy. [Offline tests](TEST_EVIDENCE.md#dl04-motion-original-offline-2026-12-13) passed. The [paired hardware run](TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) verified one motion-triggered original.
 
 Use the same authorized DL04, installed card, [completed field run](DL04_READ_SESSION.md) and unchanged private copy used for the [SD-list comparison](DL04_SD_INVENTORY.md). No new PIR walk, phone session, card removal or manual timestamp is needed. The stored timeline omits the camera UID. The operator must confirm the camera and card before the live run.

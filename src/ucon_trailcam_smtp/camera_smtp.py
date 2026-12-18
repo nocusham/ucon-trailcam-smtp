@@ -19,7 +19,7 @@ from ucon_trailcam_smtp.queue_smtp import (
     ready_rows,
     validate_destination,
 )
-from ucon_trailcam_smtp.safe_diagnostics import error_fields
+from ucon_trailcam_smtp.safe_diagnostics import DownloadMigrationError, error_fields
 from ucon_trailcam_smtp.service_download import DEFAULT_BATCH_LIMIT, parse_batch_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval, validate_interval
 from ucon_trailcam_smtp.smtp_retry import retry_due
@@ -50,7 +50,7 @@ class Camera:
     download_batch_limit: int = DEFAULT_BATCH_LIMIT
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES
     timezone: str = DEFAULT_TIMEZONE
-    reader: str = "sdk"
+    reader: str | None = None
     camera_timezone: str | None = None
 
     def route(self):
@@ -73,24 +73,29 @@ def mailbox(value):
     return value
 
 
-def camera_download(raw, default_limit):
-    """Only a specific camera may opt into the DL04 reader."""
+def camera_download(raw, default_limit, *, active):
+    """An omitted reader used to select the SDK, even with a camera clock zone."""
     if not isinstance(raw, dict) or set(raw) - {'reader', 'camera_timezone', 'batch_limit'}:
         raise ValueError('Invalid camera download configuration')
     options = raw.copy()
-    reader = options.pop('reader', 'sdk')
-    if reader not in ('sdk', 'native'):
-        raise ValueError('Camera download reader must be sdk or native')
+    reader = options.pop('reader', None)
     zone = options.pop('camera_timezone', None)
+    # Legacy profiles can remain disabled or be inspected by the offline resolver.
+    if reader != 'native' and (active or reader not in (None, 'sdk')):
+        raise DownloadMigrationError
     if zone is not None or reader == 'native':
+        # Some system zone databases also expose the host clock and alternate trees.
+        if (not isinstance(zone, str) or zone in ('localtime', 'posixrules')
+                or zone.startswith(('posix/', 'right/'))):
+            raise DownloadMigrationError
         try:
             ZoneInfo(zone)
         except (TypeError, ValueError, ZoneInfoNotFoundError):
-            raise ValueError('Set camera_timezone to the IANA zone used by the camera clock') from None
+            raise DownloadMigrationError from None
     return parse_batch_limit(options, default_limit), reader, zone
 
 
-def load_profiles(path):
+def load_profiles(path, *, offline=False):
     with Path(path).open('rb') as source:
         data = tomllib.load(source)
     if set(data) - {'timezone', 'cameras', 'alerts', 'download_retry', 'retention', 'download',
@@ -118,7 +123,6 @@ def load_profiles(path):
     for entry in data['cameras']:
         if not isinstance(entry, dict) or set(entry) - {'name', 'uid', 'enabled', 'smtp', 'inactivity_warning', 'inactivity_days', 'download'}:
             raise DeliveryError('Unknown camera option')
-        download_limit, reader, camera_zone = camera_download(entry.get('download', {}), default_download)
         name, uid = string(entry, 'name'), string(entry, 'uid')
         enabled = entry.get('enabled', True)
         inactivity_warning = entry.get('inactivity_warning', False)
@@ -127,6 +131,8 @@ def load_profiles(path):
             raise DeliveryError('Invalid camera inactivity options')
         if type(enabled) is not bool or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
             raise DeliveryError('Invalid camera name or enabled flag')
+        download_limit, reader, camera_zone = camera_download(
+            entry.get('download', {}), default_download, active=enabled and not offline)
         if name in names or uid in uids:
             raise DeliveryError('Duplicate camera name or UID')
         names.add(name)
@@ -272,7 +278,7 @@ def main():
     if args.preview_sent and args.send:
         parser.error('--preview-sent cannot be combined with --send')
     try:
-        profiles = load_profiles(args.config)
+        profiles = load_profiles(args.config, offline=not args.send)
         with args.config.open('rb') as source:
             interval = parse_interval(tomllib.load(source).get('smtp_pacing'))
         if args.smtp_interval is not None:

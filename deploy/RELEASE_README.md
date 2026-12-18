@@ -2,7 +2,9 @@
 
 > **Development use.** The release roadmap records the tested S5.6 candidate and production approval status.
 
-This ZIP packages an experimental Linux application for disposable development use. It contains the project wheel, public config and credential templates, selected offline check helpers, pinned reference versions, the project license and a payload manifest. Dependencies are installed separately. SDK terms and publication approval are open.
+This ZIP packages an experimental Linux application for disposable development use. It contains the project wheel, public config and credential templates, selected offline check helpers, pinned reference versions, the project license and a payload manifest. Dependencies are installed separately. The internal DL04 reader needs no camera SDK. Dependency review and publication approval remain open.
+
+Before upgrading, confirm `reader = "native"` and the actual `camera_timezone` in each enabled `[cameras.download]` table. The previous implicit reader and explicit SDK profiles require manual migration. Follow the offline checks in `deploy/README.md` in the matching checkout. Roll back the program with the current database, receipts and media. Rebuilding the previous bundle can require its older dependencies.
 
 Use the trusted source checkout matching the full `source_commit` in `manifest.json`. Verify the ZIP against a digest obtained independently, and verify the manifest with the matching checkout before extraction or installation. The manifest checks file integrity. It does not establish code provenance.
 

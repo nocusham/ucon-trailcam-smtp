@@ -230,7 +230,7 @@ def preflight(args):
     values = read_secret_values({}, path=args.secrets_file)
     _p4p.field(values['DL04_UID'], 20)
     if (not values['UCON_ACCOUNT'].strip() or not values['UCON_PASSWORD']
-            or version('p4p-camera-sdk') != '0.1.16' or version('kcp') != '0.1.6'):
+            or version('kcp') != '0.1.6'):
         raise ValueError
     prior = evidence.prior(args.restart_from, restart=True) if args.restart_from else None
     if prior and (prior['account'] != evidence.digest(values['UCON_ACCOUNT'].strip().encode())

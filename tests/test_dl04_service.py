@@ -28,7 +28,7 @@ from .test_dl04_record import HEADER, entry, frame, pair
 from .test_dl04_relay import ADDRESS, PASSWORD, UID
 from .test_dl04_sd import page
 from .test_dl04_session_probe import PRIVATE
-from .test_sdk_original_reference import OriginalFixture
+from .dl04_fixture import OriginalFixture
 
 
 class ServiceFixture(OriginalFixture):

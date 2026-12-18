@@ -4,10 +4,8 @@ The application supplies Ucon credentials and schedules calls. This provider
 never switches portals, starts a relay or retries a failed request on its own.
 """
 import asyncio
-import hmac
 import re
 import time
-from base64 import urlsafe_b64encode
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from math import ceil
@@ -15,21 +13,11 @@ from uuid import uuid4
 
 import httpx
 
+from . import ucon_protocol as protocol
 from .contracts import CameraError, Device, Reader, Reason, Stage
 
-_ORIGIN = 'https://portal-uni-acc.ubiam.com'
-_LOGIN = '/api/v3/login'
-_DEVICES = '/api/v2/user/device_list'
-_EVENTS = '/api/user/qry/cloudvideo/list/v2'
-_VERSION = '2.0.10'
 _TIMEOUT = 30.0
 type ReaderFactory = Callable[[str, str], Reader]
-
-
-def _encode_password(password: str) -> str:
-    """Ucon wire encoding documented in docs/UBOX_RESEARCH.md. Treat as a secret."""
-    digest = hmac.digest(b'', password.encode('utf-8'), 'sha1')
-    return urlsafe_b64encode(digest).decode('ascii').replace('=', ',')
 
 
 @dataclass(frozen=True, repr=False)
@@ -48,16 +36,10 @@ class PhotoSample:
 
 async def _post(client: httpx.AsyncClient, path: str, uuid: str, body: dict[str, object],
                 token: str | None = None) -> dict[str, object]:
-    headers = {
-        'Content-Type': 'application/json; charset=utf-8',
-        'User-Agent': f'ucon/{_VERSION}',
-        'X-Ubiaapi-Callcontext': f'source=app&app=ucon&ver={_VERSION}&uuid={uuid}&lang=en',
-    }
-    if token is not None:
-        headers['X-Ubia-Auth-Usertoken'] = token
+    headers = protocol.headers(uuid, token)
     client.cookies.clear()
-    response = await client.post(_ORIGIN + path, headers=headers, json=body)
-    if path != _LOGIN and response.status_code in (401, 403):
+    response = await client.post(protocol.ORIGIN + path, headers=headers, json=body)
+    if path != protocol.LOGIN and response.status_code in (401, 403):
         raise CameraError(Stage.ACCOUNT, Reason.EXPIRED)
     if response.status_code != 200:
         raise CameraError(Stage.ACCOUNT, Reason.FAILED)
@@ -67,7 +49,7 @@ async def _post(client: httpx.AsyncClient, path: str, uuid: str, body: dict[str,
         raise CameraError(Stage.ACCOUNT, Reason.INVALID) from None
     if not isinstance(payload, dict) or type(payload.get('code')) is not int:
         raise CameraError(Stage.ACCOUNT, Reason.INVALID)
-    if path == _LOGIN and payload['code'] == 20005:
+    if path == protocol.LOGIN and payload['code'] == 20005:
         raise CameraError(Stage.ACCOUNT, Reason.LOGIN_BLOCKED)
     if payload['code'] != 0:
         raise CameraError(Stage.ACCOUNT, Reason.FAILED)
@@ -107,7 +89,7 @@ class UconAccount:
                 or not isinstance(password, str) or not password):
             raise CameraError(Stage.ACCOUNT, Reason.MISSING)
         self._account = account.strip()
-        self._encoded = _encode_password(password)
+        self._encoded = protocol.encode_password(password)
         self._factory = reader_factory
         self._transport_factory = transport_factory
         self._clock = clock
@@ -129,10 +111,8 @@ class UconAccount:
 
     async def _login(self, client: httpx.AsyncClient) -> _Session:
         local_uuid = str(uuid4())
-        data = await _post(client, _LOGIN, local_uuid, {
-            'app': 'ucon', 'app_version': _VERSION, 'lang': 'en', 'device_type': 1,
-            'brand': 'Linux', 'account': self._account, 'password': self._encoded,
-        })
+        data = await _post(client, protocol.LOGIN, local_uuid,
+                           protocol.login_body(self._account, self._encoded))
         token = data.get('Token', data.get('token'))
         uuid = data.get('uuid', local_uuid)
         if (not isinstance(token, str) or not re.fullmatch(r'[!-~]+', token)
@@ -190,7 +170,7 @@ class UconAccount:
                 elif self.observe:
                     self.observe('reuse')
                 if self.observe:
-                    self.observe('devices' if path == _DEVICES else 'events')
+                    self.observe('devices' if path == protocol.DEVICES else 'events')
                 return await _post(client, path, self._session.uuid, body, self._session.token)
         except (TimeoutError, httpx.TimeoutException):
             raise CameraError(Stage.ACCOUNT, Reason.TIMEOUT) from None
@@ -226,7 +206,7 @@ class UconAccount:
                     or end - begin > 3600):
                 raise CameraError(Stage.ACCOUNT, Reason.INVALID)
             try:
-                data = await self._query(_EVENTS, {'device_uids': [uid], 'begin': begin, 'end': end})
+                data = await self._query(protocol.EVENTS, {'device_uids': [uid], 'begin': begin, 'end': end})
                 items = data.get('items')
                 if not isinstance(items, list):
                     raise CameraError(Stage.ACCOUNT, Reason.INVALID)
@@ -258,7 +238,7 @@ class UconAccount:
             self._passwords.clear()
             self._readings.clear()
             try:
-                devices = self._devices(await self._query(_DEVICES, {}))
+                devices = self._devices(await self._query(protocol.DEVICES, {}))
             except CameraError as error:
                 self._failed(error.reason)
                 raise

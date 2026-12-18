@@ -1,12 +1,12 @@
 # DL04 measurements and automatic capture
 
-[Step 6.1 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) measures the independent reader and the checkout SDK reference. The same test records private packets for later investigation. The installed worker does not start a recorder.
+[Step 6.1 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) compared two readers in the [earlier checkout](https://github.com/nocusham/ucon-trailcam-smtp/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc). Current inventory and original probes record one native read. Existing paired recordings can still be reviewed offline. The installed worker does not start a recorder. Every new network test needs separate authorization.
 
 ## Prepare once on the test VM
 
 1. Use a clean Linux checkout, a dedicated virtual environment and a regular user. Keep the home directory and system temporary directory outside the checkout and worker paths. Use private storage. Allow at least 544 MiB free in the home filesystem before each run, plus room for earlier recordings and temporary files.
 2. Check that the host clock is synchronized and the VM supports unprivileged user and network namespaces and `/dev/net/tun`. On Ubuntu the `passt` package provides [pasta](https://manpages.debian.org/unstable/passt/pasta.1.en.html). Only package installation needs administrative privileges.
-3. Use the Python executable from the chosen [field](DL04_READ_SESSION.md#rehearse-without-equipment), [inventory](DL04_SD_INVENTORY.md#1-prepare-an-isolated-comparison) or [original](DL04_ORIGINAL.md#1-prepare-the-checkout) setup. For the inventory guide set `py="$compare_py"`. Install the extra [DNS resolver](../../tools/requirements-capture.txt) only in this test environment.
+3. Set `py` to the Python executable of the dedicated [field environment](DL04_READ_SESSION.md#rehearse-without-equipment) with the current requirements installed. Install the extra [DNS resolver](../../tools/requirements-capture.txt) only in this test environment.
 
 ```bash
 sudo apt install --no-install-recommends passt
@@ -31,15 +31,15 @@ This tests the actual capture path with a DNS lookup for the account service. It
 
 Choose one command from its guide. The [controller](../../tools/dl04_record.py) starts capture automatically for **every** `--live` invocation of `tools.dl04_session` (including `--directory-only`), `tools.dl04_field`, `tools.dl04_inventory`, `tools.dl04_original`, [`tools.dl04_service`](DL04_SERVICE.md) and [`tools.dl04_worker`](DL04_SERVICE.md#three-cycle-worker-trial). There is no unrecorded fallback. The minimal session probe starts on invocation. The other five commands ask for `START` before signing in.
 
-For the measurement check, follow the [paired original procedure](DL04_ORIGINAL.md#2-check-the-original-offline) with the same completed field run, unchanged card copy, camera and installed card. Use `--page-check` if the wider interval passed preflight. Leave the SIM and APN unchanged. Keep the camera on in photo mode and the scene clear. No motion, card removal, app use or stopwatch is needed.
+For a [single original check](../../tools/README.md), use the same completed field run, unchanged card copy, camera and installed card. Start with the local preflight. Use `--page-check` only if the wider interval passed preflight. Leave the SIM and APN unchanged. Keep the camera on in photo mode and the scene clear. No motion, card removal, app use or stopwatch is needed.
 
 - Pause all workers, timers, jobs and scripts for the **whole account**. Close Ucon and UBox on every device. Keep them closed through the final capture report and process exit. Login can invalidate an app session.
-- The original comparison defaults to the independent reader first. [Step 7](DL04_SERIES.md) also uses `--first sdk`. The second reader follows after local close and 300 seconds of idle time if the first check passes. Each wake may itself create a photo and consume data and battery. There is no third attempt. A failed comparison must never trigger an automatic rerun.
+- A single original check requests one native session. A wake may itself create a photo and consume data and battery. Stop after a failed check. The second session and reader-order flags in the [step 7 procedure](DL04_SERIES.md) are historical.
 - Wait for both the probe result and the final capture report. Keep each directory printed by the tool private. The field journal and the capture have separate paths.
 
 The recorder covers this test process in a fresh IPv4 network namespace. The PCAP contains both directions at its virtual Ethernet interface, including DNS, encrypted HTTPS, directory traffic, wake attempts, live media, transfer and logout. Host SSH and other applications stay outside the namespace. The test resolver sends A queries to the namespace DNS forwarder. The controller removes `SSLKEYLOGFILE` for the child. No TLS keys are needed. Traffic on the physical uplink may differ because pasta forwards the connections.
 
-A separate [phone observation](DL04_READ_SESSION.md#optional-phone-observation) still uses app-filtered PCAPdroid with sign-in outside the recording. The older SDK, service and SMTP commands have no automatic recorder. For any other network test arrange [private capture](../INTERNAL_CAMERA_LIBRARY.md#required-private-captures) of just that test first.
+A separate [phone observation](DL04_READ_SESSION.md#optional-phone-observation) still uses app-filtered PCAPdroid with sign-in outside the recording. The installed service and SMTP commands have no automatic recorder. For any other network test arrange [private capture](../INTERNAL_CAMERA_LIBRARY.md#required-private-captures) of just that test first.
 
 ## Review offline
 
@@ -99,7 +99,7 @@ The `transport` section adds these [offline comparisons](TEST_EVIDENCE.md#kcp-se
 
 ## Read the measurements
 
-Each attempt has its own `measurements.reader`, `number` and monotonic `at_ms` offsets. Missing marks and null values indicate unavailable observations. Subtract offsets from the **same attempt**. The first attempt includes a login. The second normally reuses authorization and refreshes the device list. The idle gap stays separate.
+Each attempt has its own `measurements.reader`, `number` and monotonic `at_ms` offsets. Missing marks and null values indicate unavailable observations. Subtract offsets from the **same attempt**. The first attempt includes a login. In older paired reports the second normally reused authorization and refreshed the device list. The idle gap stays separate.
 
 | Work | What to compare |
 | --- | --- |
@@ -108,7 +108,7 @@ Each attempt has its own `measurements.reader`, `number` and monotonic `at_ms` o
 | Directory | `dns_ms`, `queries_ms`, DNS and query timeouts, rejections and `udp`. Both `first_valid_ms` and `third_agreeing_ms` start with the parallel queries. The latter uses the final winning list. Collection and majority rules stay intact. |
 | Setup and inventory | Compare wake, acknowledgement, binding, first media, settings reply, stop request, list request and `list_validated` including the drain. Binding polls are distinct from new wakes. |
 | Traffic | `relay_udp` counts UDP payload bytes and datagrams on all relay sockets, including keepalives, rejected input and candidate changes. Sum each `by_phase` column to check the total. `before_stop` and `after_stop` count decoded media frames and payload bytes by processing time. |
-| Original | `metadata_request` through `metadata_reply`, `data_request` through `last_block`, then `verified`. Compare blocks, repeats and verified JPEG bytes. SDK `temporary_io_us` times directory creation, file writing, readback and cleanup inside the original read. |
+| Original | `metadata_request` through `metadata_reply`, `data_request` through `last_block`, then `verified`. Compare blocks, repeats and verified JPEG bytes. In historical SDK reports, `temporary_io_us` measures directory creation, file writing, readback and cleanup inside the original read. |
 | Cleanup | Check logout timing and reply shape separately from local closure and the first error. |
 
 Decoded data overlaps network traffic. Never add media or JPEG sizes to UDP totals. DNS, HTTPS and directory traffic stay separate. A single fixed-order pair cannot rank the readers. Compare [carrier, SIM prompts and battery observations](../INTERNAL_CAMERA_LIBRARY.md#sim-and-battery-observations) separately.
@@ -118,5 +118,5 @@ Decoded data overlaps network traffic. Never add media or JPEG sizes to UDP tota
 Each run uses a fresh `~/dl04-packets-*` directory with mode `0700` and files with mode `0600`. The recorder monitors permissions, file identity, growth at response milestones, a 512 MiB size threshold and 32 MiB remaining space. It never rotates away the beginning.
 
 - `traffic.private.pcap` contains raw packets. Relay encoding is reversible. Treat it as sensitive as credentials and photos.
-- `run.private.json` identifies the command and revision. `events.private.jsonl` contains phase clocks and attempts. New original pairs include a private target fingerprint, the planned first reader and the checks against the card and the other reader. `ranges.private.json` maps each event to the inclusive one-based packet range until the next event when clocks agree.
+- `run.private.json` identifies the command and revision. `events.private.jsonl` contains phase clocks and attempts. Historical paired reports may include a private target fingerprint, the planned first reader and the checks against the card and the other reader. `ranges.private.json` maps each event to the inclusive one-based packet range until the next event when clocks agree.
 - `result.private.json`, `startup.private.log` and `capture-summary.json` support local diagnosis. Keep all files outside Git, releases and shared storage. Share only reviewed aggregate values. Never share raw captures, timelines, file names from the card, private paths, identifiers, addresses, logs, images or keys.

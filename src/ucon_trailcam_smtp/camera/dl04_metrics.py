@@ -89,7 +89,7 @@ class Meter:
 
 
 class MeasuredSocket:
-    """Observe successful I/O exactly once, including SDK keepalives and rejected datagrams."""
+    """Observe successful I/O exactly once, including keepalives and rejected datagrams."""
 
     def __init__(self, udp: socket, meter: Meter):
         self.udp = udp

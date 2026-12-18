@@ -36,6 +36,9 @@ class Scenario:
         self.config.write_text(f'''[[cameras]]
 name = "DL04"
 uid = "{UID}"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
 [cameras.smtp]
 host = "smtp.invalid"
 from = "fixture@example.invalid"

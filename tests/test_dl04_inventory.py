@@ -15,11 +15,11 @@ import httpx
 from tools import dl04_inventory as tool
 from tools import dl04_session as probe
 from ucon_trailcam_smtp.camera import Recording
-from ucon_trailcam_smtp.camera import dl04_relay as relay
+from ucon_trailcam_smtp.camera import dl04_relay as relay, dl04_sd as sd
 from ucon_trailcam_smtp.camera.ucon import UconAccount
 
 from .test_dl04_relay import ADDRESS, CONV, PASSWORD, UID, Clock
-from .test_dl04_sd import PIR, WAKE, ListRelay, T, page
+from .test_dl04_sd import PIR, WAKE, ListRelay, T, page, split_list
 from .test_dl04_session_probe import PRIVATE
 
 
@@ -151,7 +151,46 @@ class InventoryFixture:
 
 
 class InventoryToolTests(InventoryFixture, unittest.TestCase):
-    def test_default_preflight_has_no_network_or_sdk_dependency_in_native_mode(self):
+    def test_wide_card_window_exercises_pagination_and_both_real_edges(self):
+        rows = [(T - n, 65535, 4, 1) for n in range(256, -1, -1)] + [(T + 11, 65535, 3, 1)]
+        root = self.card(*rows)
+        options = ['--page-check', '--sd-copy', str(root)]
+        result, = self.invoke(options, expected=0)
+        self.assertEqual(result['card_stills'], 256)
+        self.assertEqual(result['span_seconds'], 266)
+        self.assertFalse(self.requests)
+        self.first.pages = [page(258, *rows[:255]), page(258, *rows[255:])]
+        first, = self.invoke(options + ['--live'])
+        counts = first['inventory']
+        self.assertTrue(counts['card_stills_equal'])
+        self.assertTrue(counts['multiple_pages_required'])
+        self.assertEqual(counts['selected'], 256)
+        self.assertEqual((counts['before_begin'], counts['at_begin'], counts['at_end']), (1, 1, 1))
+        self.assertIn(sd.list_request(T - 255, T + 11), self.first.controls)
+
+    def test_deferred_total_with_stills_other_records_and_an_excluded_edge(self):
+        # Invented seconds and lengths. Keep the two edge stills and vary the other types.
+        rows = [(T - 263 + n, 20 + n if 130 <= n < 138 else 65535, 4, 1) for n in range(264)]
+        rows.append((T + 10, 65535, 3, 1))
+        options = ['--page-check', '--sd-copy', str(self.card(*rows))]
+        before, = self.invoke(options, expected=0)
+        self.assertEqual((before['card_stills'], before['card_records'], before['card_padded']),
+                         (256, 264, 265))
+        self.first.pages = split_list(rows)
+        result, = self.invoke(options + ['--live'])
+        stats = result['attempt']['session']['listing']
+        self.assertEqual((stats['total'], stats['unique'], stats['pages']), (265, 265, 3))
+        self.assertEqual((stats['deferred_pages'], stats['final_rows']), (2, 13))
+        self.assertTrue(stats['zero_based_order'])
+        report = result['inventory']
+        self.assertEqual((report['at_begin'], report['at_end'], report['selected']), (1, 1, 264))
+        self.assertTrue(report['card_stills_equal'])
+        self.assertTrue(report['card_records_equal'])
+        self.assertTrue(report['card_padded_equal'])
+        self.assertEqual((report['card_only'], report['reader_only']), (0, 0))
+        self.assertNotIn('card_differences', report)
+
+    def test_default_preflight_has_no_network(self):
         report, = self.invoke(['--native-only'], expected=0)
         self.assertFalse(report['network'])
         self.assertEqual(report['span_seconds'], 10)

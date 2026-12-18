@@ -13,6 +13,9 @@ CONFIG = """[[cameras]]
 name = "fixture"
 uid = "synthetic"
 enabled = true
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
 [cameras.smtp]
 host = "smtp.example.invalid"
 from = "sender@example.invalid"
@@ -38,6 +41,16 @@ class ConfigCompatibilityTests(unittest.TestCase):
     def test_valid_configuration(self):
         self.assertEqual(check_config(self.config,self.secrets),
                          {'enabled_cameras':1,'alerts_enabled':False})
+
+    def test_old_profile_requires_explicit_migration_without_changing_files(self):
+        for options in ('', 'reader="sdk"', 'camera_timezone="UTC"', 'reader="native"',
+                        'reader="native"\ncamera_timezone="bad/zone"'):
+            raw = CONFIG.replace('reader = "native"\ncamera_timezone = "UTC"', options)
+            self.config.write_text(raw)
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'camera_timezone'):
+                check_config(self.config, self.secrets)
+            self.assertEqual(self.config.read_text(), raw)
+            self.assertEqual(self.secrets.read_text(), SECRETS)
 
     def test_disabled_cameras_refused(self):
         self.config.write_text(CONFIG.replace('enabled = true','enabled = false'))

@@ -1,4 +1,4 @@
-"""Step 5. Compare complete, fixed DL04 inventories without downloading any files."""
+"""Step 5. Check one complete DL04 inventory without downloading any files."""
 import argparse
 import asyncio
 import json
@@ -185,12 +185,6 @@ def attempt_report(name: str, attempt: Attempt) -> dict:
         if not listing['deferred_pages']:
             for key in ('deferred_pages', 'zero_based_order', 'final_rows'):
                 listing.pop(key)
-        elif name == 'sdk':
-            listing['total_adapter'] = True
-    if name == 'sdk' and details['session']:
-        # The SDK owns the KCP loop. Both paths use the same measured UDP socket.
-        for key in ('list_acked', 'settings_acked', 'kcp_datagrams', 'rejected_kcp'):
-            details['session'].pop(key, None)
     return report
 
 
@@ -198,22 +192,21 @@ class InventoryProbe(SessionProbe):
     expected_original: str | None = None
 
     def __init__(self, values: dict[str, str], span: Window):
-        # A supplied reference always constrains delivery. Refresh the directory in both sessions.
+        # A supplied reference always constrains delivery. Refresh the directory for this session.
         super().__init__(values, compare_relays='DL04_RELAY_IPV4' in values)
         self.span = span
-        self.reader_type: type[DL04Reader] = DL04Reader
         self.current: DL04Reader | None = None
 
     def _reader(self, selected: str, password: str) -> DL04Reader:
-        self.current = self.reader_type(selected, password, relay=self._targets[0],
+        self.current = DL04Reader(selected, password, relay=self._targets[0],
                                         alternatives=self._targets[1:], listing=True,
                                         expected_original=self.expected_original,
-                                        diagnostic_keys=self.span.card if self.reader_type is DL04Reader else None)
+                                        diagnostic_keys=self.span.card)
         return self.current
 
-    async def inventory(self, name: str, reader_type: type[DL04Reader]) -> Snapshot | None:
+    async def inventory(self) -> Snapshot | None:
         snapshot = None
-        self.reader_type = reader_type
+        name = 'native'
 
         def read(session: ReadSession) -> None:
             nonlocal snapshot
@@ -235,36 +228,17 @@ class InventoryProbe(SessionProbe):
         return snapshot
 
 
-async def wait_for_reference(idle: int) -> None:
-    print('2. Local socket closed. Keep all other account clients paused.', flush=True)
-    while idle > 0:
-        print(f'Waiting {idle} s before the second session.', flush=True)
-        delay = min(idle, 60)
-        await asyncio.sleep(delay)
-        idle -= delay
-
-
-async def run(probe: InventoryProbe, reference: type[DL04Reader] | None, idle: int) -> int:
-    print('1. Reading the fixed interval with the independent reader.', flush=True)
-    native = await probe.inventory('native', DL04Reader)
+async def run(probe: InventoryProbe) -> int:
+    print('Reading the fixed interval with the DL04 reader.', flush=True)
+    native = await probe.inventory()
     if native is None:
-        print('Stopped before the reference session. No automatic retry.')
+        print('Inventory incomplete. No automatic retry.')
         return 1
     if native.card_agrees(probe.span) is False:
         print('Card stills differ. Check the historical window and camera before another session.')
         return 1
-    if reference is None:
-        print('Native inventory complete. No SDK comparison requested. Relay release unconfirmed.')
-        return 2
-    await wait_for_reference(idle)
-    print('3. Reading the same interval with the SDK list path.', flush=True)
-    other = await probe.inventory('sdk', reference)
-    if other is None:
-        print('Reference incomplete. No comparison. No automatic retry.')
-        return 1
-    result = compare(native, other)
-    print(json.dumps({'comparison': result, 'relay_release': 'unconfirmed'}))
-    return 2 if result['equal'] else 1
+    print('Native inventory complete. Relay release unconfirmed.')
+    return 2
 
 
 def main(argv=None) -> int:
@@ -277,7 +251,7 @@ def main(argv=None) -> int:
     parser.add_argument('--sd-copy', type=Path, help='Optional unchanged private card copy for this interval.')
     parser.add_argument('--page-check', action='store_true',
                         help='Use the SD copy to widen the field window to at least 256 stills and both edges.')
-    parser.add_argument('--native-only', action='store_true', help='One read without the SDK.')
+    parser.add_argument('--native-only', action='store_true', help='Compatibility flag. Always perform a single native read.')
     parser.add_argument('--live', action='store_true', help='Ask for confirmation before online access.')
     args = parser.parse_args(argv)
     if bool(args.day) != bool(args.zone):
@@ -299,17 +273,8 @@ def main(argv=None) -> int:
                     print('The wider check needs 256 unique stills through the field run and one later still.')
                 return 1
         probe = InventoryProbe(read_secret_values({}, path=args.secrets_file), span)
-        reference = None
-        if not args.native_only:
-            try:
-                from .dl04_reference import ReferenceReader, check_version
-                check_version()
-                reference = ReferenceReader
-            except (ImportError, ValueError):
-                print('Reference environment requires the pinned SDK 0.1.16. No network access.')
-                return 1
         if not args.live:
-            print(json.dumps({'preflight': 'ok', 'network': False, 'reference': bool(reference),
+            print(json.dumps({'preflight': 'ok', 'network': False, 'reference': False,
                               'span_seconds': span.end - span.begin, 'page_check': args.page_check,
                               'card_stills': len(span.card) if span.card is not None else None,
                               'card_records': len(span.card_records) if span.card_records is not None else None,
@@ -321,15 +286,15 @@ def main(argv=None) -> int:
         print('Leave the card installed. Keep the scene clear. A wake can create a photo and use data.')
         print('Close Ucon and UBox. Pause all workers, timers and scripts for the entire account.')
         print('Keep them paused until exit. A login can invalidate another device.')
-        print('Two read-only sessions, 300 s apart.' if reference else 'One read-only session.')
+        print('One read-only session.')
         print('No file download, settings change or mail. Only summaries are printed.')
         if input('Type START to proceed, or press Enter to cancel. ').strip() != 'START':
             print('Cancelled before login.')
             return 1
-        return asyncio.run(run(probe, reference, 300))
+        return asyncio.run(run(probe))
     except (KeyboardInterrupt, EOFError):
         print('Stopped. No automatic retry.')
-    except Exception:  # noqa: BLE001 - never emit private configuration, SDK errors or paths
+    except Exception:  # noqa: BLE001 - never emit private configuration, provider errors or paths
         print('Check stopped. Verify the private file, completed window and installed dependencies.')
     finally:
         logging.disable(previous)

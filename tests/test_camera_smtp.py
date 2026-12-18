@@ -92,6 +92,9 @@ class CameraRoutingTests(unittest.TestCase):
         path.write_text('''[[cameras]]
 name = "one"
 uid = "own"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
 [cameras.smtp]
 host = "smtp.one.invalid"
 from = "s@example.invalid"
@@ -100,6 +103,9 @@ to = "r@example.invalid"
 [[cameras]]
 name = "two"
 uid = "second"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
 [cameras.smtp]
 host = "smtp.two.invalid"
 from = "s@example.invalid"
@@ -159,6 +165,9 @@ max_message_bytes = 12582912
             return f'''[[cameras]]
 name = "{name}"
 uid = "{uid}"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
 [cameras.smtp]
 host = "smtp.example.invalid"
 from = "s@example.invalid"
@@ -182,6 +191,9 @@ mode = "{mode}"
         config = '''[[cameras]]
 name = "one"
 uid = "own"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
 [cameras.smtp]
 host = "smtp.revierwelt.de"
 port = 5025
@@ -211,6 +223,9 @@ password = "mail"
         config = '''[[cameras]]
 name = "fixture"
 uid = "own"
+[cameras.download]
+reader = "native"
+camera_timezone = "UTC"
 [cameras.smtp]
 host = "smtp.revierwelt.de"
 security = "none"

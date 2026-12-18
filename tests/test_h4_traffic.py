@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 from ucon_trailcam_smtp.camera.dl04_metrics import MeasuredSocket, Meter
-from ucon_trailcam_smtp.h4_traffic import SocketModuleProxy, TrafficStats
 
 
 class TrafficTests(unittest.TestCase):
@@ -24,12 +23,11 @@ class TrafficTests(unittest.TestCase):
             row = {'direction': direction, 'monotonic_ns': time.monotonic_ns(), 'payload_hex': data.hex()}
             print(json.dumps(row), file=stream)
 
-        stats = TrafficStats(lambda: 'test')
         meter = Meter()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
             peer.bind(('127.0.0.1', 0))
             peer.settimeout(2)
-            with SocketModuleProxy(stats).socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
                 udp.bind(('127.0.0.1', 0))
                 client = MeasuredSocket(udp, meter)
                 client.settimeout(2)
@@ -50,6 +48,5 @@ class TrafficTests(unittest.TestCase):
                          [b'abc', b'abc', b'hello', b'hello'])
         self.assertEqual(meter.data.by_phase['setup'].sent_bytes, 3)
         self.assertEqual(meter.data.by_phase['reply'].received_bytes, 5)
-        self.assertEqual(stats.bytes[('test', 'tx')], 3)
-        self.assertEqual(stats.bytes[('test', 'rx')], 5)
-        self.assertEqual(sum(stats.packets.values()), 2)
+        self.assertEqual(meter.data.by_phase['setup'].sent, 1)
+        self.assertEqual(meter.data.by_phase['reply'].received, 1)

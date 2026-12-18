@@ -66,7 +66,7 @@ echo "=== Installed layout, metadata and runtime ==="
 (
     cd "$WORK/empty"
     "$PY" -I - "$TARGET" "$SOURCE" "$COMMIT" "$DIGEST" "$WHEEL" <<'PY'
-from importlib import import_module, metadata
+from importlib import import_module, metadata, util
 from pathlib import Path
 import hashlib
 import json
@@ -106,7 +106,14 @@ assert path.is_relative_to(Path(sys.prefix).resolve()) and 'site-packages' in pa
 assert _default_secret_path() is None
 values = read_secret_values(environ={}, path=target/'config/.env')
 assert values['UCON_ACCOUNT'] == values['UCON_PASSWORD'] == values['SMTP_PASSWORD'] == ''
-modules = list(pkgutil.iter_modules(package.__path__,package.__name__+'.'))
+assert util.find_spec('p4p_camera_sdk') is None
+try:
+    metadata.distribution('p4p-camera-sdk')
+except metadata.PackageNotFoundError:
+    print('SDK_ABSENT=OK')
+else:
+    raise SystemExit('Retired SDK distribution found')
+modules = list(pkgutil.walk_packages(package.__path__,package.__name__+'.'))
 for module in modules:
     import_module(module.name)
 print(f'Installed layout, permissions, metadata, empty credentials and {len(modules)} module imports OK.')
@@ -115,6 +122,10 @@ PY
     "$TARGET/.venv/bin/ucon-trailcam-smtp" --help > "$WORK/help.txt"
     grep -q -- '--config' "$WORK/help.txt"
     grep -q -- '--queue-db' "$WORK/help.txt"
+    "$TARGET/.venv/bin/ucon-trailcam-smtp" history --help > "$WORK/history-help.txt"
+    grep -q -- '--batch-limit' "$WORK/history-help.txt"
+    "$TARGET/.venv/bin/ucon-trailcam-smtp" resolve --help > "$WORK/resolve-help.txt"
+    grep -q -- '--message-id' "$WORK/resolve-help.txt"
 )
 
 echo "=== Existing installation must be refused ==="
@@ -249,6 +260,14 @@ assert not (target/'uninstalling.json').exists()
 assert not (target/'uninstalled.json').exists()
 PY
 echo "S5.1 disposable installation and maintenance entry-point checks passed."
+
+if [[ -z "$MODE" ]]; then
+    echo "=== Installed worker, SMTP, restart and history with synthetic peers only ==="
+    (
+        cd "$WORK/empty"
+        "$PY" -I -B "$SOURCE/tests/s56_installed_check.py"
+    )
+fi
 
 if [[ "$MODE" == --systemd-user ]]; then
     bash "$SOURCE/deploy/check-systemd-user.sh" "$WORK" "$TARGET"

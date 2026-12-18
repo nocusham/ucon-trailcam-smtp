@@ -23,14 +23,8 @@ MOVED = {
     },
     'cloud_probe': dict.fromkeys((
         'ApiError', 'post_json', 'discover_devices', 'list_devices',
-        'authenticate', 'get_device_by_uid', 'list_cloud_events',
+        'authenticate', 'list_cloud_events',
     ), 'cloud_api'),
-    'probe': dict.fromkeys(('DiagnosticRelay', 'relay_compat'), 'sdk_relay'),
-}
-SDK_MODULES = {
-    'p4p_camera_sdk.credentials': 'sdk_credentials',
-    'p4p_camera_sdk.sdcard': 'sdk_sdcard',
-    'p4p_camera_sdk.sdcard_client': 'sdk_sdcard',
 }
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
@@ -47,7 +41,7 @@ def commit_id(value):
 
 def target_module(module, name):
     module = module.removeprefix(PREFIX).removeprefix('tools.')
-    return MOVED.get(module, {}).get(name, SDK_MODULES.get(module, module))
+    return MOVED.get(module, {}).get(name, module)
 
 
 class Normalize(ast.NodeTransformer):

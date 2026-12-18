@@ -4,7 +4,6 @@ import asyncio
 import datetime as dt
 import re
 from pathlib import Path
-from importlib.metadata import version
 from functools import partial
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -18,7 +17,7 @@ from ucon_trailcam_smtp.cloud_watch import watch
 from ucon_trailcam_smtp.camera_selection import profile_uid
 # Re-export the original API helpers for legacy diagnostic callers.
 from ucon_trailcam_smtp.cloud_api import (ApiError, post_json, discover_devices, list_devices,
-                       authenticate, get_device_by_uid, list_cloud_events)
+                       authenticate, list_cloud_events)
 
 
 async def query_events(client, account, password, index, begin, end, *, schema=False, image_dir=None, event_time=None, export_event=None, queue_db=None, camera_uid=None):
@@ -169,15 +168,16 @@ def main():
     args.camera_uid = None
     if args.config:
         from ucon_trailcam_smtp.camera_smtp import load_profiles
+        from ucon_trailcam_smtp.safe_diagnostics import DownloadMigrationError
         try:
             args.camera_uid = profile_uid(load_profiles(args.config), args.camera)
+        except DownloadMigrationError:
+            parser.error(DownloadMigrationError.guidance)
         except Exception:
             parser.error('Invalid configuration or camera missing/disabled')
     args.index = 0 if args.index is None else args.index
     if args.index < 0 or not 1 <= args.hours <= 168:
         parser.error('index must be nonnegative; hours must be 1–168')
-    if version('p4p-camera-sdk') != '0.1.16':
-        parser.error('Use the pinned SDK version 0.1.16')
     end = int(dt.datetime.now(dt.timezone.utc).timestamp())
     begin = end - args.hours * 3600
     if args.day:

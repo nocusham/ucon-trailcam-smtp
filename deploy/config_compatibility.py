@@ -37,8 +37,12 @@ def main():
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error('Configuration check must not run as root')
+    from ucon_trailcam_smtp.safe_diagnostics import DownloadMigrationError
     try:
         result = check_config(args.config, args.secrets)
+    except DownloadMigrationError:
+        print(DownloadMigrationError.guidance, file=sys.stderr)
+        return 1
     except Exception as exc:
         print(f'Configuration check failed ({type(exc).__name__}).', file=sys.stderr)
         return 1

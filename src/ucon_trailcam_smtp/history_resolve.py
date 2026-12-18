@@ -34,7 +34,7 @@ def show(kind, group, emit):
 
 
 def run(args, *, emit=print, now=None):
-    profiles = load_profiles(args.config)
+    profiles = load_profiles(args.config, offline=True)
     # Resolution is local maintenance; disabled cameras can still have evidence.
     matches = [p for p in profiles if p.name==args.camera]
     if len(matches)!=1:

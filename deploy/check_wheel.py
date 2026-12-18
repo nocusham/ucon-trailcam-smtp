@@ -2,6 +2,7 @@
 import argparse
 from email.parser import BytesParser
 from pathlib import Path
+import tomllib
 import zipfile
 
 
@@ -32,6 +33,11 @@ def check(wheel, source):
         info = BytesParser().parsebytes(archive.read(metadata[0]))
         if info['Name'] != 'ucon-trailcam-smtp' or info['Version'] != '0.0.0.dev0':
             raise ValueError('Unexpected development wheel metadata')
+        project = tomllib.loads((source.parent / 'pyproject.toml').read_text(encoding='utf-8'))['project']
+        declared = sorted(pin.lower() for pin in project['dependencies'])
+        actual_pins = sorted(pin.lower() for pin in info.get_all('Requires-Dist', []))
+        if actual_pins != declared:
+            raise ValueError('Wheel dependency metadata differs from pyproject.toml')
         required = {prefix + name for name in ('WHEEL', 'RECORD', 'entry_points.txt')}
         if not required <= set(names):
             raise ValueError('Incomplete wheel metadata')

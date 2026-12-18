@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from io import StringIO
 from ipaddress import IPv4Address
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from ucon_trailcam_smtp import automatic_receipts, history_receipts, trailcam_service
@@ -60,18 +60,24 @@ def item(key, stamp):
 
 
 class SelectionTests(unittest.TestCase):
-    def test_explicit_per_camera_selection_and_rollback(self):
+    def test_explicit_per_camera_selection_and_disabled_legacy_profiles(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'config.toml'
             second = CONFIG[CONFIG.index('[[cameras]]'):].replace('fixture', 'other')
-            path.write_text(CONFIG + second + '[cameras.download]\nreader="native"\ncamera_timezone="UTC"\n')
-            a, b = load_profiles(path)
-            self.assertEqual((a.reader, a.camera_timezone), ('sdk', None))
-            self.assertEqual((b.reader, b.camera_timezone, b.timezone), ('native', 'UTC', 'Asia/Tokyo'))
-            path.write_text(path.read_text().replace('native', 'sdk'))
-            self.assertEqual(load_profiles(path)[1].reader, 'sdk')
+            active = second + '[cameras.download]\nreader="native"\ncamera_timezone="UTC"\n'
+            for legacy in ('', 'reader="sdk"', 'camera_timezone="UTC"', 'reader="sdk"\ncamera_timezone="UTC"'):
+                old = CONFIG + '[cameras.download]\n' + legacy + '\n'
+                path.write_text(old + active)
+                with self.subTest(legacy=legacy), self.assertRaisesRegex(ValueError, 'camera_timezone'):
+                    load_profiles(path)
+                self.assertEqual(len(load_profiles(path, offline=True)), 2)
+                path.write_text(old.replace('[cameras.smtp]', 'enabled=false\n[cameras.smtp]') + active)
+                a, b = load_profiles(path)
+                self.assertFalse(a.enabled)
+                self.assertEqual((b.reader, b.camera_timezone, b.timezone), ('native', 'UTC', 'Asia/Tokyo'))
             for invalid in ('reader="native"', 'reader="auto"', 'reader=true', 'reader=" sdk"',
                             'reader="native"\ncamera_timezone="Invalid/Zone"', 'camera_timezone=1',
+                            'reader="native"\ncamera_timezone=true', 'reader="native"\ncamera_timezone=""',
                             'reader="native"\ncamera_timezone="UTC"\nrelay="invalid"'):
                 path.write_text(CONFIG + '[cameras.download]\n' + invalid)
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
@@ -118,7 +124,6 @@ class ServiceTests(unittest.TestCase):
         self.enterContext(patch.object(IPv4Address, 'is_global', True))
         self.enterContext(patch.object(dl04_relay, 'socket', side_effect=lambda *_: self.peers.pop(0)))
         self.lookup = self.enterContext(patch(PKG + 'native_download.discover_relays', return_value=(ADDRESS,)))
-        self.sdk = self.enterContext(patch(PKG + 'sdk_relay.DiagnosticRelay', side_effect=AssertionError))
         self.enterContext(patch(PKG + 'ucon_auth.read_credentials', return_value=('fixture', 'private')))
         self.enterContext(patch(PKG + 'local_credentials.read_secret_values', return_value={}))
         self.enterContext(patch(PKG + 'camera_smtp.read_secret_values', return_value={}))
@@ -188,7 +193,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(payloads, files)
         self.assertEqual(rows, [(mid, None)] * len(files))
 
-    def test_verified_queue_commit_local_history_and_sdk_restart(self):
+    def test_verified_queue_commit_local_history_and_restart(self):
         self.items[0]['et_utc'] += 2
         peer = self.peer()
         self.assertIn('Remote release unconfirmed', self.invoke())
@@ -206,7 +211,6 @@ class ServiceTests(unittest.TestCase):
         record = json.loads(manifest.read_text())
         self.assertEqual(record['source'], 'local')
         self.assertEqual((manifest.parent / record['file']).read_bytes(), HD)
-        self.configure('sdk')
         self.now += 60
         self.invoke('--send')
         self.check_message([HD])
@@ -215,7 +219,6 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.states(), {'first': 'sent'})
         self.assertEqual(len(self.sent), 1)
         self.lookup.assert_awaited_once()
-        self.sdk.assert_not_called()
 
     def test_one_reservation_per_cycle_group_uncertain_and_whole_resolution(self):
         self.configure(mode='grouped')
@@ -233,11 +236,10 @@ class ServiceTests(unittest.TestCase):
         self.check_message([HD, SECOND])
         self.assertEqual(set(self.states().values()), {'uncertain'})
         self.now += 60
-        self.configure('sdk', mode='grouped')
+        self.configure(mode='grouped')
         self.invoke('--send', expect=1)
         self.invoke('--send', history=True, expect=1)
         self.assertEqual(len(self.sent), 1)
-        self.sdk.assert_not_called()
         self.assertEqual(self.lookup.await_count, 2)
         with batch_lock(self.queue), closing(open_queue(self.queue)) as db:
             cleanup(db, self.media, parse_retention({}), self.now + 100 * 86400, apply=True, emit=lambda _: None)
@@ -262,19 +264,17 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.states(), {})
         self.check_message([HD, SECOND])
         self.assertEqual(self.lookup.await_count, 2)
-        self.configure('sdk', mode='grouped')
+        self.configure(mode='grouped')
         self.now += 60
         self.invoke('--send', '--allow-unknown-history', history=True, expect=1)
         self.invoke('--send', expect=1)
         self.assertEqual(set(self.states().values()), {'pending'})
-        self.sdk.assert_not_called()
         with batch_lock(self.queue), closing(open_queue(self.queue)) as db:
             group, = history_receipts.list_uncertain(db, UID)
             self.assertEqual(history_receipts.resolve_uncertain(db, group, 'accepted', self.now), 2)
         self.invoke('--send')
         self.invoke('--send', history=True)
         self.assertEqual(len(self.sent), 1)
-        self.sdk.assert_not_called()
 
     def test_setup_failure_has_cooldown_without_redownload(self):
         self.peer()
@@ -285,7 +285,6 @@ class ServiceTests(unittest.TestCase):
         self.invoke('--send', expect=1)
         self.assertEqual(self.states(), {'first': 'downloaded'})
         self.assertEqual(self.sql('SELECT * FROM deliveries'), [])
-        self.configure('sdk')
         self.now += 60
         self.invoke('--send')
         self.assertEqual(len(self.sent), 1)
@@ -295,7 +294,6 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
         self.assertEqual(self.states(), {'first': 'sent'})
         self.lookup.assert_awaited_once()
-        self.sdk.assert_not_called()
 
     def test_historical_cloud_neighbor_outside_range_blocks_before_metadata(self):
         self.items = [item('first', T + 2), item('prior', T - 2)]
@@ -335,7 +333,6 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual(self.states(), {'first': 'pending'})
                 self.assertFalse(self.sent)
                 self.now += 21601
-        self.sdk.assert_not_called()
 
     def test_wrong_camera_zone_stops_before_bulk_without_using_mail_zone(self):
         self.configure(zone='Europe/Berlin')
@@ -345,7 +342,6 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.sql('SELECT reason FROM download_retries'), [('download_identity',)])
         self.invoke()
         self.lookup.assert_awaited_once()
-        self.sdk.assert_not_called()
 
     def test_close_without_local_evidence_and_primary_read_failure(self):
         with patch.object(dl04_relay.DL04Reader, 'close', return_value=False):
@@ -407,7 +403,6 @@ class ServiceTests(unittest.TestCase):
         self.lookup.return_value = ()
         self.invoke(expect=1)
         self.assertEqual(self.sql('SELECT reason FROM download_retries'), [('relay_unavailable',)])
-        self.sdk.assert_not_called()
         self.assertEqual(self.states(), {'first': 'pending'})
 
     def test_duplicate_device_and_backoff_block_both_paths(self):
@@ -418,62 +413,14 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.calls, ['login', 'device discovery'])
         self.lookup.assert_not_awaited()
 
-    def test_login_block_survives_restart_and_reader_change(self):
+    def test_login_block_survives_restart(self):
         self.failure = ApiError('private-error', stage='login', api_code=20005)
         self.invoke(expect=1)
         self.now += 1000
-        self.configure('sdk')
         self.invoke(expect=1)
         self.invoke(history=True, expect=1)
         self.assertEqual(self.calls, ['login'])
         self.lookup.assert_not_awaited()
-        self.sdk.assert_not_called()
-
-    def test_rollback_keeps_receipt_and_rejects_deferred_sdk_total(self):
-        self.peer()
-        self.invoke()
-        self.configure('sdk')
-        self.items.append(item('second', STAMP + 10))
-        session = MagicMock()
-        self.sdk.side_effect = None
-        self.sdk.return_value = session
-        pages = [(257, packet[16:]) for packet in split_list([(STAMP, n, 3, 1) for n in range(127)])]
-        session.poll_ioctrl.side_effect = [[(961, bytes(368))], [], [], pages]
-        with patch(PKG + 'sdk_relay.relay_compat', return_value=MagicMock()):
-            self.invoke(expect=1)
-        self.assertEqual(self.states(), {'first': 'downloaded', 'second': 'pending'})
-        self.assertEqual(session.poll_ioctrl.call_count, 4)
-        self.lookup.assert_awaited_once()
-
-    def test_sdk_resume_download_after_native_commit_uses_same_queue(self):
-        self.peer()
-        self.invoke()
-        self.configure('sdk', mode='grouped')
-        self.items.append(item('second', STAMP + 10))
-        self.sdk.side_effect = None
-        self.sdk.return_value = MagicMock()
-        from dataclasses import replace
-        def sdk_file(session, event, kind, path, *, preserve_filename, require_native_filename):
-            if kind != 3 or not preserve_filename or not require_native_filename:
-                raise ValueError
-            dest = path.with_name('sdk_original.jpg')
-            dest.write_bytes(SECOND)
-            return dest
-        with (patch(PKG + 'sdk_relay.relay_compat', return_value=MagicMock()),
-              patch(PKG + 'h4_events.list_events_staged', return_value=[replace(RECORD, start_time=STAMP + 10)]),
-              patch(PKG + 'h4_download.download_photo', side_effect=sdk_file) as fetch):
-            self.invoke('--send')
-        self.assertFalse(self.sent)
-        self.now += 60
-        self.invoke('--send')
-        self.check_message([HD, SECOND])
-        fetch.assert_called_once()
-        self.lookup.assert_awaited_once()
-        self.configure()
-        self.now += 60
-        self.invoke('--send')
-        self.assertEqual(len(self.sent), 1)
-        self.assertEqual(self.states(), {'first': 'sent', 'second': 'sent'})
 
     def test_missing_receipt_blocks_delivery_and_export_without_replacement(self):
         self.peer()
@@ -516,12 +463,10 @@ class ServiceTests(unittest.TestCase):
         with patch(PKG + 'queue_smtp.finish_delivery', side_effect=sqlite3.OperationalError):
             self.invoke('--send', expect=1)
         self.check_message([HD])
-        self.configure('sdk')
         self.now += 60
         self.invoke('--send', expect=1)
         self.assertEqual(self.states(), {'first': 'uncertain'})
         self.assertEqual(len(self.sent), 1)
-        self.sdk.assert_not_called()
 
     def test_catch_up_boundary_waits_for_entire_competing_window(self):
         edge = T - 60 + 3600
@@ -556,7 +501,7 @@ class ServiceTests(unittest.TestCase):
         self.check_message([HD])
         self.lookup.assert_awaited_once()
 
-    def test_late_competitor_holds_queued_original_across_restart_and_reader_switch(self):
+    def test_late_competitor_holds_queued_original_across_restart(self):
         self.peer(STAMP + 2)
         self.assertIn('next_poll', self.invoke('--send'))
         self.assertFalse(self.sent)
@@ -565,13 +510,11 @@ class ServiceTests(unittest.TestCase):
         other = self.peer(STAMP + 2)
         self.assertIn('ambiguous', self.invoke('--send', expect=1))
         self.assertNotIn(260, other.operations)
-        self.configure('sdk')
         self.now += 60
         self.assertIn('ambiguous', self.invoke('--send'))
         self.assertEqual(self.states(), {'first': 'downloaded', 'late': 'pending'})
         self.assertFalse(self.sent)
         self.assertFalse(self.sql("SELECT name FROM sqlite_master WHERE name='deliveries'"))
-        self.sdk.assert_not_called()
 
     def test_first_poll_after_download_must_succeed_before_smtp(self):
         self.peer()
@@ -590,13 +533,10 @@ class ServiceTests(unittest.TestCase):
         self.invoke()
         self.now += 60
         self.items.append(item('late', STAMP + 4))
-        for reader in ('native', 'sdk'):
-            self.configure(reader)
-            self.assertIn('claim', self.invoke('--send', history=True, expect=1))
+        self.assertIn('claim', self.invoke('--send', history=True, expect=1))
         self.assertEqual(self.states(), {'first': 'downloaded'})
         self.assertFalse(self.sent)
         self.lookup.assert_awaited_once()
-        self.sdk.assert_not_called()
 
     def test_late_neighbor_outside_sd_tolerance_does_not_hold_delivery(self):
         self.peer()
@@ -606,10 +546,26 @@ class ServiceTests(unittest.TestCase):
         self.invoke('--send', history=True)
         self.check_message([HD])
 
-    def test_version_guard_and_queue_lock_before_login_on_both_paths(self):
+    def test_migration_before_worker_or_history_network_and_queue_writes(self):
+        before = self.queue.read_bytes()
+        for options in ('', 'reader="sdk"\ncamera_timezone="UTC"', 'reader="native"',
+                        'reader="native"\ncamera_timezone="Invalid/Private"'):
+            self.config.write_text(CONFIG + '[cameras.download]\n' + options)
+            config = self.config.read_bytes()
+            base = ['--config', str(self.config), '--queue-db', str(self.queue)]
+            for args in (base, [*base, '--send'], [*base, '--download'],
+                         ['history', *base, '--camera', 'fixture', '--from', '2026-01-01', '--to', '2026-01-01']):
+                with self.subTest(options=options, args=args), redirect_stdout(StringIO()) as out:
+                    self.assertEqual(trailcam_service.main(args), 1)
+                    self.assertIn('camera_timezone', out.getvalue())
+                    self.assertNotIn('Invalid/Private', out.getvalue())
+            self.assertEqual(self.config.read_bytes(), config)
+            self.assertEqual(self.queue.read_bytes(), before)
+        self.assertFalse(self.calls or self.sent)
+        self.lookup.assert_not_called()
+
+    def test_queue_lock_before_login_on_both_paths(self):
         for history in (False, True):
-            with patch(PKG + ('history' if history else 'trailcam_service') + '.version', return_value='0'):
-                self.invoke(history=history, expect=1)
             with batch_lock(self.queue):
                 self.invoke(history=history, expect=1)
         self.assertFalse(self.calls)

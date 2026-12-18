@@ -2,19 +2,14 @@
 import hashlib
 import json
 import os
-import re
 import stat
 import tempfile
-import time
-from contextlib import contextmanager
 from pathlib import Path
 
 from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES, validate_original
-from ucon_trailcam_smtp.event_match import match_events
 from ucon_trailcam_smtp.history_receipts import event_uncertain, observations
 from ucon_trailcam_smtp.queue_download import sync_directories
 from ucon_trailcam_smtp.service_download import (
-    WINDOW_SECONDS,
     exclusive_original,
     known_captures,
     validate_batch_limit,
@@ -94,27 +89,9 @@ def record_export(manifest,root,uid,ident,stamp,state,raw,sd,dest,details,source
     sync_directories(dest.parent, root.parent)
 
 
-@contextmanager
-def relay_batch(device, begin, end):
-    from ucon_trailcam_smtp.camera_selection import relay_credentials
-    from ucon_trailcam_smtp.h4_download import download_photo
-    from ucon_trailcam_smtp.h4_events import list_events_staged
-    from ucon_trailcam_smtp.sdk_relay import DiagnosticRelay, relay_compat
-    uid,password,_ = relay_credentials(device)
-    session = DiagnosticRelay(uid,password)
-    session.started = time.monotonic()
-    with relay_compat(session),session:
-        events = list_events_staged(session,max(0,begin-6),end+6,flow='app')
-        def fetch(event,dest):
-            return download_photo(session,event,3,dest,preserve_filename=True,require_native_filename=True)
-        yield events,fetch
-
-
-async def export_history(db, uid, local, remote, parent, limit, open_batch, *, native_read=None,
+async def export_history(db, uid, local, remote, parent, limit, *, native_read,
                          adjacent=None, cloud_end=None, emit=print, select=None, on_complete=None):
     """Export independent copies; never write primary queue or receipt state."""
-    if (open_batch is None) == (native_read is None):
-        raise ValueError('Choose exactly one historical reader')
     validate_batch_limit(limit)
     root = new_export(parent)
     emit(f'Private history export created: {root}')
@@ -173,60 +150,27 @@ async def export_history(db, uid, local, remote, parent, limit, open_batch, *, n
                 raise ValueError('Export copy differs from the verified original')
             record_export(manifest,root,uid,ident,stamp,state,raw,sd,dest,details,'local')
             exported += 1
-        if native_read is not None:
-            # One wake workflow per missing file. Never silently truncate a requested export.
-            if skipped or len(pending) > limit:
-                emit(f'Native export stopped before relay access. Needed={len(pending)}, '
-                     f'limit={limit}, skipped={skipped}.')
-                return 1
-            from ucon_trailcam_smtp.native_download import receipt, write_native
-            for ident, stamp, state, raw in pending:
-                neighbors = known_captures(db, uid, stamp - 4, stamp + 5, known)
-                if neighbors.pop(ident) != stamp:
-                    raise ValueError('Historical selection changed')
-                taken = {sd for sd, owner in claimed.items() if owner != ident}
-                original = await native_read(stamp, list(neighbors.values()), taken)
-                sd = original.recording.start_time
-                dest = write_native(original, event_folder(root, uid, ident))
-                _, details = read_original(dest)
-                if details != receipt(original):
-                    raise ValueError('Export copy differs from the verified original')
-                claimed[sd] = ident
-                record_export(manifest, root, uid, ident, stamp, state, raw, sd, dest, details, 'sd')
-                exported += 1
-            pending.clear()
-        while pending:
-            begin = pending[0][1]
-            end = begin + WINDOW_SECONDS
-            n = min(limit,sum(row[1]<end for row in pending))
-            batch,pending = pending[:n],pending[n:]
-            # Include all nearby known identities, including non-selected
-            # neighbors, to reject ambiguous cloud-to-SD matching.
-            neighbors = known_captures(db, uid, begin - 4, end + 4, known)
-            identities = sorted(neighbors)
-            with open_batch(begin,end) as (events,fetch):
-                matches = dict(zip(identities,match_events([neighbors[i] for i in identities],events)))
-                for ident,stamp,state,raw in batch:
-                    _,status,sd = matches[ident]
-                    if status!='matched' or (sd in claimed and claimed[sd]!=ident):
-                        skipped += 1
-                        continue
-                    event, = [e for e in events if e.start_time==sd and e.event_type==4 and e.length==65535]
-                    folder = event_folder(root,uid,ident)
-                    dest = Path(fetch(event,folder/f'event4_{sd}_original.jpg'))
-                    if (dest.parent!=folder or '..' in dest.name or not re.fullmatch(
-                            r'[A-Za-z0-9][A-Za-z0-9_.-]*\.(?i:jpg|jpeg)',dest.name)):
-                        raise ValueError('Unexpected historical download destination')
-                    _,details = read_original(dest)
-                    dest.chmod(0o600)
-                    claimed[sd]=ident
-                    record_export(manifest,root,uid,ident,stamp,state,raw,sd,dest,details,'sd')
-                    exported += 1
-            emit(f'History export: verified={exported}, skipped={skipped}, remaining={len(pending)}.')
+        # One wake workflow per missing file. Never silently truncate a requested export.
+        if skipped or len(pending) > limit:
+            emit(f'Native export stopped before relay access. Needed={len(pending)}, '
+                 f'limit={limit}, skipped={skipped}.')
+            return 1
+        from ucon_trailcam_smtp.native_download import receipt, write_native
+        for ident, stamp, state, raw in pending:
+            neighbors = known_captures(db, uid, stamp - 4, stamp + 5, known)
+            if neighbors.pop(ident) != stamp:
+                raise ValueError('Historical selection changed')
+            taken = {sd for sd, owner in claimed.items() if owner != ident}
+            original = await native_read(stamp, list(neighbors.values()), taken)
+            sd = original.recording.start_time
+            dest = write_native(original, event_folder(root, uid, ident))
+            _, details = read_original(dest)
+            if details != receipt(original):
+                raise ValueError('Export copy differs from the verified original')
+            claimed[sd] = ident
+            record_export(manifest, root, uid, ident, stamp, state, raw, sd, dest, details, 'sd')
+            exported += 1
     emit(f'History export complete: verified={exported}, skipped={skipped}, excluded={excluded}; no SMTP or queue changes during export.')
-    # Do not silently send a partial request after a missing or ambiguous match.
-    if skipped:
-        return 1
     if on_complete is not None and exported:
         return on_complete(root)
     return 0

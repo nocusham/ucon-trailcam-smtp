@@ -1,7 +1,7 @@
-"""Opt-in private local service log; SDK suppression is unchanged.
+"""Opt-in private local service log; library diagnostics stay suppressed.
 
 Only the existing service stdout is mirrored. No stderr, library debug,
-raw SDK output, credentials, or exception text is intentionally replayed.
+raw library output, credentials, or exception text is intentionally replayed.
 """
 from contextlib import contextmanager, redirect_stdout
 import datetime as dt
@@ -181,7 +181,7 @@ def local_logging(path, level='INFO', *, settings=None):
     with LocalLog(path, max_bytes=settings.max_bytes, backups=settings.backups,
                   max_age=settings.max_age) as log:
         if level == 'DEBUG':
-            log.emit('Local file logging enabled; SDK and library diagnostics suppressed.','DEBUG')
+            log.emit('Local file logging enabled; library diagnostics suppressed.','DEBUG')
         mirror = LineMirror(sys.stdout,log)
         with redirect_stdout(mirror):
             try:

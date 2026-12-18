@@ -25,11 +25,13 @@ class ReleaseBundleTests(unittest.TestCase):
         module = self.source / 'src/ucon_trailcam_smtp/__init__.py'
         module.parent.mkdir(parents=True)
         module.write_text('# synthetic runtime\n')
+        self.project = self.source / 'pyproject.toml'
+        self.project.write_text('[project]\ndependencies = ["kcp==0.1.6"]\n')
         self.wheel = self.root / PROJECT_WHEEL
         prefix = 'ucon_trailcam_smtp-0.0.0.dev0.dist-info/'
         with zipfile.ZipFile(self.wheel, 'w') as wheel:
             wheel.writestr('ucon_trailcam_smtp/__init__.py', module.read_bytes())
-            wheel.writestr(prefix + 'METADATA', 'Name: ucon-trailcam-smtp\nVersion: 0.0.0.dev0\n')
+            wheel.writestr(prefix + 'METADATA', 'Name: ucon-trailcam-smtp\nVersion: 0.0.0.dev0\nRequires-Dist: kcp==0.1.6\n')
             wheel.writestr(prefix + 'WHEEL', 'synthetic')
             wheel.writestr(prefix + 'RECORD', '')
             wheel.writestr(prefix + 'entry_points.txt',
@@ -82,6 +84,13 @@ class ReleaseBundleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build()
         self.assertFalse(self.bundle.exists())
+
+    def test_wrong_wheel_dependencies_rejected(self):
+        for pins in ('[]', '["other==1"]', '["kcp==0.1.6", "extra==1"]'):
+            self.project.write_text(f'[project]\ndependencies = {pins}\n')
+            with self.subTest(pins=pins), self.assertRaisesRegex(ValueError, 'dependency metadata'):
+                self.build()
+            self.assertFalse(self.bundle.exists())
 
     def test_bad_wheel_rejected(self):
         with zipfile.ZipFile(self.wheel, 'a') as archive:

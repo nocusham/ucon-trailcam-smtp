@@ -19,6 +19,16 @@ CLOUD_STAGES = ('login', 'device discovery', 'cloud event list')
 SMTP_STAGES = ('tls_context', 'connect', 'ehlo', 'starttls', 'auth', 'submission')
 
 
+class DownloadMigrationError(ValueError):
+    """Fixed operator guidance, safe to display without private configuration values."""
+
+    guidance = ('Check [cameras.download] for each enabled DL04. Set reader = "native" '
+                'and camera_timezone to the IANA zone of the camera clock before use.')
+
+    def __init__(self):
+        super().__init__(self.guidance)
+
+
 def allowed(value, choices):
     return value if type(value) is str and value in choices else 'unknown'
 
@@ -50,6 +60,8 @@ def error_kind(exc):
 
 
 def error_fields(exc):
+    if isinstance(exc, DownloadMigrationError):
+        return DownloadMigrationError.guidance
     result = f'category={error_kind(exc)}'
     if isinstance(exc, smtplib.SMTPResponseException):
         result += number_field('smtp_status', exc.smtp_code, 100, 599)

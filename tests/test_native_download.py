@@ -549,6 +549,10 @@ class ServiceTests(unittest.TestCase):
     def test_migration_before_worker_or_history_network_and_queue_writes(self):
         before = self.queue.read_bytes()
         for options in ('', 'reader="sdk"\ncamera_timezone="UTC"', 'reader="native"',
+                        'reader="native"\ncamera_timezone="localtime"',
+                        'reader="native"\ncamera_timezone="posixrules"',
+                        'reader="native"\ncamera_timezone="posix/UTC"',
+                        'reader="native"\ncamera_timezone="right/UTC"',
                         'reader="native"\ncamera_timezone="Invalid/Private"'):
             self.config.write_text(CONFIG + '[cameras.download]\n' + options)
             config = self.config.read_bytes()

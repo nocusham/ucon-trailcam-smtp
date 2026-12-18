@@ -84,6 +84,10 @@ def camera_download(raw, default_limit, *, active):
     if reader != 'native' and (active or reader not in (None, 'sdk')):
         raise DownloadMigrationError
     if zone is not None or reader == 'native':
+        # Some system zone databases also expose the host clock and alternate trees.
+        if (not isinstance(zone, str) or zone in ('localtime', 'posixrules')
+                or zone.startswith(('posix/', 'right/'))):
+            raise DownloadMigrationError
         try:
             ZoneInfo(zone)
         except (TypeError, ValueError, ZoneInfoNotFoundError):

@@ -35,7 +35,24 @@ All three processes exited successfully and all three private captures passed re
 | Upgrade from `a60ed3386e98` | Prepare refused the old implicit reader and preserved active files. The fixture explicitly set the native reader and camera zone, then passed both checks. Unit tests also cover explicit SDK selection, missing or invalid zones, disabled profiles and offline resolution. |
 | Apply, rollback, apply again and rollback again | [Program exchange checks](../../deploy/check_update_fixture.py) verified the SDK only in the old environments. Five accepted deliveries, one uncertain submission created after the first apply and one pending retry survived in the current database. Checks covered identifiers, delivery holds, retry timing, SMTP pacing and media. Rotation retained three sealed groups and protected manual and incomplete backups. No service started. |
 
-The [migration procedure](../../deploy/README.md#dl04-migration) keeps the current queue and originals on a program rollback. Rebuilding the old program can still require the SDK. These offline results provide no live acceptance of the SDK-free build. Release artifact provenance, notices, build locking and advisory review remain under [#31](https://github.com/nocusham/ucon-trailcam-smtp/issues/31). Release and production use require a separate [decision](https://github.com/nocusham/ucon-trailcam-smtp/issues/36).
+The [migration procedure](../../deploy/README.md#dl04-migration) keeps the current queue and originals on a program rollback. Rebuilding the old program can still require the SDK. The [live follow-up](#sdk-free-dl04-live-check) used the merged sources. Release artifact provenance, notices, build locking and advisory review remain under [#31](https://github.com/nocusham/ucon-trailcam-smtp/issues/31). Release and production use require a separate [decision](https://github.com/nocusham/ucon-trailcam-smtp/issues/36).
+
+## SDK-free DL04 live check
+
+**2026-12-18 · Operator report after [#54](https://github.com/nocusham/ucon-trailcam-smtp/pull/54).** The operator tested the unchanged application sources from [`c965881813bc`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c965881813bc6561963ae7a4135b863bf89ffe6c) in a separate Linux x86-64 checkout on CPython 3.14.4. The worker used KCP 0.1.6. The recorder used dnspython 2.9.2. The camera SDK module and distribution were both absent. Dependency checks, 125 offline tests including five short-trial cases, host and namespace checks and two separate recorded DNS probes passed.
+
+The [standard trial](DL04_TRIAL.md) restarts from three endurance receipts. For this check only, two local test tools allowed a restart from one pilot receipt after a matching mailbox export. The worker used a dedicated queue with alerts disabled and one test destination over immediate TLS.
+
+| Phase | Cycles | Wake sequences | Original reads | Image submissions | New matching emails |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pilot | 11 | 1 | 1 | 1 | 1 |
+| Restart on the same queue | 3 | 0 | 0 | 0 | 0 |
+
+One controlled movement produced one cloud event. The operator exported the received message after the pilot. The local check matched its Message-ID to the receipt and the SHA-256 of its decoded JPEG to the downloaded original. The worker reported `unverified` before this separate inbox check.
+
+Restart preserved the receipt, Message-ID and last SMTP attempt time. The operator confirmed one matching email in total and no additional mail after restart. Both worker captures passed review. For the pilot, directory and relay datagram and byte counts matched the socket counters. The restart capture showed no directory, relay or SMTP traffic. Both processes and the final check exited successfully.
+
+This run verifies one automatic delivery and an idle restart. The [four earlier deliveries](#step-9-acceptance) used the native reader with the SDK installed. The short check did not exercise grouped mail, alerts, direct historical retrieval or sustained operation. It cannot establish complete event detection, packet loss, remote relay release or carrier billing. Release and production decisions remain in [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36).
 
 ## Reference runs L1-L3
 

@@ -70,6 +70,26 @@ Use a fresh dedicated backup destination under a private parent. Stop runtime an
 
 State backups exclude the venv, logs, program artifact and external historical exports. Both formats contain secrets. Protect them as private data. A same-disk copy cannot cover disk loss. Full restore remains a rehearsal, with original absolute media references and no activation or overwrite procedure. Partial backups cannot restore originals. A dedicated media root or external backup location may be its own mount. Media cleanup and backup reject nested mounts, including bind mounts on the same filesystem. Purge still requires an installation tree without embedded mounts.
 
+## DL04 migration
+
+The last SDK-based program for this rehearsal is [`a60ed3386e98`](https://github.com/nocusham/ucon-trailcam-smtp/commit/a60ed3386e98eb07239f3084b5e2825a57a34fbc). It already understands the native reader. The new bundle removes the SDK. A profile that relied on the previous default needs an explicit decision.
+
+1. Stop all writers and scheduled starts. Save verified program and state backups, including originals. Preserve private historical exports separately. Keep the old bundle and access to its dependencies for a rebuild. A full backup refuses unresolved historical mail. Reconcile such a message from positive evidence before proceeding.
+2. On the old installation, confirm the model, photo mode and clock. Set [both download keys](../docs/CONFIGURATION.md#dl04-reader-selection) on each enabled DL04. Leave other cameras disabled. Keep UIDs, queue and media paths unchanged. Review the change manually. Never copy the example over a private file.
+3. Before any downloads, check the profile offline with the old program and the matching trusted candidate checkout. Set `INSTALL` to the installation root and `OLD_CHECKOUT` to the trusted source tree matching the installed program. Run from the candidate root. These commands use the old environment's dependencies without installing into it. They read the two local files and make no provider requests.
+
+```sh
+"$INSTALL/.venv/bin/python" -I -B "$OLD_CHECKOUT/deploy/config_compatibility.py" \
+  --config "$INSTALL/config/config.toml" --secrets "$INSTALL/config/.env"
+PYTHONPATH="$PWD/src" "$INSTALL/.venv/bin/python" -B deploy/config_compatibility.py \
+  --config "$INSTALL/config/config.toml" --secrets "$INSTALL/config/.env"
+```
+
+4. Require both checks to pass. Use the [prepare and apply commands](#update-and-software-rollback) with a fresh group. Staging can download packages and repeats compatibility checks with the candidate environment. Never apply a rejected or incomplete group. Correct the profile and prepare a fresh group.
+5. Inspect current receipts and unresolved messages offline before any restart. To return to the previous program, run `--rollback` with the applied group and a fresh destination. Keep the native profile. The old bundle can require the SDK again in its own rebuilt environment. Restoring an old SQLite snapshot would discard newer evidence. Use the current queue and media throughout. For another forward update use a fresh prepare and apply.
+
+The [disposable rehearsal](../tests/README.md#installation-and-maintenance) exercises both directions. The offline checks cannot certify the camera clock, device mode or account credentials.
+
 ## Update and software rollback
 
 Use a matching trusted source checkout and a maintenance interpreter outside `INSTALL`. Stop all writers and concurrent maintenance. Save and verify an appropriate backup before starting.

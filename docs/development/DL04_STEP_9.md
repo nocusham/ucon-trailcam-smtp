@@ -1,6 +1,6 @@
 # DEATTI DL04 delivery acceptance plan
 
-**Step 9 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#proposed-step-9-checks) · Proposed on 2026-12-16 · No authorization to run**
+**Historical plan for [step 9](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#proposed-step-9-checks), proposed on 2026-12-16.** The owner [accepted the recorded runs](https://github.com/nocusham/ucon-trailcam-smtp/issues/41#step-9-acceptance) on `b38f3aff167e` with the SDK installed. The [results](TEST_EVIDENCE.md#step-9-acceptance) supersede the proposed status below. This plan grants no further live access and does not cover the SDK-free build.
 
 The goal is reliable private operation with the optional native reader. Each uniquely matched event in the approved trial should deliver exactly one verified original to the test inbox. Restarting the worker must leave previously delivered images alone.
 

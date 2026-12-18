@@ -21,31 +21,34 @@ timezone = "Europe/Berlin"
 | `[[cameras]].enabled` | Boolean | `true` | Includes the camera in configured service and configured selection. Historical resolution can inspect disabled profiles. |
 | `[[cameras]].inactivity_warning` | Boolean | `false` | Allows inactivity monitoring for this camera. Mail requires current cloud-reported activity evidence. [Alarm rules](ALERTS.md#camera-activity) |
 | `[[cameras]].inactivity_days` | Integer | `7` | 1–365 days since activity. |
-| `[download].batch_limit` | Integer | `3` | 1–100. The reader determines how the limit applies. |
+| `[download].batch_limit` | Integer | `3` | 1–100 remote originals per historical export. |
 | `[cameras.download].batch_limit` | Integer | Value of `[download].batch_limit` | Optional per-camera override, same range. |
-| `[cameras.download].reader` | String | `"sdk"` | `"sdk"` or `"native"` for this camera's automatic and historical downloads. |
-| `[cameras.download].camera_timezone` | String | Required for `"native"` | Valid IANA zone used by this camera when naming SD photos. |
-
-The effective download limit is the explicit `--batch-limit` for the service or historical export, then `[cameras.download].batch_limit`, then `[download].batch_limit`, then 3. In `history` the flag requires `--download`. It is independent of the SMTP batch limit.
+| `[cameras.download].reader` | String | Required for enabled cameras | Set to `"native"` for the DEATTI DL04 in photo mode. |
+| `[cameras.download].camera_timezone` | String | Required for the native reader | IANA zone the camera used to name SD photos at capture. |
 
 ### DL04 reader selection
 
-Only opt in on a known DL04 in photo mode. Set the following keys in the camera's download table, before the next camera. Edit the existing table if present. The example assumes a camera that names files using Berlin local time.
+Review each enabled camera before updating. Put the following keys inside its `[[cameras]]` entry, before the next camera. Edit an existing download table in place. This example assumes that the DL04 clock follows Berlin local time.
 
 ```toml
 [cameras.download]
 reader = "native"
 camera_timezone = "Europe/Berlin"
-batch_limit = 1
 ```
 
-Confirm the clock zone independently. The top-level `timezone` formats mail and the history command's `--tz` selects dates. Neither supplies the SD filename zone. The live SD list has UTC seconds only. A repeated local time during a clock change, a competing match or a filename with a different local second stops the native read. [Identity checks](INTERNAL_CAMERA_LIBRARY.md#service-integration)
+Confirm the clock zone independently. Use a named zone such as `Europe/Berlin` or `UTC`. Host-specific keys (`localtime`, `posixrules`) and the alternate `posix/` and `right/` trees are rejected. The top-level `timezone` formats mail and the history command's `--tz` selects dates. Neither supplies the SD filename zone. The SD list has UTC seconds only. A repeated local time during a clock change, a competing match or a filename with a different local second stops the read. [Identity checks](INTERNAL_CAMERA_LIBRARY.md#service-integration)
 
-With `sdk`, the limit applies per relay batch. With `native`, the worker tries at most one due original per camera per cycle. For a historical export the limit caps the total number of missing originals that may require fresh relay sessions. A larger selection stops before the first wake. Revalidated local copies cost no relay sessions. Plan one possible wake workflow per missing file.
+| Existing setting | Migration behavior |
+| --- | --- |
+| Enabled, explicit `native` and valid camera zone | Keep the profile. Verify the clock and photo mode before use. |
+| Enabled, `sdk` or missing `reader`, even with a zone | The old program used the SDK. Review the model and set both keys explicitly. |
+| `native` with missing zone, or any supplied invalid zone | Correct the IANA name. Check that the host provides zone data. |
+| Disabled with an omitted reader or `sdk` | Can stay disabled. Set both keys before enabling. Supplied settings still undergo validation. |
+| Unknown reader or options | Correct the configuration. Global `[download]` accepts only `batch_limit`. |
 
-Both readers use the same [cloud and delivery checks](SERVICE.md#dl04-downloads-and-rollback). A larger batch limit cannot release an original awaiting another poll or one with a competing cloud identity.
+The worker (including poll-only and mail-only runs), cloud intake, configured cloud probe, camera SMTP submission and `history` (including preview) check all enabled profiles before network access. The update compatibility check uses the same parser. Offline `resolve` and a local `camera_smtp.py` preview can inspect legacy profiles with the old reader or no reader. Profile-independent tools such as `queue_smtp.py` have no reader setting. No command rewrites the private configuration to migrate it. [Offline preflight and program rollback](../deploy/README.md#dl04-migration)
 
-Global `[download]` accepts only `batch_limit`. Unknown readers, a missing native clock zone and invalid zones fail configuration validation. There is no automatic switch on failure. [Return to the SDK with the same queue](SERVICE.md#dl04-downloads-and-rollback).
+The worker reserves at most one due original per camera per cycle. Its `--batch-limit` option remains accepted for existing command lines. For `history --download` the remote limit comes from `--batch-limit`, then `[cameras.download].batch_limit`, then `[download].batch_limit`, then 3. Larger selections stop before the first wake. Revalidated local copies cost no relay sessions. Plan one possible wake workflow per missing file. The SMTP limit and the [cloud and delivery checks](SERVICE.md#dl04-downloads-and-rollback) apply independently.
 
 ## Camera SMTP
 

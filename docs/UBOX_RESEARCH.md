@@ -11,7 +11,7 @@ The December 11 Android review documents the device-list calls used by the inspe
 - Reference camera: DEATTI DL04 (Ucon), historically called H4 in this repository. Existing SD-original, SMTP and bounded continuous service tests succeeded.
 - Additional cameras: the XEGA XG-23 was tested independently over UBox. The owner added the WOLFANG WT08 in UBox and inspected its recording settings. [WOLFANG app check](#wolfang-wt08-enrollment-in-ubox)
 - External source: [mahumadad/ubox-p4p, pinned revision 6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8](https://github.com/mahumadad/ubox-p4p/tree/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8). GitHub metadata reports last push 2026-07-22; later issue reports were also inspected. This was a static source/documentation review, not a reproduction of its experiments.
-- Current dependency: [p4p-camera-sdk v0.1.16](https://github.com/ArtemKiyashko/p4p_camera_sdk/tree/v0.1.16). The SDK itself attributes its P4P crypto implementation to ubox-p4p. Its [credentials.py](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/credentials.py) and [p4p_crypto.py](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/p4p_crypto.py) were inspected.
+- The historical comparison used [p4p-camera-sdk v0.1.16](https://github.com/ArtemKiyashko/p4p_camera_sdk/tree/v0.1.16). The SDK itself attributes its P4P crypto implementation to ubox-p4p. Its [credentials.py](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/credentials.py) and [p4p_crypto.py](https://github.com/ArtemKiyashko/p4p_camera_sdk/blob/v0.1.16/src/p4p_camera_sdk/p4p_crypto.py) were inspected.
 
 Evidence labels below distinguish our tested behavior, external author reports/source code, and hypotheses to test.
 
@@ -33,7 +33,7 @@ The table records the historical source comparison. The XG-23 test confirmed a d
 | Event request | device_uids array, begin/end UTC epoch seconds | Same shape |
 | Event response | data.items, uid, itemid, et_utc, img_url, type, battery etc. | uid, itemid, et_utc, img_url documented; other fields need verification |
 
-Source: [ENDPOINTS.md, lines 9–145](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/ENDPOINTS.md#L9-L145), compared with this project's cloud_probe.py and pinned SDK credentials.py.
+Source: [ENDPOINTS.md, lines 9–145](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/ENDPOINTS.md#L9-L145), compared with this project's cloud_probe.py and the former SDK credentials.py.
 
 Caveats: ENDPOINTS.md describes a working server.py but that file is absent from the pinned public tree. Its reported REST behavior is therefore documentation evidence, not an inspected executable implementation. Another historical document lists GET/device_list and Bearer authentication; ENDPOINTS.md explicitly prefers POST and X-Ubia-Auth-UserToken based on the author's experience. Verify with normal authorized UBox account requests rather than treating either description as a current API contract. Do not assume cross-login, token interchangeability, regional portal equivalence or continued availability of these app versions. UBox's photo event type, battery value meaning, capture versus event-end timestamp, retention, pagination, entitlement and latest_active_utc are unverified for the XG-23. The UBox notes label online_state=2 as online; do not import that interpretation as proof of physical reachability.
 
@@ -41,19 +41,19 @@ Design proposal after validation: an explicit provider/account abstraction with 
 
 ## 2. Shared P4P ancestry and practical differences
 
-The external project documents a vendor P4P envelope, master/relay discovery, KCP reliable UDP and an RDT layer. Its video path confirms standard 24-byte KCP segment headers and 32-byte RDT media headers (not a claim that SD file/control frames all use that format). Our current implementation already inherits the UBox crypto/handshake lineage through the pinned SDK and adds DL04-specific corrections.
+The external project documents a vendor P4P envelope, master/relay discovery, KCP reliable UDP and an RDT layer. Its video path confirms standard 24-byte KCP segment headers and 32-byte RDT media headers (not a claim that SD file/control frames all use that format). The [internal DL04 codec](../src/ucon_trailcam_smtp/camera/_p4p.py) adapts the upstream MIT-licensed implementation, retains the notice and includes DL04-specific corrections.
 
 | Detail | External source | Our validated path / proposed test |
 | --- | --- | --- |
 | KCP binding | Python kcp >=0.1.6; reference experiments use 0.1.6 | Same installed version on reference server; pin in production packaging |
-| Full-block crypto | Rotation, XOR, byte permutation; same algorithm in vendored SDK | SDK 0.1.16 supplies the current implementation. The [offline suite](../research/xg23/README.md#what-the-tests-cover) exercises a separate codec excerpt. |
+| Full-block crypto | Rotation, XOR, byte permutation; same algorithm in vendored SDK | The DL04 codec handles the full block and the DL04 tails. The [offline suite](../research/xg23/README.md#what-the-tests-cover) exercises a separate codec excerpt. |
 | Short crypto tails | encode/decode apply XOR only for all remaining bytes | DL04 correction handles power-of-two tails 2/4/8 bytes; test on UBox, not yet assumed universal |
-| Outbound relay KCP | wrap_relay_kcp returns plaintext; _relay_one_cycle sends it directly | DL04 relay_compat encodes the complete envelope before sending |
+| Outbound relay KCP | wrap_relay_kcp returns plaintext; _relay_one_cycle sends it directly | The DL04 codec encodes the complete envelope before sending |
 | Relay binding | Compact alive accepted as stream-response alias; conversation echoed | DL04 verifies the echoed requested conversation and uses validated compact response; keep fail-closed checks |
 | Receive handling | Direct stream loop calls get_received once per datagram; relay path uses best-effort manual reassembly with gaps | Our receive path drains all queued KCP messages and buffered application frames; gap skipping is unacceptable for originals |
 | Output goal | Live HEVC clips/snapshots; short relay bootstrap observed | Complete SD JPEG with metadata size, MD5, SHA256, safe native filename and receipt |
 
-Sources: [p4p_crypto.py](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/p4p_crypto.py), especially lines 35–85 and 137–192; [p4p_stream.py](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/p4p_stream.py), especially lines 424–454 and 545–584; [KCP_DEMUX.md](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/KCP_DEMUX.md#L13-L64). Local comparison: h4_crypto.py, h4_receive.py, probe.py relay_compat and existing development history.
+Sources: [p4p_crypto.py](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/p4p_crypto.py), especially lines 35–85 and 137–192; [p4p_stream.py](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/p4p_stream.py), especially lines 424–454 and 545–584; [KCP_DEMUX.md](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/docs/KCP_DEMUX.md#L13-L64). The [former source tree](https://github.com/nocusham/ucon-trailcam-smtp/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc) contains the historical SDK adapters and H4 overrides.
 
 The external author reports about one GOP (roughly two seconds of video) from the relay and repeated KCP windows without progress. The author proposes that upstream ACKs may not reach or be applied by the camera; the findings document also allows missing upstream fields or bounded bootstrap behavior. A phone test using relay-only transport reportedly succeeded. Our DL04 path achieved complete file transfer under different camera/network/client conditions. The XG-23 read probe has since verified full MP4 transfers and observed intermittent timeouts before valid device info. The cause of the reported external failure remains open. Distinguish wake acknowledgement, binding, camera KCP progress, native control reply and file completion in diagnostics. Avoid persistent live streams, unnecessary wake bursts and gap-tolerant reconstruction for battery-operated original retrieval. Do not hard-code historical server IPs or open inbound ports simply because an older external example uses a VPS. [XG-23 relay evidence](development/XG23_UBOX_EVIDENCE.md#relay-readiness-and-device-controls)
 
@@ -85,11 +85,11 @@ Retain the event-driven approach: passive authenticated cloud polling, no direct
 
 ## 6. Recommended architecture for later multi-provider support
 
-Keep one application and reuse the queue, mail routing, retries, telemetry, retention and any future image footer. The [internal camera library plan](INTERNAL_CAMERA_LIBRARY.md) starts with private DL04 use. The service keeps SDK 0.1.16 as its reference until the replacement passes comparison and endurance tests. XG-23 and WT08 support has [separate acceptance criteria](https://github.com/nocusham/ucon-trailcam-smtp/issues/32).
+Keep one application and reuse the queue, mail routing, retries, telemetry, retention and any future image footer. The [internal camera library plan](INTERNAL_CAMERA_LIBRARY.md) starts with private DL04 use. The [step 10 candidate](development/TEST_EVIDENCE.md#sdk-removal) uses the internal DL04 reader throughout. XG-23 and WT08 support has [separate acceptance criteria](https://github.com/nocusham/ucon-trailcam-smtp/issues/32).
 
 For future multi-provider support, separate account authentication from camera-specific transport. Scope tokens, cloud cursors, login and API incidents and backoff to the provider and account. Avoid assuming that a camera UID is globally unique. Preserve sent and uncertain receipts across any schema migration, document backup and rollback, and test deduplication.
 
-Select validated transports explicitly. Reject unsupported cameras and keep newly discovered cameras disabled. Keep the current SDK compatibility changes scoped to a single sequential session. Isolate them before attempting parallel sessions. These multi-provider options are still proposals.
+Select validated transports explicitly. Reject unsupported cameras and keep newly discovered cameras disabled. Keep each DL04 session sequential. These multi-provider options are still proposals.
 
 ## 7. Staged test plan
 
@@ -133,7 +133,7 @@ The verified DL04 behavior applies to persistent motion capture for the tested f
 
 ## 8. Reuse and licensing
 
-The external repository contains an [MIT LICENSE](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/LICENSE) with an interoperability disclaimer; GitHub metadata classifies it as Other/NOASSERTION. The text grants MIT permissions subject to retaining the notices. The current SDK explicitly attributes its vendored codec to that project. The [XG-23 offline suite](../research/xg23/README.md#provenance-and-privacy) records the source revisions and retains the MIT notices for its codec excerpt and KCP sources. Preserve applicable notices and component provenance in future code imports. The SDK-wide license question is still open under Phase D. [XG-23 provenance](development/XG23_UBOX_EVIDENCE.md#implementation-provenance-and-project-decision) · [SDK license request](https://github.com/ArtemKiyashko/p4p_camera_sdk/issues/1)
+The external repository contains an [MIT LICENSE](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/LICENSE) with an interoperability disclaimer; GitHub metadata classifies it as Other/NOASSERTION. The text grants MIT permissions subject to retaining the notices. The former SDK explicitly attributes its vendored codec to that project. The [XG-23 offline suite](../research/xg23/README.md#provenance-and-privacy) records the source revisions and retains the MIT notices for its codec excerpt and KCP sources. Preserve applicable notices and component provenance in future code imports. The SDK-wide license question is still open under Phase D. [XG-23 provenance](development/XG23_UBOX_EVIDENCE.md#implementation-provenance-and-project-decision) · [SDK license request](https://github.com/ArtemKiyashko/p4p_camera_sdk/issues/1)
 
 Potential upstream feedback after successful model validation: narrowly scoped tests for encoded relay output, tail handling and complete receive-queue draining, with synthetic fixtures and sanitized aggregate observations. Do not present DL04 results as proof of the cause of issue #4; do not post private captures or identifiers. No external issue or pull request created by this review.
 

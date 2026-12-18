@@ -7,12 +7,13 @@ import struct
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from tools import dl04_coverage as coverage
 from tools import dl04_pcap as pcap
 from tools import dl04_record as record
 from tools import dl04_repeats as repeats
@@ -100,6 +101,48 @@ class RecorderTests(unittest.TestCase):
         for data in (b'', HEADER[:13], HEADER[:-4] + bytes(4), HEADER + b'\0', HEADER + entry(SECRET)[:-1]):
             with self.subTest(length=len(data)), self.assertRaises((ValueError, struct.error)):
                 list(pcap.packets(BytesIO(data)))
+
+    def test_https_reads_only_new_records_even_after_a_large_prefix(self):
+        begin = 120 * 1024**2
+        data = pair(443)
+        with self.raw.open('r+b') as out:
+            out.seek(begin)
+            out.write(data)
+        with pcap.private_file(self.raw) as file:
+            stream = Mock(wraps=file)
+            with patch.object(pcap, 'private_file', return_value=nullcontext(stream)):
+                coverage.verify(self.raw, begin, begin + len(data))
+            stream.seek.assert_called_once_with(begin)
+            self.assertEqual(sum(call.args[0] for call in stream.read.call_args_list), 24 + len(data))
+
+    def test_two_directions_on_different_tcp_flows_are_insufficient(self):
+        other = bytearray(frame(443, True))
+        struct.pack_into('!H', other, 36, 49153)
+        self.append(entry(frame(443)) + entry(bytes(other)))
+        with self.assertRaises(ValueError):
+            coverage.verify(self.raw, 24, self.raw.stat().st_size)
+
+    def test_timeline_limit_includes_exactly_4096_complete_rows(self):
+        path = self.home / pcap.TIMELINE
+        row = b'{"event":"test","utc_ns":1,"monotonic_ns":1}\n'
+        path.write_bytes(row * 4096)
+        path.chmod(0o600)
+        rows, clean = pcap.read_events(self.home)
+        self.assertEqual((len(rows), clean), (4096, True))
+        with path.open('ab') as out:
+            out.write(row)
+        rows, clean = pcap.read_events(self.home)
+        self.assertEqual((len(rows), clean), (4096, False))
+
+    def test_abrupt_exit_keeps_the_prefix_but_cannot_certify_it(self):
+        recorder = self.start()
+        recorder.log(event='delivery_start', port=587, phase='endurance')
+        self.append(pair(53))
+        recorder.logfile.close()
+        result = record.inspect_capture(self.home)
+        self.assertEqual(result['capture']['status'], 'incomplete')
+        self.assertIsNone(result['probe_exit'])
+        self.assertEqual(result['capture']['packets'], 2)
 
     def test_offline_review_counts_transport_repeats_without_identifiers(self):
         body = struct.pack('<4I', 0x1000004, 0, 1224, 263) + SECRET.ljust(1224, b'\0')
@@ -321,6 +364,75 @@ class RecorderTests(unittest.TestCase):
         for flag in ('-t', '-u', '-T', '-U'):
             self.assertEqual(command[command.index(flag) + 1], 'none')
         self.assertEqual(command[-3:], ['dl04_session', '--live', '--directory-only'])
+
+    def test_trial_controller_rejects_host_root_before_launch(self):
+        with (patch.object(record, '_dependencies', return_value=True),
+              patch.object(record.os, 'geteuid', return_value=0) as uid,
+              patch.object(record.subprocess, 'run') as command, redirect_stdout(StringIO())):
+            self.assertFalse(record.trial_supported())
+            self.assertEqual(record.launch('dl04_endurance', ['--live']), 1)
+            command.assert_not_called()
+            uid.return_value = 1200
+            self.assertTrue(record.trial_supported())
+
+    def test_trial_launcher_identity_round_trips_without_changing_cli_arguments(self):
+        args = ['--phase', 'pilot', '--live']
+        with (patch.object(record.os, 'geteuid', return_value=1200),
+              patch.object(record, '_NS') as net, patch.object(record, '_USER_NS') as user):
+            user.stat.return_value.st_ino = 11
+            net.stat.return_value.st_ino = 21
+            command = record._command(self.home, 'dl04_endurance', args)
+        directory, parent_ns, program, *internal = command[command.index('--worker') + 1:]
+        seen = []
+
+        def trial(argv):
+            seen.append((record.active().trial_launcher, argv))
+            return 0
+
+        resolver = SimpleNamespace(Resolver=lambda **kw: SimpleNamespace())
+        with (patch.dict('sys.modules', {'dns.resolver': resolver}), patch.object(record, 'importlib') as modules,
+              patch.object(record.signal, 'alarm'), patch.object(record.os, 'umask')):
+            modules.import_module.return_value.main = trial
+            self.assertEqual(record._worker(Path(directory), int(parent_ns), program, internal), 0)
+            modules.import_module.assert_called_once_with('tools.dl04_endurance')
+        self.assertEqual(seen, [(record.TrialIdentity(1200, 11, 21), args)])
+        self.assertFalse(record.isolated())
+
+    def test_trial_child_requires_the_launchers_single_uid_mapping(self):
+        launcher = record.TrialIdentity(1200, 11, 21)
+        mapping = self.home / 'uid_map'
+        with (patch.object(record, '_UID_MAP', mapping), patch.object(record.TrialIdentity, 'current') as current):
+            current.return_value = record.TrialIdentity(0, 12, 22)
+            self.assertFalse(launcher.matches_child())  # Missing map.
+            for data in (b'', b'\xff', b'0 0 4294967295', b'0 0 1', b'0 1201 1', b'1 1200 1',
+                         b'0 1200 2', b'0 1200 1\n1 1500 1', b'0 1200 1 extra'):
+                with self.subTest(data=data):
+                    mapping.write_bytes(data)
+                    self.assertFalse(launcher.matches_child())
+            mapping.write_text('0 0 1\n')
+            self.assertFalse(record.TrialIdentity(0, 11, 21).matches_child())
+            mapping.write_text('0 1200 1\n')
+            self.assertTrue(launcher.matches_child())
+            for child in ((0, 11, 22), (0, 12, 21), (1201, 11, 22)):
+                with self.subTest(child=child):
+                    current.return_value = record.TrialIdentity(*child)
+                    self.assertFalse(launcher.matches_child())
+            current.return_value = record.TrialIdentity(1200, 11, 22)
+            self.assertTrue(launcher.matches_child())
+            current.return_value = record.TrialIdentity(1200, 12, 22)
+            self.assertFalse(launcher.matches_child())
+            mapping.write_text('1200 1200 1\n')
+            self.assertTrue(launcher.matches_child())
+
+    def test_trial_requires_launcher_and_healthy_private_recorder(self):
+        recorder = self.start()
+        with (patch.object(record, '_ACTIVE', recorder), patch.object(record, '_dependencies', return_value=True),
+              patch.object(record.TrialIdentity, 'current', return_value=record.TrialIdentity(1200, 11, 22))):
+            self.assertFalse(record.trial_supported())
+            recorder.trial_launcher = record.TrialIdentity(1200, 11, 21)
+            self.assertTrue(record.trial_supported())
+            self.raw.chmod(0o644)
+            self.assertFalse(record.trial_supported())
 
     def test_absent_dependency_or_no_space_never_runs_child(self):
         with (patch.object(record.os, 'access', return_value=False), redirect_stdout(StringIO()),

@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import socket
 import stat
 import struct
@@ -12,17 +13,22 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
 from ucon_trailcam_smtp.camera import CameraError, Reason, Stage
 
+from . import dl04_coverage as coverage
 from . import dl04_pcap as pcap
 from .dl04_evidence import write_json
 
-_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original', 'dl04_service', 'dl04_worker')
+_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original', 'dl04_service', 'dl04_worker',
+             'dl04_endurance')
 _DNS = '169.254.1.1'  # Namespace-only translation to the host's configured resolver.
 _NS = Path('/proc/self/ns/net')
+_USER_NS = Path('/proc/self/ns/user')
+_UID_MAP = Path('/proc/self/uid_map')
 _ROOT = Path(__file__).resolve().parents[1]
 _RESERVE = 32 * 1024**2
 _ACTIVE: 'Recorder | None' = None
@@ -82,21 +88,19 @@ def _check_https(boundary: int) -> None:
     """Require new bidirectional TLS payload after each request starts."""
     if _ACTIVE is None or not _ACTIVE.healthy(force=True):
         raise ValueError
-    directions = set()
+    end = _ACTIVE.last_size
     try:
-        with pcap.private_file(_ACTIVE.raw) as stream:
-            for _, data, original in pcap.packets(stream):
-                if stream.tell() - 16 - len(data) < boundary:
-                    continue
-                info = pcap.classify(data)
-                if info and info[0] == 'https' and info[2] and len(data) == original:
-                    directions.add(info[1])
-                    if len(directions) == 2:
-                        return
+        coverage.verify(_ACTIVE.raw, boundary, end)
     except (OSError, ValueError, struct.error):
-        pass
-    _ACTIVE.failed = True
-    raise ValueError
+        _ACTIVE.failed = True
+        raise ValueError from None
+    if _ACTIVE.strict:
+        event('exchange', kind='https', begin=boundary, end=end)
+
+
+def active() -> 'Recorder':
+    check()
+    return _ACTIVE
 
 
 def service_workspace() -> Path:
@@ -116,13 +120,48 @@ def _private(directory: Path) -> bool:
             and stat.S_IMODE(info.st_mode) == 0o700 and not directory.resolve().is_relative_to(_ROOT))
 
 
+@dataclass(frozen=True)
+class TrialIdentity:
+    """Compare the trial controller and its pasta child across namespaces."""
+    uid: int
+    user_ns: int
+    net_ns: int
+
+    @classmethod
+    def current(cls) -> 'TrialIdentity':
+        return cls(os.geteuid(), _USER_NS.stat().st_ino, _NS.stat().st_ino)
+
+    def matches_child(self) -> bool:
+        try:
+            if not 0 < self.uid < 2**32 - 1 or self.user_ns <= 0 or self.net_ns <= 0:
+                return False
+            child = self.current()
+            if child.net_ns == self.net_ns:
+                return False
+            if child.user_ns == self.user_ns:
+                return child.uid == self.uid
+            # A rootless pasta child can see UID 0. Require exactly one ID,
+            # mapped back to the operator who launched this specific trial.
+            rows = _UID_MAP.read_text(encoding='ascii').splitlines()
+            return (child.uid in (0, self.uid) and len(rows) == 1
+                    and rows[0].split() == [str(child.uid), str(self.uid), '1'])
+        except (OSError, UnicodeError):
+            return False
+
+
 class Recorder:
     """Observe the capture writer. A failed check is sticky, even during graceful cleanup."""
 
     def __init__(self, directory: Path):
         self.directory = directory
+        self.trial_launcher: TrialIdentity | None = None
         self.raw = directory / pcap.RAW
         self.failed = False
+        self.strict = False
+        self.limit = pcap.LIMIT
+        self.started = time.monotonic()
+        self.offset = time.time() - self.started
+        self.deadline = float('inf')
         self.last_size = 0
         self.next_check = 0.0
         self.dns_seen = False
@@ -141,7 +180,9 @@ class Recorder:
             info = self.raw.lstat()
             if (not stat.S_ISREG(info.st_mode) or info.st_ino != self.inode or info.st_nlink != 1
                     or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
-                    or not max(24, self.last_size) <= info.st_size < pcap.LIMIT
+                    or not max(24, self.last_size) <= info.st_size < self.limit
+                    or now >= self.deadline
+                    or (self.strict and abs(time.time() - now - self.offset) >= 0.1)
                     or not _private(self.directory) or shutil.disk_usage(self.directory).free < _RESERVE):
                 self.failed = True
             self.last_size = info.st_size
@@ -248,9 +289,16 @@ def _worker(directory: Path, parent_ns: int, program: str, args: list[str]) -> i
     try:
         recorder.log(event='ready')
         check()
+        if program == 'dl04_endurance':
+            uid, user_ns, *args = args
+            recorder.trial_launcher = TrialIdentity(int(uid), int(user_ns), parent_ns)
         with patch.object(socket, 'getaddrinfo', _lookup(resolver, recorder)):
             if program == 'check_dns':
+                recorder.limit = 1024**2
+                recorder.deadline = recorder.started + 60
+                signal.alarm(60)
                 event('dns_check')
+                check()
                 socket.getaddrinfo('portal-uni-acc.ubiam.com.', 443, socket.AF_INET, socket.SOCK_STREAM)
                 code = 0
             else:
@@ -258,6 +306,8 @@ def _worker(directory: Path, parent_ns: int, program: str, args: list[str]) -> i
     except (KeyboardInterrupt, Exception):  # noqa: BLE001 - private child errors stay local
         recorder.log(event='interrupted')
     finally:
+        if program in ('check_dns', 'dl04_endurance'):
+            signal.alarm(0)
         _ACTIVE = None
         recorder.log(event='finished', exit_code=code)
         try:
@@ -269,16 +319,34 @@ def _worker(directory: Path, parent_ns: int, program: str, args: list[str]) -> i
 
 
 def _command(directory: Path, program: str, args: list[str]) -> list[str]:
+    if program == 'dl04_endurance':
+        launcher = TrialIdentity.current()
+        parent_ns = launcher.net_ns
+        args = [str(launcher.uid), str(launcher.user_ns), *args]
+    else:
+        parent_ns = _NS.stat().st_ino
     return ['/usr/bin/pasta', '-f', '-q', '-4', '--config-net', '--no-map-gw',
             '-t', 'none', '-u', 'none', '-T', 'none', '-U', 'none',
             '--dns-forward', _DNS, '--pcap', str(directory / pcap.RAW), '--',
             sys.executable, '-E', '-s', '-B', '-m', 'tools.dl04_record',
-            '--worker', str(directory), str(_NS.stat().st_ino), program, *args]
+            '--worker', str(directory), str(parent_ns), program, *args]
+
+
+def _dependencies() -> bool:
+    return (sys.platform == 'linux' and os.access('/usr/bin/pasta', os.X_OK)
+            and importlib.util.find_spec('dns') is not None and _NS.exists())
 
 
 def _supported() -> bool:
-    return (sys.platform == 'linux' and os.geteuid() != 0 and os.access('/usr/bin/pasta', os.X_OK)
-            and importlib.util.find_spec('dns') is not None and _NS.exists())
+    return os.geteuid() != 0 and _dependencies()
+
+
+def trial_supported() -> bool:
+    if _ACTIVE is None:
+        return _supported()
+    launcher = _ACTIVE.trial_launcher
+    return (launcher is not None and launcher.matches_child() and _dependencies()
+            and _ACTIVE.healthy(force=True))
 
 
 def inspect_capture(directory: Path, process_exit: int | None = None) -> dict:

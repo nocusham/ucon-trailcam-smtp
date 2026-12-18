@@ -89,7 +89,7 @@ def review(directory: Path) -> list[dict]:
     starts: list[int] = []
     attempts: list[_Attempt] = []
     for row in events:
-        if row.get('event') == 'account':
+        if row.get('event') in ('account', 'read_start'):
             starts.append(row['utc_ns'])
             attempts.append(_Attempt())
         if attempts and 'event' in row:

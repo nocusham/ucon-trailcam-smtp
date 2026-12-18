@@ -38,20 +38,27 @@ def header(stream: BinaryIO) -> tuple[str, int, int]:
     return endian, scale, snap
 
 
-def packets(stream: BinaryIO) -> Iterator[tuple[int, bytes, int]]:
+def packets(stream: BinaryIO, *, begin=24, end=None) -> Iterator[tuple[int, bytes, int]]:
     """Yield the intact prefix even when the last write was interrupted."""
     endian, scale, snap = header(stream)
-    while row := stream.read(16):
+    if not 24 <= begin <= (LIMIT if end is None else end) <= LIMIT:
+        raise ValueError
+    if begin != 24:
+        stream.seek(begin)
+    while end is None or stream.tell() < end:
+        row = stream.read(16)
+        if not row and end is None:
+            break
         sec, part, stored, original = struct.unpack(endian + '4I', row)
         if part >= scale or not 0 < stored <= min(snap, original, 131072) or stream.tell() + stored > LIMIT:
             raise ValueError
         data = stream.read(stored)
-        if len(data) != stored:
+        if len(data) != stored or (end is not None and stream.tell() > end):
             raise ValueError
         yield sec * 10**9 + part * (10**9 // scale), data, original
 
 
-def classify(frame: bytes) -> tuple[str, str, int] | None:
+def classify(frame: bytes, smtp_port=None) -> tuple[str, str, int] | None:
     """Return scope, direction and transport payload length for supported IPv4 packets."""
     if len(frame) < 14:
         raise ValueError
@@ -77,10 +84,12 @@ def classify(frame: bytes) -> tuple[str, str, int] | None:
         offset = 4 * (data[12] >> 4)
         if not 20 <= offset <= len(data):
             raise ValueError
-    ports = (53, 443) if ip[9] == 6 else (53, 10240, 20001)
+    ports = (53, 443, smtp_port) if ip[9] == 6 else (53, 10240, 20001)
     if (src in ports) == (dst in ports):
         return None
-    return _PORTS[src if src in ports else dst], 'received' if src in ports else 'sent', len(data) - offset
+    port = src if src in ports else dst
+    scope = 'smtp' if ip[9] == 6 and port == smtp_port else _PORTS[port]
+    return scope, 'received' if src in ports else 'sent', len(data) - offset
 
 
 def read_events(directory: Path) -> tuple[list[dict], bool]:
@@ -101,6 +110,8 @@ def read_events(directory: Path) -> tuple[list[dict], bool]:
                     or ('event' in item) == ('attempt' in item)):
                 break
             rows.append(item)
+        else:
+            return rows, not file.read(1)
     return rows, False
 
 
@@ -116,10 +127,12 @@ def review(directory: Path, *, save: bool = False, recorder_ok: bool = True) -> 
     times = [row['utc_ns'] for row in marks]
     drift = [row['utc_ns'] - row['monotonic_ns'] for row in marks]
     aligned = bool(times and times == sorted(times) and max(drift) - min(drift) < 100_000_000)
-    counts = _counts(_PORTS.values())
-    # Keep late responses with the preceding attempt until the next account
-    # access. Never let a surplus in one session hide a deficit in another.
-    starts = [row['utc_ns'] for row in marks if row['event'] == 'account']
+    from .dl04_coverage import Coverage
+    coverage = Coverage(marks)
+    counts = _counts([*_PORTS.values(), 'smtp'] if coverage.strict else _PORTS.values())
+    # Keep late responses with the preceding attempt. One worker account
+    # session may contain several separate native reads.
+    starts = [row['utc_ns'] for row in marks if row['event'] == ('read_start' if coverage.strict else 'account')]
     per_attempt = [_counts(('directory', 'relay')) for _ in starts]
     spans: dict[int, list[int]] = {}
     total = truncated = malformed = 0
@@ -137,7 +150,9 @@ def review(directory: Path, *, save: bool = False, recorder_ok: bool = True) -> 
                     truncated += 1
                     continue
                 try:
-                    info = classify(data)
+                    info = classify(data, coverage.port)
+                    if coverage.strict:
+                        coverage.observe(stream.tell(), data, info)
                 except (ValueError, struct.error):
                     malformed += 1
                     continue
@@ -164,7 +179,8 @@ def review(directory: Path, *, save: bool = False, recorder_ok: bool = True) -> 
                 socket_truncated += udp['possibly_truncated']
                 for key in expected[scope]:
                     expected[scope][key] += udp[key]
-                    if index >= len(per_attempt) or per_attempt[index][scope][key] < udp[key]:
+                    if (index >= len(per_attempt) or per_attempt[index][scope][key] < udp[key]
+                            or (coverage.strict and per_attempt[index][scope][key] != udp[key])):
                         reconciled = False
     difference = {scope: {key: counts[scope][key] - value for key, value in values.items()}
                   for scope, values in expected.items()}
@@ -175,12 +191,18 @@ def review(directory: Path, *, save: bool = False, recorder_ok: bool = True) -> 
     tls_seen = bool(counts['https']['sent_bytes'] and counts['https']['received_bytes'])
     ok = (recorder_ok and clean and finished and aligned and reconciled and dns_seen and (tls_seen or not login)
           and not (truncated or malformed or deficits))
+    if coverage.strict:
+        ok = (ok and coverage.complete() and not socket_truncated
+              and not any(v for group in difference.values() for v in group.values()))
     report = {'status': 'checked' if ok else 'incomplete', 'packets': total, 'dropped': None,
               'truncated': truncated, 'malformed': malformed, 'aligned': aligned, 'finished': finished,
               'attempts_reconciled': reconciled if aligned and starts else None,
               'readable': clean, 'dns_both_ways': dns_seen, 'https_both_ways': tls_seen,
               'socket_possible_truncations': socket_truncated, 'captured': counts,
               'captured_minus_socket': difference}
+    if coverage.strict:
+        report['exchanges'] = coverage.totals()
+        report['captured_by_read'] = per_attempt
     if save:
         write_json(directory, 'ranges.private.json', {
             'aligned': aligned,

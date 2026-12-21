@@ -50,6 +50,27 @@ The worker (including poll-only and mail-only runs), cloud intake, configured cl
 
 The worker reserves at most one due original per camera per cycle. Its `--batch-limit` option remains accepted for existing command lines. For `history --download` the remote limit comes from `--batch-limit`, then `[cameras.download].batch_limit`, then `[download].batch_limit`, then 3. Larger selections stop before the first wake. Revalidated local copies cost no relay sessions. Plan one possible wake workflow per missing file. The SMTP limit and the [cloud and delivery checks](SERVICE.md#dl04-downloads-and-rollback) apply independently.
 
+### Image footer
+
+The optional `[cameras.image_footer]` table belongs to a single `[[cameras]]` profile. Omit it to keep sending the verified original bytes. The worker, manual camera sender and `history --send` all use this setting. The export directory always contains originals.
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `enabled` | Boolean | `false` | Append a black strip below each photo on an in-memory JPEG delivery copy. |
+| `timezone` | String | Camera clock zone, then global `timezone` | Optional named IANA zone for the footer only. The global default is `Europe/Berlin`. |
+
+For example, to label one camera's attachments in its own clock zone, add the following table to its profile.
+
+```toml
+[cameras.image_footer]
+enabled = true
+# timezone = "UTC"
+```
+
+The footer shows the local alias, a battery icon with the event charge, an antenna with the latest raw UBIA signal code for that camera, and the capture date, time and zone. Either reading can be `-` when unavailable. The signal observation can be earlier or later than the photo. Check the mail body for its time.
+
+The service validates these settings even when disabled. Unknown keys and invalid values stop loading. Older releases that predate this option reject the table. Remove it from the private configuration before rolling back to such a release. [Geometry, delivery evidence and errors](IMAGE_FOOTER.md)
+
 ## Camera SMTP
 
 Each camera entry requires a `[cameras.smtp]` table, including when disabled. A camera has a single configured sender and recipient. String fields reject control characters and leading or trailing whitespace.
@@ -73,7 +94,7 @@ Automatic and historical delivery use the camera's `[cameras.smtp]` setting. For
 max_message_bytes = 8388608
 ```
 
-The standalone checkout sender uses the same default and accepts its own `--max-message-bytes` override. The manifest of a historical export and the stored delivery route describe the chosen camera and original bytes. Treat these records as private. [Size holds and sending](SERVICE.md#delivery-and-retry)
+The standalone checkout sender uses the same default and accepts its own `--max-message-bytes` override. The historical export manifest describes the original bytes. A footer-enabled delivery route also records the attachment checksums and footer contents. Treat these records as private. [Size holds and sending](SERVICE.md#delivery-and-retry)
 
 An enabled unencrypted camera route produces a warning at worker startup. A standalone JPEG probe confirmed SMTP acceptance and Revierwelt portal import over plain SMTP on the documented port 5025. The forum-reported port 5465 was investigated as a TLS diagnostic. The December 7 probe on that port failed certificate verification before authentication. Both ports advertised a 10 MiB limit for the full SMTP message during the test. [Revierwelt instructions](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [SMTP import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
 

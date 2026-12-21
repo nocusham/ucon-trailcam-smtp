@@ -9,6 +9,11 @@ def valid_event_timestamp(value):
     return type(value) is int and 0 < value <= 4102444800
 
 
+def event_battery(item):
+    value = item.get('battery')
+    return value if type(value) is int and 0 <= value <= 100 else None
+
+
 def event_metadata(item):
     if not isinstance(item, dict):
         raise ValueError('Event metadata must be an object')

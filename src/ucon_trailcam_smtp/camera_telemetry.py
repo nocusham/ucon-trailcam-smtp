@@ -1,6 +1,7 @@
 """Allowlisted passive cloud telemetry and optional inactivity observations."""
 from dataclasses import dataclass
 
+from ucon_trailcam_smtp.event_metadata import valid_event_timestamp
 from ucon_trailcam_smtp.health_alerts import init_health, observe
 from ucon_trailcam_smtp.smtp_retry import table_exists
 
@@ -40,6 +41,13 @@ class CameraObservation:
     device_name: str | None
     signal: int | None
     observed_utc: int
+
+
+def observed_signal(observation):
+    """Only show a raw device code when its observation can also be dated."""
+    if observation is not None and valid_event_timestamp(observation.observed_utc):
+        return integer(observation.signal, 0, 255)
+    return None
 
 
 def camera_observation(device, now):

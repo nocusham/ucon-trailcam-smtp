@@ -81,7 +81,7 @@ def select_latest(items, uid):
     return candidates[0]
 
 
-def validate_image(data, *, formats=tuple(FORMATS)):
+def validate_image(data, *, formats=tuple(FORMATS), check_decoded=None):
     """Verify structure and fully decode a bounded single-frame raster image."""
     try:
         with warnings.catch_warnings():
@@ -95,6 +95,8 @@ def validate_image(data, *, formats=tuple(FORMATS)):
                 im.verify()
             with Image.open(BytesIO(data), formats=formats) as im:
                 im.load()
+                if check_decoded is not None:
+                    check_decoded(im)
         return FORMATS[fmt], width, height
     except ImageError:
         raise
@@ -102,9 +104,9 @@ def validate_image(data, *, formats=tuple(FORMATS)):
         raise ImageError('Cloud image: invalid or incomplete image') from None
 
 
-def validate_original(data):
+def validate_original(data, *, check_decoded=None):
     """SD-card originals use the JPEG decoder only."""
-    return validate_image(data, formats=('JPEG',))
+    return validate_image(data, formats=('JPEG',), check_decoded=check_decoded)
 
 
 async def fetch_image(client, item, output_dir):

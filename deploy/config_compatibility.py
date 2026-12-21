@@ -14,6 +14,7 @@ def check_config(config, secrets):
     from ucon_trailcam_smtp.health_alerts import load_alerts
     from ucon_trailcam_smtp.local_credentials import read_secret_values
 
+    # The shared parser also validates optional image_footer settings on disabled profiles.
     profiles = [profile for profile in load_profiles(config) if profile.enabled]
     if not profiles:
         raise ValueError('No enabled cameras')

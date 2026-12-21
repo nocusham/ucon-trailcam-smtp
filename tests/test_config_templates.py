@@ -30,8 +30,11 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(profile.download_batch_limit, 3)
         self.assertEqual((profile.reader, profile.camera_timezone), ('native', 'Europe/Berlin'))
         self.assertEqual(profile.timezone, 'Europe/Berlin')
+        self.assertFalse(profile.image_footer.enabled)
+        self.assertIsNone(profile.footer_timezone)
         with path.open('rb') as source:
             raw = tomllib.load(source)
+        self.assertEqual(raw['cameras'][0]['image_footer'], {'enabled': False})
         self.assertFalse(parse_alerts(raw['alerts']).enabled)
         self.assertTrue(parse_retention(raw['retention']).enabled)
         self.assertEqual(parse_retention(raw['retention']).image_seconds, 86400)
@@ -41,6 +44,29 @@ class ConfigTemplateTests(unittest.TestCase):
         from ucon_trailcam_smtp.smtp_pacing import parse_interval
         self.assertEqual(parse_interval(raw['smtp_pacing']), 30)
         self.assertEqual(parse_logging(raw['logging']), parse_logging(None))
+
+    def test_footer_opt_in_and_timezone_precedence(self):
+        template = (CONFIG / 'config.example.toml').read_text(encoding='utf-8')
+        base = template.replace('[cameras.image_footer]\nenabled = false\n', '')
+        base = base.replace('camera_timezone = "Europe/Berlin"', 'camera_timezone = "Asia/Tokyo"')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'config.toml'
+            path.write_text(base)
+            self.assertIsNone(load_profiles(path)[0].footer_timezone)
+            for options, expected in (('', None), ('timezone = "UTC"', None),
+                                      ('enabled = true', 'Asia/Tokyo'),
+                                      ('enabled = true\ntimezone = "UTC"', 'UTC')):
+                with self.subTest(options=options):
+                    path.write_text(base + '\n[cameras.image_footer]\n' + options)
+                    profile, = load_profiles(path)
+                    self.assertEqual(profile.footer_timezone, expected)
+                    self.assertEqual((profile.timezone, profile.camera_timezone),
+                                     ('Europe/Berlin', 'Asia/Tokyo'))
+            # Legacy preview has no camera clock. Use the configured service zone.
+            legacy = base.replace('reader = "native"\ncamera_timezone = "Asia/Tokyo"', '')
+            legacy = legacy.replace('timezone = "Europe/Berlin"', 'timezone = "America/New_York"')
+            path.write_text(legacy + '\n[cameras.image_footer]\nenabled = true\n')
+            self.assertEqual(load_profiles(path, offline=True)[0].footer_timezone, 'America/New_York')
 
     def test_photo_email_timezone_defaults_and_validates_iana_name(self):
         template = (CONFIG / 'config.example.toml').read_text(encoding='utf-8')

@@ -14,6 +14,10 @@ The worker uses UTC epoch seconds for persistent event and retry timestamps. `sm
 
 The [internal camera interface](INTERNAL_CAMERA_LIBRARY.md#read-only-interface) includes an [SDK-independent Ucon account provider](INTERNAL_CAMERA_LIBRARY.md#ucon-account-discovery) and a [read-only DL04 reader](INTERNAL_CAMERA_LIBRARY.md#dl04-read-only-session). The [checkout probe](development/DL04_READ_SESSION.md) uses the independent account provider. The service keeps `cloud_api` for authorized intake. Both account paths share [Ucon request construction](../src/ucon_trailcam_smtp/camera/ucon_protocol.py). The native reader reuses the authorized UID and relay credentials without a second login or a dependency on checkout tools. The application retains cloud event intake, queue state, retries, media storage, retention, SMTP and delivery receipts.
 
+### Optional delivery copies
+
+After receipt verification, automatic and historical senders share the same preparation path in `queue_smtp`. When the [image footer](IMAGE_FOOTER.md) is enabled, `image_footer` constructs and validates one expanded JPEG per event in memory. The mail body, attachment check and MIME size calculation use this copy. The final message grouping determines which footer records are written to the private `route_json` snapshot. The route key for the server size limit stays unchanged. Original receipts, the schema, retention and whole-message resolution keep their existing roles.
+
 ## Queue state and tables
 
 | Event state | Meaning and next step |

@@ -53,6 +53,13 @@ reader = "native"
 camera_timezone = "Europe/Berlin"
 # batch_limit = 3
 
+# Optional strip below the full photo on email copies, including history --send.
+# The stored original and historical export stay unchanged.
+[cameras.image_footer]
+enabled = false
+# Optional IANA override. Otherwise use camera_timezone, then the global timezone.
+# timezone = "UTC"
+
 [cameras.smtp]
 # SMTP hostname or IP address, without a URL scheme.
 host = "smtp.example.invalid"

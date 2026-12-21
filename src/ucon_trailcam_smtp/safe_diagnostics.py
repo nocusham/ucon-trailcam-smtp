@@ -13,10 +13,23 @@ KINDS = (
     'read_error', 'write_error', 'protocol_error', 'network_error',
     'tls_error', 'smtp_auth', 'smtp_response', 'smtp_disconnect', 'smtp_error',
     'database_error', 'permission_error', 'file_missing', 'os_error',
+    'footer_render', 'footer_orientation', 'footer_validation',
     'invalid_value', 'interrupted', 'unexpected',
 )
 CLOUD_STAGES = ('login', 'device discovery', 'cloud event list')
 SMTP_STAGES = ('tls_context', 'connect', 'ehlo', 'starttls', 'auth', 'submission')
+
+
+class FooterRenderError(ValueError):
+    """Local delivery copy could not be generated."""
+
+
+class FooterOrientationError(FooterRenderError):
+    """EXIF orientation conflicts with the required canvas geometry."""
+
+
+class FooterValidationError(FooterRenderError):
+    """The encoded copy or its MIME attachment failed verification."""
 
 
 class DownloadMigrationError(ValueError):
@@ -52,6 +65,8 @@ def error_kind(exc):
         (smtplib.SMTPException, 'smtp_error'), (sqlite3.Error, 'database_error'),
         (TimeoutError, 'timeout'), (PermissionError, 'permission_error'),
         (FileNotFoundError, 'file_missing'), (OSError, 'os_error'),
+        (FooterOrientationError, 'footer_orientation'), (FooterValidationError, 'footer_validation'),
+        (FooterRenderError, 'footer_render'),
         (ValueError, 'invalid_value'),
     ):
         if isinstance(exc, cls):

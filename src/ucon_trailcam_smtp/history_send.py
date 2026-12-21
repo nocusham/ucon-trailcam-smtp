@@ -6,6 +6,7 @@ from pathlib import Path
 from ucon_trailcam_smtp.camera_telemetry import latest_camera_observation
 from ucon_trailcam_smtp.history_download import read_original
 from ucon_trailcam_smtp.history_receipts import camera_uncertain, reserve, finish, rollback_unsent
+from ucon_trailcam_smtp.image_footer import FooterBatch
 from ucon_trailcam_smtp.queue_smtp import prepare, message_batches, validate_destination
 from ucon_trailcam_smtp.mail_message import build_message
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, require_secure_authentication, smtp_failure_fields
@@ -76,6 +77,7 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,ob
             raise ValueError('Historical original has a competing cloud identity')
 
     observation = latest_camera_observation(db, profile.uid, observation)
+    footer = FooterBatch(profile.footer_timezone)
     # Verify the full requested export before the first attempt. Reverify
     # each actual message at preparation, retaining only one group in memory.
     def row(rec):
@@ -85,7 +87,8 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,ob
     def prepared(rec):
         r=row(rec)
         return r,prepare(r,safe_load,build_message,profile.sender,profile.recipient,
-                         camera_name=profile.name,observation=observation,timezone=profile.timezone)
+                         camera_name=profile.name,observation=observation,timezone=profile.timezone,
+                         footer=footer)
     for rec in records:
         check_identity(rec)
         prepared(rec)
@@ -126,7 +129,7 @@ def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,ob
             for item in group:
                 check_identity(by_id[item[1]])
             message_id = str(msg['Message-ID'])
-            reserve(db,profile.uid,[by_id[item[1]] for item in group],message_id,now(),route,
+            reserve(db,profile.uid,[by_id[item[1]] for item in group],message_id,now(),footer.route(route, group),
                     resend=resend,allow_unknown=allow_unknown)
             try:
                 send(msg)

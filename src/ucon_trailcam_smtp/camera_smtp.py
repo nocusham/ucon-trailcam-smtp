@@ -31,6 +31,12 @@ from ucon_trailcam_smtp.smtp_transport import (
 
 
 @dataclass(frozen=True)
+class ImageFooter:
+    enabled: bool = False
+    timezone: str | None = None
+
+
+@dataclass(frozen=True)
 class Camera:
     name: str
     uid: str
@@ -52,6 +58,13 @@ class Camera:
     timezone: str = DEFAULT_TIMEZONE
     reader: str | None = None
     camera_timezone: str | None = None
+    image_footer: ImageFooter = ImageFooter()
+
+    @property
+    def footer_timezone(self):
+        if self.image_footer.enabled:
+            return self.image_footer.timezone or self.camera_timezone or self.timezone
+        return None
 
     def route(self):
         return {key: getattr(self, key) for key in
@@ -73,6 +86,29 @@ def mailbox(value):
     return value
 
 
+def named_zone(zone):
+    # Exclude host-specific aliases and alternate zone database trees.
+    if (not isinstance(zone, str) or zone in ('localtime', 'posixrules')
+            or zone.startswith(('posix/', 'right/'))):
+        return False
+    try:
+        ZoneInfo(zone)
+    except (TypeError, ValueError, ZoneInfoNotFoundError):
+        return False
+    return True
+
+
+def parse_image_footer(raw):
+    if not isinstance(raw, dict) or set(raw) - {'enabled', 'timezone'}:
+        raise ValueError('Invalid camera image_footer configuration')
+    enabled = raw.get('enabled', False)
+    if type(enabled) is not bool:
+        raise ValueError('image_footer.enabled must be a boolean')
+    if 'timezone' in raw and not named_zone(raw['timezone']):
+        raise ValueError('image_footer.timezone must be a valid IANA name')
+    return ImageFooter(enabled, raw.get('timezone'))
+
+
 def camera_download(raw, default_limit, *, active):
     """An omitted reader used to select the SDK, even with a camera clock zone."""
     if not isinstance(raw, dict) or set(raw) - {'reader', 'camera_timezone', 'batch_limit'}:
@@ -83,15 +119,8 @@ def camera_download(raw, default_limit, *, active):
     # Legacy profiles can remain disabled or be inspected by the offline resolver.
     if reader != 'native' and (active or reader not in (None, 'sdk')):
         raise DownloadMigrationError
-    if zone is not None or reader == 'native':
-        # Some system zone databases also expose the host clock and alternate trees.
-        if (not isinstance(zone, str) or zone in ('localtime', 'posixrules')
-                or zone.startswith(('posix/', 'right/'))):
-            raise DownloadMigrationError
-        try:
-            ZoneInfo(zone)
-        except (TypeError, ValueError, ZoneInfoNotFoundError):
-            raise DownloadMigrationError from None
+    if (zone is not None or reader == 'native') and not named_zone(zone):
+        raise DownloadMigrationError
     return parse_batch_limit(options, default_limit), reader, zone
 
 
@@ -121,7 +150,8 @@ def load_profiles(path, *, offline=False):
     profiles = []
     names, uids, rw = set(), set(), set()
     for entry in data['cameras']:
-        if not isinstance(entry, dict) or set(entry) - {'name', 'uid', 'enabled', 'smtp', 'inactivity_warning', 'inactivity_days', 'download'}:
+        if not isinstance(entry, dict) or set(entry) - {'name', 'uid', 'enabled', 'smtp', 'inactivity_warning',
+                                                       'inactivity_days', 'download', 'image_footer'}:
             raise DeliveryError('Unknown camera option')
         name, uid = string(entry, 'name'), string(entry, 'uid')
         enabled = entry.get('enabled', True)
@@ -174,7 +204,8 @@ def load_profiles(path, *, offline=False):
             rw.add(recipient.lower())
         profiles.append(Camera(name, uid, enabled, host, port, security, sender, recipient,
                                username, password_env, mode, limit, password, inactivity_warning, inactivity_days,
-                               download_limit, max_message_bytes, timezone, reader, camera_zone))
+                               download_limit, max_message_bytes, timezone, reader, camera_zone,
+                               parse_image_footer(entry.get('image_footer', {}))))
     return profiles
 
 
@@ -245,6 +276,7 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
                            sender=p.sender, recipient=p.recipient, mode=p.mode,
                            send=send if send_enabled else None, route=p.route(), emit=emit, pacer=pacer,
                            max_message_bytes=p.max_message_bytes, timezone=p.timezone,
+                           footer_timezone=p.footer_timezone,
                            observation=observations.get(p.uid) if observations else None)
         except Exception as exc:
             emit(f'Camera {p.name}: failed; stage=delivery_prepare_or_commit {error_fields(exc)}')

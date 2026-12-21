@@ -10,7 +10,7 @@ from pathlib import Path
 from ucon_trailcam_smtp.cloud_image import (
     ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES, validate_image, validate_original,
 )
-from ucon_trailcam_smtp.event_metadata import valid_event_timestamp
+from ucon_trailcam_smtp.event_metadata import event_battery, valid_event_timestamp
 from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE, capture_time
 from ucon_trailcam_smtp.smtp_transport import transmit
 
@@ -76,7 +76,7 @@ def tag_text(value):
     return one_line(value)
 
 
-def photo_details(image, event, camera_name, observation, sd_original, timezone):
+def photo_details(image, event, camera_name, observation, sd_original, timezone, footer_text=None):
     data, _, width, height, filename = image
     size = f'{len(data):,}'.replace(',', '.') + ' Bytes'
     if len(data) >= 1024:
@@ -95,11 +95,14 @@ def photo_details(image, event, camera_name, observation, sd_original, timezone)
             lines.append('Ereignis: Foto' if kind == 1 else f'Ereignis: Typ {kind}')
     lines.extend((f'Bild: {width} × {height} Pixel', f'Dateigröße: {size}',
                   f'Dateiname: {one_line(filename)}'))
-    if sd_original:
+    if footer_text is not None:
+        lines.extend(('Bildquelle: Kopie des SD-Originals mit Fußzeile', f'Fußzeile: {footer_text}'))
+    elif sd_original:
         lines.append('Bildquelle: SD-Original')
     if event is not None:
-        battery = event.get('battery')
-        charge = f'{battery} %' if type(battery) is int and 0 <= battery <= 100 else 'unbekannt'
+        battery = event_battery(event)
+        missing = '-' if footer_text is not None else 'unbekannt'
+        charge = f'{battery} %' if battery is not None else missing
         reception = 'unbekannt'
         if observation and observation.signal is not None:
             observed = readable_time(observation.observed_utc, timezone)
@@ -117,7 +120,7 @@ def photo_details(image, event, camera_name, observation, sd_original, timezone)
 
 
 def build_message(sender, recipient, image, event=None, *, camera_name=None,
-                  observation=None, sd_original=False, timezone=DEFAULT_TIMEZONE):
+                  observation=None, sd_original=False, timezone=DEFAULT_TIMEZONE, footer_text=None):
     data, ext, _, _, filename = image
     msg = EmailMessage()
     msg['From'] = sender
@@ -125,7 +128,7 @@ def build_message(sender, recipient, image, event=None, *, camera_name=None,
     msg['Subject'] = 'Ucon Wildkamera - SMTP-Test'
     msg['Date'] = formatdate(usegmt=True)
     msg['Message-ID'] = make_msgid()
-    details = photo_details(image, event, camera_name, observation, sd_original, timezone)
+    details = photo_details(image, event, camera_name, observation, sd_original, timezone, footer_text)
     msg.set_content(f'{mail_heading()}\n\n{details}', cte='quoted-printable')
     msg.add_attachment(data, maintype='image', subtype=MIME_SUBTYPE[ext],
                        filename=filename)

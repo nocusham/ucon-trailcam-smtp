@@ -13,10 +13,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from ucon_trailcam_smtp.automatic_receipts import mark_accepted
 from ucon_trailcam_smtp.camera_telemetry import latest_camera_observation
+from ucon_trailcam_smtp.image_footer import FooterBatch
 from ucon_trailcam_smtp.mail_message import mail_heading
 from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE, camera_subject
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
-from ucon_trailcam_smtp.safe_diagnostics import error_fields
+from ucon_trailcam_smtp.safe_diagnostics import FooterValidationError, error_fields
 from ucon_trailcam_smtp.service_download import delivery_hold
 from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, release_unsent, clear_retry, table_exists
 from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, effective_limit, message_bytes, remember_limit
@@ -67,7 +68,7 @@ def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None, *, fo
 
 
 def prepare(row, load_image, build_message, sender, recipient, *, camera_name=None,
-            observation=None, timezone=DEFAULT_TIMEZONE):
+            observation=None, timezone=DEFAULT_TIMEZONE, footer=None):
     uid, ident, stamp, raw, sd, path, digest, size, width, height = row
     event = json.loads(raw)
     if (not isinstance(event, dict) or event.get('itemid') != ident
@@ -80,12 +81,20 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
     if (ext != 'jpg' or (hashlib.sha256(data).hexdigest(), len(data), w, h)
             != (digest, size, width, height)):
         raise DeliveryError('Original failed receipt verification')
+    with_footer = footer is not None and footer.timezone is not None
+    if with_footer:
+        image, text = footer.render(image, camera_name, event)
+        source = {'footer_text': text}
+    else:
+        source = {'sd_original': True}
     msg = build_message(sender, recipient, image, event, camera_name=camera_name,
-                        observation=observation, sd_original=True, timezone=timezone)
+                        observation=observation, timezone=timezone, **source)
     attachments = list(msg.iter_attachments())
     if (len(attachments) != 1 or attachments[0].get_content_type() != 'image/jpeg'
             or attachments[0].get_filename() != filename
-            or attachments[0].get_payload(decode=True) != data):
+            or attachments[0].get_payload(decode=True) != image[0]):
+        if with_footer:
+            raise FooterValidationError
         raise DeliveryError('MIME attachment differs from verified original')
     when = dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat()
     subject = (camera_subject(camera_name, [stamp], timezone=timezone) if camera_name is not None
@@ -216,7 +225,7 @@ def finish_delivery(db, rows):
 
 def process(db, rows, *, load_image, build_message, sender, recipient, send=None, emit=print,
             mode='single', route=None, pacer=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES,
-            observation=None, timezone=DEFAULT_TIMEZONE):
+            observation=None, timezone=DEFAULT_TIMEZONE, footer_timezone=None):
     if len({row[0] for row in rows}) > 1:
         raise DeliveryError('Mixed-camera SMTP batch refused; select a camera profile')
     if send is not None and rows and (camera_uncertain(db, rows[0][0]) or
@@ -229,9 +238,10 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
     camera_name = route.get('name') if route is not None else None
     if rows:
         observation = latest_camera_observation(db, rows[0][0], observation)
+    footer = FooterBatch(footer_timezone)
     prepared = [(row, prepare(row, load_image, build_message, sender, recipient,
                               camera_name=camera_name, observation=observation,
-                              timezone=timezone)) for row in rows]
+                              timezone=timezone, footer=footer)) for row in rows]
     for row, _ in prepared:
         stamp = dt.datetime.fromtimestamp(row[2], dt.timezone.utc).isoformat()
         emit(f'Original verified: {stamp} | {row[8]}x{row[9]} | {row[7]} bytes')
@@ -253,7 +263,7 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
             break
         # All events belonging to this message transition together.
         message_id, uid = str(msg['Message-ID']), group[0][0]
-        begin_delivery(db, group, message_id, route)
+        begin_delivery(db, group, message_id, footer.route(route, group))
         try:
             send(msg)
         except SMTPSizeLimit as exc:

@@ -85,7 +85,7 @@ Retain the event-driven approach: passive authenticated cloud polling, no direct
 
 ## 6. Recommended architecture for later multi-provider support
 
-Keep one application and reuse the queue, mail routing, retries, telemetry, retention and any future image footer. The [internal camera library plan](INTERNAL_CAMERA_LIBRARY.md) starts with private DL04 use. The [step 10 candidate](development/TEST_EVIDENCE.md#sdk-removal) uses the internal DL04 reader throughout. XG-23 and WT08 support has [separate acceptance criteria](https://github.com/nocusham/ucon-trailcam-smtp/issues/32).
+Keep one application and reuse the queue, mail routing, retries, telemetry, retention and the optional image footer. The [internal camera library plan](INTERNAL_CAMERA_LIBRARY.md) starts with private DL04 use. The [step 10 candidate](development/TEST_EVIDENCE.md#sdk-removal) uses the internal DL04 reader throughout. XG-23 and WT08 support has [separate acceptance criteria](https://github.com/nocusham/ucon-trailcam-smtp/issues/32).
 
 For future multi-provider support, separate account authentication from camera-specific transport. Scope tokens, cloud cursors, login and API incidents and backoff to the provider and account. Avoid assuming that a camera UID is globally unique. Preserve sent and uncertain receipts across any schema migration, document backup and rollback, and test deduplication.
 

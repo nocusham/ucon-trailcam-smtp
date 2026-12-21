@@ -42,6 +42,21 @@ class ConfigCompatibilityTests(unittest.TestCase):
         self.assertEqual(check_config(self.config,self.secrets),
                          {'enabled_cameras':1,'alerts_enabled':False})
 
+    def test_optional_footer_uses_the_same_strict_parser_during_updates(self):
+        table = '\n[cameras.image_footer]\n'
+        self.config.write_text(CONFIG + table + 'enabled=true\ntimezone="America/New_York"')
+        self.assertEqual(check_config(self.config, self.secrets)['enabled_cameras'], 1)
+        for options in ('enabled=1', 'enabled="false"', 'enabled=[]', 'quality=95',
+                        'timezone=""', 'timezone=7', 'timezone=false', 'timezone="../UTC"',
+                        'timezone="localtime"', 'timezone="right/UTC"', 'timezone="Unknown/Zone"'):
+            self.config.write_text(CONFIG + table + options)
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'image_footer'):
+                check_config(self.config, self.secrets)
+        disabled = CONFIG.replace('enabled = true', 'enabled = false\nimage_footer = true')
+        self.config.write_text(disabled)
+        with self.assertRaisesRegex(ValueError, 'image_footer'):
+            check_config(self.config, self.secrets)
+
     def test_old_profile_requires_explicit_migration_without_changing_files(self):
         for options in ('', 'reader="sdk"', 'camera_timezone="UTC"', 'reader="native"',
                         'reader="native"\ncamera_timezone="bad/zone"'):

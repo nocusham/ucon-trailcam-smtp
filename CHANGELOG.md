@@ -16,6 +16,7 @@
 
 ### Added
 
+- An optional [per-camera image footer](docs/IMAGE_FOOTER.md) for automatic, configured manual and historical mail. Existing configurations still send original JPEG bytes. The footer uses the camera clock zone unless overridden. Private delivery receipts identify the rendered attachments.
 - [Per-camera DL04 reader configuration](docs/CONFIGURATION.md#dl04-reader-selection) for automatic downloads and historical exports. The native reader verifies one original per binding and uses the same durable download and mail records. [Limits and rollback](docs/SERVICE.md#dl04-downloads-and-rollback)
 - An [isolated service check](docs/development/DL04_SERVICE.md) for either indexed motion sample, a [recorded three-cycle worker trial](docs/development/DL04_SERVICE.md#three-cycle-worker-trial) without SMTP, and [offline KCP feedback analysis](docs/development/DL04_MEASUREMENTS.md#compare-host-feedback).
 - [Automatic private PCAP recording and comparable measurements](docs/development/DL04_MEASUREMENTS.md) for all six live DL04 checkout probes. Test runs require Linux, `pasta` and a separate test dependency. The installed worker starts no recorder.

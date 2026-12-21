@@ -1,68 +1,67 @@
-# Planned feature: optional image footer
+# Optional image footer
 
-**Status.** Implementation is open. The requirements were agreed on 2026-11-26. Use the December 2 standalone Revierwelt JPEG import as the baseline for the footer acceptance test. [Revierwelt evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
+The footer is disabled by default. [Issue #35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35) tracks the remaining operator review, private TLS inbox check and Revierwelt import. The [December 2 standalone import](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) used an ordinary JPEG.
 
-## Goal
+## Configuration
 
-Trail-camera images without their own information strip should optionally receive a consistent, legible footer when sent by email. Examples from various camera vendors serve as visual guidance only; no vendor logos, private example images or GPS data are imported into the repository.
-
-Required information for version 1:
-
-| Information | Source |
-| --- | --- |
-| Camera name | Local configured camera-profile alias |
-| Battery level | Battery percentage in the specific photo event metadata |
-| Date | Event capture time, et_utc |
-| Time | The same capture time, never download or delivery time |
-
-Default: Europe/Berlin with automatic daylight saving changes, DD.MM.YYYY HH:MM:SS; an MEZ/MESZ time-zone label is useful. Display missing or invalid battery data as unknown; never fabricate or silently substitute a later reported battery level. No additional cloud or P4P query solely for the footer.
-
-## Image geometry — mandatory requirement
-
-The footer is **appended below the complete image**. It must not cover, crop, stretch or shrink any part of the photographed scene.
-
-- Preserve original width W and height H for the photo area.
-- New canvas: W x (H + F), where F is the footer height.
-- Copy the original image at position (0, 0).
-- Draw only in the additional area starting at y = H.
-- Opaque black background and high-contrast white text. No semitransparent overlay.
-- Scale text and spacing with image width, leaving sufficient margins; long valid camera names must not be clipped.
-- Default single-line style, for example: `testkamera | Akku: 87% | 26.11.2026 14:58:21`.
-- DEATTI DL04 example: 5120 x 2880 pixels plus an illustrative 120-pixel footer gives 5120 x 3000 pixels. The 120 pixels are an example calculation, not an established default height.
-
-The downloaded JPEG remains byte-identical. The delivery copy must be re-encoded as JPEG, so its bytes differ and decoded pixels may vary slightly due to JPEG compression. Do not alter the crop or resolution of the photo area. Test JPEG quality and font selection during implementation.
-
-## Configuration (draft, not supported yet)
-
-Optional per-camera subsection within the existing [[cameras]] profile:
+Add this table inside the intended `[[cameras]]` profile. Set `enabled = true` to apply the footer to that camera's worker, configured manual sender and `history --send`. Single and grouped messages use the same setting. The standalone `queue_smtp.py` command has no camera profile and continues to attach originals.
 
 ```toml
 [cameras.image_footer]
 enabled = false
+# timezone = "UTC"
 ```
 
-This is a planned TOML subsection, not a currently accepted option. Further proposed controls for style, displayed fields, time format, time zone, background/text colors, font size, spacing and height will be defined during implementation. Version 1 should produce a consistent black strip with white information without additional settings. Disabled by default; existing configurations must continue to work unchanged.
+The optional IANA `timezone` overrides the footer only. Otherwise the footer uses `[cameras.download].camera_timezone`. A profile without a camera zone, such as a legacy offline preview, uses the service's top-level `timezone` (default `Europe/Berlin`). The override never changes SD matching, mail subject and body timestamps or historical date selection. [Configuration reference](CONFIGURATION.md#image-footer)
+
+## Contents
+
+`testkamera | Akku: 87% | 26.11.2026 14:58:21 MEZ`
+
+| Field | Source |
+| --- | --- |
+| Camera | Configured profile alias, including all 1–64 characters. |
+| Battery | The photo event's integer `battery` from 0 through 100. Missing or invalid values display as `Akku: -`. Later telemetry is ignored. |
+| Capture date | Event `et_utc` converted to the effective footer time zone, formatted as `DD.MM.YYYY`. |
+| Capture time | The same event timestamp as `HH:MM:SS` with its local zone label. Berlin uses MEZ or MESZ according to the capture instant. |
+
+The renderer works entirely from local data. It makes no cloud or camera request. Version 1 uses one line without GPS, temperature, moon phase, PIR status, signal strength, vendor logos or custom layouts.
+
+## Image geometry and quality
+
+The scene occupies the original `W × H` pixels at `(0, 0)`. The renderer pastes a separate opaque black strip with white text at `y = H`. Only the text is resized to fit. The full JPEG measures `W × (H + F)`. The strip uses Pillow's built-in scalable font and needs no system fonts or additional wheel assets.
+
+| Original | Footer height F | Attachment |
+| --- | --- | --- |
+| 640 × 480 | 32 | 640 × 512 |
+| 1280 × 720 | 66 | 1280 × 786 |
+| 5120 × 2880 | 262 | 5120 × 3142 |
+
+The delivery copy is re-encoded in memory at JPEG quality 95 with 4:4:4 sampling. Decoded pixels can differ slightly due to compression. Source EXIF data is omitted. Only absent or normal EXIF orientation is accepted with a footer. Rotation or mirroring could change the visible geometry or the position of the strip.
 
 ## Processing and safety
 
-1. Download the SD original and verify it as before using MD5, JPEG validation and the local SHA256 download receipt.
-2. If disabled, attach the unchanged original bytes as before.
-3. If enabled, create a separate expanded-canvas delivery copy after original verification and before SMTP. Never overwrite the original; no permanent second image collection is necessary.
-4. Validate the delivery copy for JPEG format, full photo area, expected dimensions and correct attachment. Check the full serialized message against the effective SMTP limit after rendering and encoding the footer copy. The adopted default is 10 MiB and routes can set their own value. Verify the original against its receipt and the MIME attachment against the generated copy. [SMTP size policy](CONFIGURATION.md#camera-smtp)
-5. Preserve the original camera filename as attachment name, existing subject and mail metadata. Process each photo with its own event data, including grouped delivery and multiple cameras.
-6. On footer-generation failure, do not silently fall back to an unlabelled attachment or deliver incorrect metadata; preserve the original and pending delivery state. Classify the error locally. No camera re-download solely because rendering failed.
-7. Preserve duplicate-delivery protection, SMTP retry rules, retention and original receipts. The generated copy and actual metadata used must be auditable in the future implementation.
+1. The sender checks the event, original JPEG, SHA-256, byte count and dimensions against the download or export receipt. Without the option it attaches those exact bytes.
+2. With the footer enabled it checks the 40,000,000-pixel limit for the expanded canvas before allocation. The sender fully decodes the new JPEG and verifies its dimensions, all 16 × 16 scene block averages and each strip pixel with a tolerance for compression.
+3. The sender checks the MIME type, original filename and decoded attachment against the selected bytes. The mail body identifies each delivery copy, repeats its footer and gives the attachment dimensions, size and MD5. Each photo uses its own event, including in groups.
+4. The [SMTP size policy](CONFIGURATION.md#camera-smtp) applies to the complete serialized message after encoding. A smaller server limit can split a group. Automatic delivery holds an individually oversized event in `smtp_oversize` and later photos remain eligible. Historical delivery retains the exported original and reports a skipped image.
+5. The private message route snapshot stores the effective footer zone and the ordered list of item IDs, exact lines, attachment dimensions, byte counts and SHA-256 values under `image_footer`. All rows of a message carry the same snapshot for [resolution](SERVICE.md#historical-delivery-and-resolution). Original download and historical file receipts still describe the stored original. The renderer writes no second image collection and requires no schema migration.
+
+| Local category | Action |
+| --- | --- |
+| `footer_render` | Check the Pillow installation and the available dimensions. The text area needs at least four pixels per character on average. The expanded canvas must fit the pixel limit. |
+| `footer_orientation` | Inspect the original's EXIF orientation privately. The sender refuses to rotate or mirror the scene. |
+| `footer_validation` | Review the local encoding, decoded content and attachment checks before trying again. |
+
+These failures stop preparation before the affected message is reserved or submitted. The sender never silently substitutes an unlabelled original. The automatic event stays `downloaded` for another local attempt under normal retention rules. A failed historical preflight leaves the private export intact. No render failure schedules another camera download.
 
 ## Acceptance tests
 
-- Disabled: attachment SHA256 matches the original; existing pipeline unchanged.
-- Enabled: original SHA256 identical before and after processing; unchanged width, height increased by footer height; complete photo area without overlay.
-- Correct camera name, battery, capture date and time; unknown battery; winter/summer time and clock transitions.
-- Small and large resolutions, long aliases, day/night images, appropriate font size and JPEG quality.
-- Two camera profiles with different settings; single and grouped delivery.
-- Generation and size-validation failures without delivery or another camera access; no duplicate delivery after retry.
-- Synthetic images first, then private SMTP tests, then a single-image import check in Revierwelt using a footer copy.
+Run the [offline suites](../tests/README.md) with synthetic data. The suites cover the following cases.
 
-## Out of scope for version 1
+- Disabled and omitted settings, strict configuration checks, two profiles and unchanged source bytes.
+- Small and DL04-sized day and night images, edge markers, maximum-length aliases, contrast and clipping, invalid orientation and corrupted copies.
+- Event-only battery, missing values, both clock changes, date boundaries and IANA overrides.
+- Worker, configured manual and historical dispatch, grouped and single messages, receipt checks, size holds, smaller advertised limits, cooldown, restart and uncertain-group resolution.
 
-GPS, temperature, moon phase, PIR status, signal strength, vendor logos, multiline or vendor-specific layouts. No firmware modification or change to the image on the SD card.
+After offline review and explicit operator approval, inspect synthetic examples, verify one footer copy in a private TLS inbox, then check one JPEG import on the Revierwelt test device using port 5025. Compare the decoded attachment with its private delivery-copy SHA-256 and the stored original with its own receipt. Keep all private images, hashes and message details local.

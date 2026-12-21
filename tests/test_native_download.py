@@ -276,6 +276,98 @@ class ServiceTests(unittest.TestCase):
         self.invoke('--send', history=True)
         self.assertEqual(len(self.sent), 1)
 
+    def test_footer_failures_and_smtp_retry_reuse_one_original_across_restarts(self):
+        self.config.write_text(self.config.read_text() + '[cameras.image_footer]\nenabled=true\n')
+        self.items[0].update(battery=42, et_utc=STAMP + 2)
+        self.peer()
+        self.invoke('--send')
+        receipt, = self.sql('SELECT path,sha256,size,width,height FROM downloads')
+        for target, category in (('ImageFont.load_default', 'footer_render'),
+                                 ('validate_original', 'footer_validation')):
+            self.now += 60
+            with patch(PKG + 'image_footer.' + target, side_effect=ValueError('private-error')):
+                self.assertIn('category=' + category, self.invoke('--send', expect=1))
+            self.assertFalse(self.sent)
+            self.assertEqual(self.states(), {'first': 'downloaded'})
+            self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name IN "
+                                      "('deliveries','smtp_retries','smtp_pacing')"), [])
+        self.now += 60
+        self.result = SafeSMTPFailure('private-error')
+        self.invoke('--send', expect=1)
+        self.assertEqual(self.states(), {'first': 'downloaded'})
+        self.assertEqual(self.sql('SELECT * FROM delivery_routes'), [])
+        self.result = None
+        self.now += 60
+        self.invoke('--send')
+        self.assertEqual(len(self.sent), 1)
+        self.now += 240
+        self.invoke('--send')
+        self.now += 60
+        self.invoke('--send')
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.sent[0][1], self.sent[1][1])
+        self.assertEqual(self.states(), {'first': 'sent'})
+        self.assertEqual(self.sql('SELECT path,sha256,size,width,height FROM downloads'), [receipt])
+        self.assertEqual(Path(receipt[0]).read_bytes(), HD)
+        self.lookup.assert_awaited_once()
+        route, = self.sql('SELECT route_json FROM delivery_routes')
+        entry, = json.loads(route[0])['image_footer']['attachments']
+        self.assertEqual(entry['text'], 'fixture | Akku: 42% | 01.01.2026 00:00:22 UTC')
+        self.assertEqual(entry['sha256'], hashlib.sha256(self.sent[-1][1][0]).hexdigest())
+        self.assertNotEqual(entry['sha256'], receipt[1])
+
+    def test_historical_group_has_its_own_footer_receipts_and_unmodified_export(self):
+        self.configure(mode='grouped')
+        self.config.write_text(self.config.read_text() +
+                               '[cameras.image_footer]\nenabled=true\ntimezone="Europe/Berlin"\n')
+        self.items.append(dict(item('second', STAMP + 10), battery=64))
+        self.peer()
+        self.peer(STAMP + 10, SECOND)
+        self.invoke('--send', '--allow-unknown-history', history=True)
+        self.assertEqual(len(self.sent), 1)
+        manifest, = self.exports.glob('*/manifest.jsonl')
+        records = [json.loads(line) for line in manifest.read_text().splitlines()]
+        rows = self.sql('SELECT sha256,size,route_json FROM historical_deliveries ORDER BY et_utc')
+        self.assertEqual(rows[0][2], rows[1][2])
+        evidence = json.loads(rows[0][2])['image_footer']
+        self.assertEqual(evidence['timezone'], 'Europe/Berlin')
+        labels = ('fixture | Akku: - | 01.01.2026 01:00:20 MEZ',
+                  'fixture | Akku: 64% | 01.01.2026 01:00:30 MEZ')
+        for data, rec, row, payload, entry, label in zip(
+                (HD, SECOND), records, rows, self.sent[0][1], evidence['attachments'], labels, strict=True):
+            self.assertEqual((manifest.parent / rec['file']).read_bytes(), data)
+            self.assertEqual(row[:2], (hashlib.sha256(data).hexdigest(), len(data)))
+            self.assertEqual(entry['text'], label)
+            self.assertEqual(entry['sha256'], hashlib.sha256(payload).hexdigest())
+            self.assertNotEqual(payload, data)
+        self.assertEqual(self.lookup.await_count, 2)
+
+    def test_historical_size_hold_uses_the_rendered_message_and_preserves_the_export(self):
+        self.peer()
+        self.invoke()
+        self.config.write_text(self.config.read_text().replace(
+            '[cameras.smtp]', '[cameras.smtp]\nmax_message_bytes=8192')
+            + '[cameras.image_footer]\nenabled=true\n')
+        self.assertIn('Historical SMTP size hold', self.invoke('--send', history=True, expect=1))
+        self.assertFalse(self.sent)
+        self.assertEqual(self.states(), {'first': 'downloaded'})
+        manifest, = self.exports.glob('*/manifest.jsonl')
+        self.assertEqual((manifest.parent / json.loads(manifest.read_text())['file']).read_bytes(), HD)
+        self.lookup.assert_awaited_once()
+
+    def test_historical_footer_failure_stops_preflight_and_retains_local_export(self):
+        self.peer()
+        self.invoke()
+        self.config.write_text(self.config.read_text() + '[cameras.image_footer]\nenabled=true\n')
+        with patch(PKG + 'image_footer._encode', return_value=b'invalid'):
+            self.assertIn('category=footer_validation', self.invoke('--send', history=True, expect=1))
+        self.assertFalse(self.sent)
+        self.assertEqual(self.states(), {'first': 'downloaded'})
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='historical_deliveries'"), [])
+        manifest, = self.exports.glob('*/manifest.jsonl')
+        self.assertEqual((manifest.parent / json.loads(manifest.read_text())['file']).read_bytes(), HD)
+        self.lookup.assert_awaited_once()
+
     def test_setup_failure_has_cooldown_without_redownload(self):
         self.peer()
         self.invoke('--send')

@@ -7,6 +7,7 @@ from functools import cache
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from ucon_trailcam_smtp.camera_telemetry import observed_signal
 from ucon_trailcam_smtp.cloud_image import (
     ImageError, MAX_IMAGE_BYTES, MAX_ORIGINAL_BYTES, validate_image, validate_original,
 )
@@ -104,9 +105,10 @@ def photo_details(image, event, camera_name, observation, sd_original, timezone,
         missing = '-' if footer_text is not None else 'unbekannt'
         charge = f'{battery} %' if battery is not None else missing
         reception = 'unbekannt'
-        if observation and observation.signal is not None:
+        signal = observed_signal(observation)
+        if signal is not None:
             observed = readable_time(observation.observed_utc, timezone)
-            reception = f'UBIA-Signalwert {observation.signal} · Stand {observed}'
+            reception = f'UBIA-Signalwert {signal} · Stand {observed}'
         ident = one_line(event.get('itemid')) or 'unbekannt'
         lines.extend(('', f'Akku bei Aufnahme: {charge}', f'Empfang: {reception}',
                       '', f'UBIA-Bild-ID: {ident}'))

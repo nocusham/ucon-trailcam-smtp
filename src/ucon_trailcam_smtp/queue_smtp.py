@@ -83,7 +83,7 @@ def prepare(row, load_image, build_message, sender, recipient, *, camera_name=No
         raise DeliveryError('Original failed receipt verification')
     with_footer = footer is not None and footer.timezone is not None
     if with_footer:
-        image, text = footer.render(image, camera_name, event)
+        image, text = footer.render(image, camera_name, event, observation)
         source = {'footer_text': text}
     else:
         source = {'sd_original': True}

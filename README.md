@@ -7,7 +7,7 @@ Ucon Trailcam SMTP is an experimental, self-hosted bridge that sends original SD
 ## Capabilities
 
 - Camera-specific SMTP routing with single-image or grouped delivery. Grouped delivery is implemented and has offline coverage. Live grouped acceptance remains open.
-- An optional [image footer](docs/IMAGE_FOOTER.md) adds the camera alias, event battery and capture time below the full photo on email copies. It is off by default. Local originals stay unchanged.
+- An optional [image footer](docs/IMAGE_FOOTER.md) adds the camera alias, event battery, latest observed signal code and capture time below the full photo on email copies. It is off by default. Local originals stay unchanged.
 - Photo emails show the running version, camera name, capture time, image details and available battery and signal readings. Use the [time zone setting](docs/CONFIGURATION.md#photo-email-time-zone) to change the default `Europe/Berlin`.
 - Persistent retries, camera telemetry and optional alerts, a configurable retention policy, and explicit export or delivery of historical photos.
 - Manual operation or a generated User systemd or system service. The development installation supports backup, update, software rollback and uninstall as the installation owner.

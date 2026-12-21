@@ -278,6 +278,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_footer_failures_and_smtp_retry_reuse_one_original_across_restarts(self):
         self.config.write_text(self.config.read_text() + '[cameras.image_footer]\nenabled=true\n')
+        self.devices[1]['dynamic_info'] = {'signal': 3, 'battery': 99}
         self.items[0].update(battery=42, et_utc=STAMP + 2)
         self.peer()
         self.invoke('--send')
@@ -312,12 +313,15 @@ class ServiceTests(unittest.TestCase):
         self.lookup.assert_awaited_once()
         route, = self.sql('SELECT route_json FROM delivery_routes')
         entry, = json.loads(route[0])['image_footer']['attachments']
-        self.assertEqual(entry['text'], 'fixture | Akku: 42% | 01.01.2026 00:00:22 UTC')
+        self.assertEqual(entry['text'], 'fixture | BAT 42% | SIG 3 | 01.01.2026 00:00:22 UTC')
+        self.assertEqual(entry['signal'], 3)
+        self.assertGreater(entry['signal_observed_utc'], STAMP + 2)
         self.assertEqual(entry['sha256'], hashlib.sha256(self.sent[-1][1][0]).hexdigest())
         self.assertNotEqual(entry['sha256'], receipt[1])
 
     def test_historical_group_has_its_own_footer_receipts_and_unmodified_export(self):
         self.configure(mode='grouped')
+        self.devices[1]['dynamic_info'] = {'signal': 2, 'battery': 99}
         self.config.write_text(self.config.read_text() +
                                '[cameras.image_footer]\nenabled=true\ntimezone="Europe/Berlin"\n')
         self.items.append(dict(item('second', STAMP + 10), battery=64))
@@ -331,13 +335,14 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(rows[0][2], rows[1][2])
         evidence = json.loads(rows[0][2])['image_footer']
         self.assertEqual(evidence['timezone'], 'Europe/Berlin')
-        labels = ('fixture | Akku: - | 01.01.2026 01:00:20 MEZ',
-                  'fixture | Akku: 64% | 01.01.2026 01:00:30 MEZ')
+        labels = ('fixture | BAT - | SIG 2 | 01.01.2026 01:00:20 MEZ',
+                  'fixture | BAT 64% | SIG 2 | 01.01.2026 01:00:30 MEZ')
         for data, rec, row, payload, entry, label in zip(
                 (HD, SECOND), records, rows, self.sent[0][1], evidence['attachments'], labels, strict=True):
             self.assertEqual((manifest.parent / rec['file']).read_bytes(), data)
             self.assertEqual(row[:2], (hashlib.sha256(data).hexdigest(), len(data)))
             self.assertEqual(entry['text'], label)
+            self.assertEqual((entry['signal'], entry['signal_observed_utc']), (2, self.now))
             self.assertEqual(entry['sha256'], hashlib.sha256(payload).hexdigest())
             self.assertNotEqual(payload, data)
         self.assertEqual(self.lookup.await_count, 2)

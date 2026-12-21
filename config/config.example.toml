@@ -54,6 +54,8 @@ camera_timezone = "Europe/Berlin"
 # batch_limit = 3
 
 # Optional strip below the full photo on email copies, including history --send.
+# The battery comes from the photo event. The antenna shows the latest raw
+# device signal code. See the mail body for the signal observation time.
 # The stored original and historical export stay unchanged.
 [cameras.image_footer]
 enabled = false

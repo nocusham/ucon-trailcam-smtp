@@ -67,7 +67,9 @@ enabled = true
 # timezone = "UTC"
 ```
 
-The footer shows the local alias, event battery (`-` when unknown), capture date, time and zone. The service validates these settings even when disabled. Unknown keys and invalid values stop loading. Older releases that predate this option reject the table. Remove it from the private configuration before rolling back to such a release. [Geometry, delivery evidence and errors](IMAGE_FOOTER.md)
+The footer shows the local alias, a battery icon with the event charge, an antenna with the latest raw UBIA signal code for that camera, and the capture date, time and zone. Either reading can be `-` when unavailable. The signal observation can be earlier or later than the photo. Check the mail body for its time.
+
+The service validates these settings even when disabled. Unknown keys and invalid values stop loading. Older releases that predate this option reject the table. Remove it from the private configuration before rolling back to such a release. [Geometry, delivery evidence and errors](IMAGE_FOOTER.md)
 
 ## Camera SMTP
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Phase G decision
+
+- Recorded the 2026-12-22 [Phase G publication and production decision](docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) for [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36): publication stays on option 1 (public source with private local builds, no public release archive), and private single-route DL04 production use on Linux x86-64 is approved for [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) after [74-hour Debian 13 LXC acceptance and reboot verification](docs/development/TEST_EVIDENCE.md#phase-g-dl04-lxc-acceptance-2026-12-19-to-2026-12-22). Later `main` features ([#57](https://github.com/nocusham/ucon-trailcam-smtp/pull/57), [#62](https://github.com/nocusham/ucon-trailcam-smtp/pull/62)) remain outside that approval.
+
 ### Named SMTP routes
 
 - Added [multiple destinations per camera](docs/CONFIGURATION.md#camera-smtp) with one verified download, optional per-route footers, separate receipts, size holds, retries and fair dispatch. Each worker round gives each due destination at most one attempt.

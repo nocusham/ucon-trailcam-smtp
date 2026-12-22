@@ -1,6 +1,6 @@
 # Deployment and maintenance
 
-Use these interfaces on a disposable development installation. The [release roadmap](../docs/RELEASE_ROADMAP.md) tracks S5.6 and approval. Never point development tooling at the protected L3 checkout or its data.
+Private DL04 source builds of [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) are approved for private single-route operation under [Phase G](../docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision); use a disposable development installation for unapproved `main` changes. Never point development tooling at the protected L3 checkout or its data.
 
 ## Installation contract
 

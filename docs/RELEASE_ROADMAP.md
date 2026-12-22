@@ -1,6 +1,6 @@
 # Release roadmap
 
-**Status as of 2026-12-18.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
+**Status as of 2026-12-22.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
 
 ## Baselines and phases
 
@@ -18,7 +18,7 @@ S1–S5.5 technical acceptance is recorded at `e29b269514fc10cd7880d9269076250da
 
 Revierwelt's setup guide specifies `smtp.revierwelt.de` on port 5025. The December 2 standalone test confirmed JPEG import over plain SMTP on that port. The December 12 DL04 live test confirmed delivery of one original through the bridge to the portal on that route. The forum-reported TLS endpoint on port 5465 failed certificate verification before authentication on December 7. [Revierwelt setup guide](https://wiki.revierwelt.de/index.php/knowledge-base/wildkamera-per-e-mail-mit-revierwelt-verbinden/) · [DL04 live evidence](development/TEST_EVIDENCE.md#revierwelt-dl04-live-delivery-2026-12-12) · [Completed issue #30](https://github.com/nocusham/ucon-trailcam-smtp/issues/30) · [Port 5465 diagnostic report](development/REVIERWELT_PORT_5465_TEST_REPORT.md)
 
-Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPEG retrieval, and controlled SD event detection. The December 4 follow-up also verified successful reads at two measured reconnect gaps. Integration into the original-photo workflow remains deferred pending automatic original-still evidence, a supported event source and separate service acceptance. The DEATTI DL04 is the service reference camera, with H4 as its historical label. The optional image footer has offline coverage. Private TLS and Revierwelt acceptance remain open. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) · [Later compatibility checks](development/XG23_UBOX_COMPATIBILITY.md) · [Image footer](IMAGE_FOOTER.md)
+Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPEG retrieval, and controlled SD event detection. The December 4 follow-up also verified successful reads at two measured reconnect gaps. Integration into the original-photo workflow remains deferred pending automatic original-still evidence, a supported event source and separate service acceptance. The DEATTI DL04 is the service reference camera, with H4 as its historical label. The optional image footer completed offline verification and synthetic acceptance (visual review, private TLS inbox and Revierwelt port 5025 import) on 2026-12-21. [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) · [Later compatibility checks](development/XG23_UBOX_COMPATIBILITY.md) · [Image footer](IMAGE_FOOTER.md) · [Completed issue #35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35) · [Footer acceptance evidence](development/TEST_EVIDENCE.md#optional-image-footer-acceptance-2026-12-21)
 
 ## Open work
 
@@ -27,8 +27,11 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 | XG-23 and WT08 still capture and event intake | [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32) |
 | Revierwelt video-to-JPEG fallback | [#33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33) |
 | DL04 capture-mode readback | [#34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34) |
-| Optional image footer acceptance | [#35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35) |
 | Release and production decision | [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36) |
+| Multiple SMTP delivery routes per camera | [#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56) |
+| Repository restructuring and German/English user documentation | [#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58) |
+
+The repository restructuring item ([#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58)) separates end-user installation and program documentation (in German and English) from English-only development material and moves obsolete files into a dedicated subfolder.
 
 ## Phase D implementation decision
 

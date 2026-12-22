@@ -58,6 +58,19 @@ This run verifies one automatic delivery and an idle restart. The [four earlier 
 
 **2026-12-18 · Phase D.** The [local builder](../../deploy/build-local.sh) and [disposable installation check](../../deploy/check-install.sh) ran on Debian 13 x86-64 with CPython 3.12.16, 3.13.5 and 3.14.4. Each run built a project wheel from a committed export, verified the development ZIP with 12 payload files and installed dependencies separately. The SDK was absent. The installer preserved the verified archive and passed fresh-state inspection. The checks also covered paths with spaces, refusal to overwrite a ZIP or dangling symlink, incorrect digests and existing installation targets. The installed service test used synthetic peers. The [SDK-free camera test](#sdk-free-dl04-live-check) used a separate checkout.
 
+## Optional image footer acceptance (2026-12-21)
+
+**[PR #57](https://github.com/nocusham/ucon-trailcam-smtp/pull/57) · [Completed issue #35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35).** Verified on [`5545908932d2`](https://github.com/nocusham/ucon-trailcam-smtp/commit/5545908932d2745305fae413f26780e4693f07ed) (merged to `main` at [`81bfebf81964`](https://github.com/nocusham/ucon-trailcam-smtp/commit/81bfebf81964abef1d187aec80e0dbccf8fa8993)) on Linux x86-64 with CPython 3.12.16 and Pillow 13.0.0. Runtime dependency pins and the SQLite schema remained unchanged.
+
+| Check | Result and scope |
+| --- | --- |
+| Offline package and tests | `deploy/check-package.sh` passed with 937/937 application tests, wheel and development bundle checks, installed CLI verification and SDK absence. All 25 separate XG-23 tests passed. A 150-test subset passed with system font access and IP sockets blocked. |
+| Visual review | The operator approved synthetic light and dark examples at 640 × 480 and 5120 × 2880, including a 64-character alias. The full scene stayed visible, both icons and readings rendered without clipping, and `0%` / signal code `0` remained distinct from `-`. |
+| Private TLS inbox | Exactly one message arrived with one JPEG under its original filename. The decoded attachment matched the delivery-copy SHA-256 and the stored original matched its download receipt. Dimensions, byte count, attachment MD5, `BAT`, `SIG` and the separate signal observation time matched the mail body. |
+| Revierwelt import | One synthetic JPEG sent to the dedicated test device on port 5025 produced one portal entry. The scaled preview retained all four corner markers, the lower image edge and a legible footer with both icons and readings. |
+
+Both network captures passed offline review after accounting for early network setup, each showing one bidirectional SMTP connection with a recorded end. These checks used synthetic images with no live camera session and left production acceptance unchanged. [Image footer design](../IMAGE_FOOTER.md)
+
 ## Reference runs L1-L3
 
 | Historical checkpoint | Recorded evidence |

@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import sqlite3
 import unittest
+from tests.route_fixtures import seed, initialize
 from unittest.mock import patch
 
 from ucon_trailcam_smtp.history import collect_preview, date_range
@@ -13,14 +14,13 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.db = sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
-        self.db.execute('CREATE TABLE events(camera_uid,itemid,et_utc,metadata_json,state)')
+        initialize(self.db)
         self.calls = []
         self.remote = []
 
     def add(self, ident, stamp, state, uid='a', kind=1):
         with self.db:
-            self.db.execute('INSERT INTO events VALUES (?,?,?,?,?)',
-                            (uid,ident,stamp,json.dumps({'type':kind}),state))
+            seed(self.db, uid, ident, stamp, state, json.dumps({'type':kind}))
 
     def photo(self, ident, stamp, uid='a', kind=1):
         return {'uid':uid,'itemid':ident,'et_utc':stamp,'type':kind}

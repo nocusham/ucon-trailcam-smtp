@@ -17,44 +17,43 @@ from ucon_trailcam_smtp.image_footer import FooterBatch
 from ucon_trailcam_smtp.mail_message import mail_heading
 from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE, camera_subject
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
-from ucon_trailcam_smtp.safe_diagnostics import FooterValidationError, error_fields
+from ucon_trailcam_smtp.safe_diagnostics import FooterRenderError, FooterValidationError, error_fields
 from ucon_trailcam_smtp.service_download import delivery_hold
-from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, release_unsent, clear_retry, table_exists
+from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, release_unsent
 from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, effective_limit, message_bytes, remember_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, DEFAULT_INTERVAL, validate_interval
-from ucon_trailcam_smtp.history_receipts import exclusion, protected, camera_uncertain
+from ucon_trailcam_smtp.history_receipts import protected, camera_uncertain, snapshot
+from ucon_trailcam_smtp import route_state, queue_schema
 
 
 class DeliveryError(Exception):
     pass
 
 
-def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None, *, for_delivery=False, emit=print):
+def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None, *, route_name=None,
+               for_delivery=False, emit=print):
     if state not in ('downloaded', 'sent'):
         raise DeliveryError('Invalid selection state')
-    scope = ' AND camera_uid=?' if camera_uid is not None else ''
-    params = (state, begin, end) + ((camera_uid,) if camera_uid is not None else ())
-    guard = exclusion(db, 'events') if state=='downloaded' else ''
-    if not table_exists(db, 'downloads'):
-        eligible = db.execute('SELECT 1 FROM events WHERE state=? '
-                              'AND et_utc>=? AND et_utc<?' + scope + guard + ' LIMIT 1', params).fetchone()
-        if eligible:
-            raise DeliveryError('Missing original receipts')
-        return []
-    candidates = db.execute('''SELECT e.camera_uid,e.itemid,e.et_utc,e.metadata_json,
-                         d.sd_time,d.path,d.sha256,d.size,d.width,d.height
-                         FROM events e LEFT JOIN downloads d
-                         ON e.camera_uid=d.camera_uid AND e.itemid=d.itemid
-                         WHERE e.state=? AND e.et_utc>=? AND e.et_utc<?'''
-                      + (' AND e.camera_uid=?' if camera_uid is not None else '')
-                      + (exclusion(db,'e') if state=='downloaded' else '')
-                      + ' ORDER BY e.et_utc,e.camera_uid,e.itemid', params)
+    target = 'open' if state == 'downloaded' else 'accepted'
+    candidates = db.execute("""
+        SELECT DISTINCT e.camera_uid,e.itemid,e.et_utc,e.metadata_json,
+            d.sd_time,d.path,d.sha256,d.size,d.width,d.height
+        FROM events e JOIN event_routes r USING(camera_uid,itemid)
+        LEFT JOIN downloads d USING(camera_uid,itemid)
+        LEFT JOIN media_cleanup c USING(camera_uid,itemid)
+        WHERE r.state=? AND e.et_utc>=? AND e.et_utc<? AND c.itemid IS NULL
+          AND (? IS NULL OR e.camera_uid=?) AND (? IS NULL OR r.route_name=?)
+          AND (?=0 OR r.prepare_due_utc<=?) AND (d.itemid IS NOT NULL OR e.state='downloaded')
+        ORDER BY e.et_utc,e.camera_uid,e.itemid""",
+        (target, begin, end, camera_uid, camera_uid, route_name, route_name, int(for_delivery), int(time.time())))
     if not for_delivery:
         return candidates.fetchmany(limit)
     # A held item must not starve later independent images on the camera.
     rows = []
     holds: dict[str, int] = {}
     for row in candidates:
+        if route_name and protected(db, row[0], row[1], route_state.receipt_target(db, row[0], route_name)):
+            continue
         reason = delivery_hold(db, row)
         if reason:
             holds[reason] = holds.get(reason, 0) + 1
@@ -168,59 +167,57 @@ def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSA
     return batches, oversize
 
 
-def hold_oversize(db, oversize, limit, *, apply, emit):
+def hold_oversize(db, oversize, limit, *, name, apply, emit):
     if not oversize:
         return
     if apply:
         with db:
             db.execute('BEGIN IMMEDIATE')
-            for (uid, ident, stamp, *_), _ in oversize:
-                updated = db.execute("UPDATE events SET state='smtp_oversize' WHERE camera_uid=? "
-                                     "AND itemid=? AND et_utc=? AND state='downloaded'", (uid, ident, stamp))
-                if updated.rowcount != 1:
-                    raise DeliveryError('Event changed before SMTP size hold')
+            for row, _ in oversize:
+                if delivery_hold(db, row):
+                    raise DeliveryError('Identity changed before size hold')
+                route_state.change_state(db, row[0], row[1], name, 'open', 'smtp_oversize')
     for row, size in oversize:
         emit(f'SMTP size hold: capture_utc={row[2]}; message_bytes={size}; limit_bytes={limit}. Original retained.')
 
 
-def begin_delivery(db, rows, message_id, route=None):
+def begin_delivery(db, rows, message_id, route, *, pacer=None):
     uid = rows[0][0]
-    if any(row[0] != uid for row in rows):
+    name = route['route_name']
+    if not message_id or any(row[0] != uid for row in rows):
         raise DeliveryError('Mixed-camera SMTP batch refused')
+    saved = snapshot(route, [(r[1], r[2]) for r in rows])
     with db:
         db.execute('BEGIN IMMEDIATE')
-        if camera_uncertain(db, uid):
-            raise DeliveryError('Camera has unresolved SMTP outcome')
-        db.execute('''CREATE TABLE IF NOT EXISTS deliveries (
-            camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
-            message_id TEXT NOT NULL, started_utc INTEGER NOT NULL,
-            accepted_utc INTEGER, PRIMARY KEY(camera_uid,itemid))''')
-        if route is not None:
-            db.execute('''CREATE TABLE IF NOT EXISTS delivery_routes (
-                camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
-                route_json TEXT NOT NULL, PRIMARY KEY(camera_uid,itemid))''')
+        if route_state.receipt_target(db, uid, name) != route['recipient'].lower():
+            raise DeliveryError('SMTP destination changed')
+        if pacer is not None and not pacer.reserve_in_transaction(uid, name):
+            return False
         started = int(time.time())
+        if db.execute('SELECT 1 FROM deliveries WHERE camera_uid=? AND route_name=? AND message_id=?',
+                      (uid, name, message_id)).fetchone():
+            raise DeliveryError('Duplicate automatic message ID')
         for row in rows:
             uid, ident, stamp = row[:3]
-            if protected(db,uid,ident):
-                raise DeliveryError('Historical receipt blocks automatic delivery')
-            if len(row) < 5 or delivery_hold(db, row):
+            if protected(db, uid, ident, route['recipient']):
+                raise DeliveryError('Historical receipt or uncertain outcome blocks automatic delivery')
+            actual = db.execute("""SELECT e.et_utc,e.metadata_json,d.sd_time,d.path,d.sha256,d.size,d.width,d.height
+                FROM events e JOIN downloads d USING(camera_uid,itemid)
+                WHERE camera_uid=? AND itemid=?""", (uid, ident)).fetchone()
+            if actual != tuple(row[2:]) or delivery_hold(db, row):
                 raise DeliveryError('Original identity or cloud coverage changed before submission')
-            cur = db.execute("UPDATE events SET state='uncertain' WHERE camera_uid=? "
-                             "AND itemid=? AND et_utc=? AND state='downloaded'", (uid, ident, stamp))
-            if cur.rowcount != 1:
-                raise DeliveryError('Event state changed before sending')
-            db.execute('INSERT INTO deliveries VALUES (?,?,?,?,NULL)',
-                       (uid, ident, message_id, started))
-            if route is not None:
-                db.execute('INSERT INTO delivery_routes VALUES (?,?,?)',
-                           (uid, ident, json.dumps(route, ensure_ascii=False)))
+        for row in rows:
+            ident = row[1]
+            route_state.change_state(db, uid, ident, name, 'open', 'uncertain')
+            db.execute('INSERT INTO deliveries VALUES (?,?,?,?,?,NULL)', (uid, name, ident, message_id, started))
+            db.execute('INSERT INTO delivery_routes VALUES (?,?,?,?)', (uid, name, ident, saved))
+    return True
 
 
-def finish_delivery(db, rows):
+def finish_delivery(db, rows, name, message_id):
     with db:
         db.execute('BEGIN IMMEDIATE')
-        mark_accepted(db, rows[0][0], ((row[1], row[2]) for row in rows), int(time.time()))
+        mark_accepted(db, rows[0][0], name, message_id, ((r[1], r[2]) for r in rows), int(time.time()))
 
 
 def process(db, rows, *, load_image, build_message, sender, recipient, send=None, emit=print,
@@ -228,27 +225,46 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
             observation=None, timezone=DEFAULT_TIMEZONE, footer_timezone=None):
     if len({row[0] for row in rows}) > 1:
         raise DeliveryError('Mixed-camera SMTP batch refused; select a camera profile')
-    if send is not None and rows and (camera_uncertain(db, rows[0][0]) or
-            any(protected(db, row[0], row[1]) for row in rows)):
-        raise DeliveryError('Unresolved or historical evidence blocks automatic delivery')
-    if send is not None and rows and not retry_due(db, rows[0][0], int(time.time())):
-        emit('SMTP retry not due; no SMTP connection.')
-        return 1
+    name = route['route_name'] if route else None
+    if send is not None and rows:
+        if not name or recipient != route['recipient']:
+            raise DeliveryError('Select a named camera route')
+        try:
+            blocked = any(protected(db, row[0], row[1], recipient) for row in rows)
+        except ValueError as exc:
+            raise DeliveryError('Inconsistent automatic delivery evidence') from exc
+        if blocked:
+            raise DeliveryError('Unresolved or historical evidence blocks automatic delivery')
+        if not retry_due(db, rows[0][0], name, int(time.time())):
+            emit('SMTP retry not due; no SMTP connection.')
+            return 1
     # Verify the exact bytes attached to the message before any SMTP operation.
     camera_name = route.get('name') if route is not None else None
     if rows:
         observation = latest_camera_observation(db, rows[0][0], observation)
     footer = FooterBatch(footer_timezone)
-    prepared = [(row, prepare(row, load_image, build_message, sender, recipient,
-                              camera_name=camera_name, observation=observation,
-                              timezone=timezone, footer=footer)) for row in rows]
+    prepared = []
+    failed = False
+    for row in rows:
+        try:
+            msg = prepare(row, load_image, build_message, sender, recipient, camera_name=camera_name,
+                          observation=observation, timezone=timezone, footer=footer)
+        except FooterRenderError as exc:
+            failed = True
+            emit(f'Footer preparation failed; {error_fields(exc)}')
+            if send is not None:
+                with db:
+                    db.execute("UPDATE event_routes SET prepare_due_utc=? WHERE camera_uid=? AND itemid=? "
+                               "AND route_name=? AND state='open'", (int(time.time()) + 300, *row[:2], name))
+            continue
+        prepared.append((row, msg))
     for row, _ in prepared:
         stamp = dt.datetime.fromtimestamp(row[2], dt.timezone.utc).isoformat()
         emit(f'Original verified: {stamp} | {row[8]}x{row[9]} | {row[7]} bytes')
     limit = effective_limit(db, rows[0][0], route, max_message_bytes) if rows else max_message_bytes
     batches, oversize = message_batches(prepared, mode, camera_name=camera_name, limit=limit,
                                         timezone=timezone)
-    hold_oversize(db, oversize, limit, apply=send is not None, emit=emit)
+    hold_oversize(db, oversize, limit, name=name, apply=send is not None, emit=emit)
     completed = messages = 0
     emit(f'SMTP plan: mode={mode}, messages={len(batches)}, images={len(prepared)}')
     while batches:
@@ -258,18 +274,16 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
             emit(f"Subject: {msg['Subject']}")
         if send is None:
             continue
-        if pacer is not None and not pacer.reserve():
+        message_id, uid = str(msg['Message-ID']), group[0][0]
+        if not begin_delivery(db, group, message_id, footer.route(route, group), pacer=pacer):
             emit('SMTP interval not elapsed; remaining originals deferred.')
             break
-        # All events belonging to this message transition together.
-        message_id, uid = str(msg['Message-ID']), group[0][0]
-        begin_delivery(db, group, message_id, footer.route(route, group))
         try:
             send(msg)
         except SMTPSizeLimit as exc:
             with db:
                 db.execute('BEGIN IMMEDIATE')
-                release_unsent(db, uid, message_id, ((r[1], r[2]) for r in group))
+                release_unsent(db, uid, name, message_id, ((r[1], r[2]) for r in group))
             if not 0 < exc.limit < limit:
                 emit('SMTP advertised a size limit inconsistent with local message sizing.')
                 return 1
@@ -278,26 +292,33 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
             pending_ids = {row[1] for batch, _ in batches for row in batch} | {row[1] for row in group}
             batches, oversize = message_batches((item for item in prepared if item[0][1] in pending_ids),
                                                 mode, camera_name=camera_name, limit=limit, timezone=timezone)
-            hold_oversize(db, oversize, limit, apply=True, emit=emit)
+            hold_oversize(db, oversize, limit, name=name, apply=True, emit=emit)
         except SafeSMTPFailure as exc:
-            delay = rollback_unsent(db, group, str(msg['Message-ID']), int(time.time()))
-            emit(f'SMTP setup failed before submission; {smtp_failure_fields(exc)}; state=downloaded; retry in {delay}s.')
+            delay = rollback_unsent(db, group, message_id, name, int(time.time()))
+            emit(f'SMTP setup failed before submission; {smtp_failure_fields(exc)}; route=open; retry in {delay}s.')
             return 1
-        except (Exception, KeyboardInterrupt) as exc:
+        except Exception as exc:
             emit(f'SMTP outcome uncertain; stage=submission {smtp_failure_fields(exc)}; stopped. Check inbox before manual resolution.')
             return 1
         else:
             try:
-                finish_delivery(db, group)
-            except (Exception, KeyboardInterrupt) as exc:
+                finish_delivery(db, group, name, message_id)
+            except sqlite3.Error:
+                emit('SMTP acceptance not committed; database failure.')
+                raise
+            except Exception as exc:
                 emit(f'SMTP acceptance not committed; stage=receipt_commit {error_fields(exc)}; stopped. Check inbox before manual resolution.')
                 return 1
-            clear_retry(db, uid)
             completed += len(group)
             messages += 1
-            emit(f'SMTP accepted; state=sent: images={len(group)}')
+            emit(f'SMTP accepted; route=accepted: images={len(group)}')
+        if pacer is not None:
+            if batches:
+                emit('One attempt per route this round; remaining originals deferred.')
+            # One attempt per destination and round, even if SMTP took longer than the interval.
+            break
     emit(f'Queue SMTP: verified={len(prepared)}, sent={completed}, messages_sent={messages}; no camera connection.')
-    return 0
+    return int(failed)
 
 
 def main():
@@ -335,6 +356,7 @@ def main():
         begin = int(dt.datetime.combine(args.day, dt.time.min, tzinfo=tz).timestamp())
         end = int(dt.datetime.combine(args.day + dt.timedelta(days=1), dt.time.min, tzinfo=tz).timestamp())
         with batch_lock(args.queue_db), closing(sqlite3.connect(args.queue_db, timeout=10)) as db:
+            queue_schema.validate(db)
             cameras = db.execute('SELECT DISTINCT camera_uid FROM events LIMIT 2').fetchall()
             if len(cameras) > 1:
                 raise DeliveryError('Multiple cameras require camera_smtp.py with explicit profiles')
@@ -355,8 +377,12 @@ def main():
             if args.send:
                 sender, recipient, host, port, security, username, password = read_smtp_settings()
                 validate_destination(args.mode, host, recipient)
+                targets = db.execute('SELECT route_name,recipient_key FROM smtp_route_bindings '
+                                     'WHERE camera_uid=?', cameras[0]).fetchall()
+                if len(targets) != 1 or targets[0][1] != recipient.lower():
+                    raise DeliveryError('Use camera_smtp.py to select a configured route')
                 send = lambda msg: send_message(msg, host, port, security, username, password)
-                route = dict(host=host, port=port, security=security, sender=sender,
+                route = dict(route_name=targets[0][0], host=host, port=port, security=security, sender=sender,
                              recipient=recipient, mode=args.mode)
             else:
                 print('Validation only: no SMTP connection or delivery state change.')

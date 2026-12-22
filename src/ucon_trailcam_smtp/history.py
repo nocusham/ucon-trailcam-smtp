@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ucon_trailcam_smtp.camera import CameraError
+from ucon_trailcam_smtp import queue_schema, route_state
 from ucon_trailcam_smtp.camera_selection import profile_uid, select_device
 from ucon_trailcam_smtp.camera_smtp import load_profiles
 from ucon_trailcam_smtp.camera_telemetry import camera_observation
@@ -44,7 +45,7 @@ def local_events(db, uid, begin, end):
     rows = db.execute("SELECT itemid,et_utc,state FROM events WHERE camera_uid=? "
                       "AND et_utc>=? AND et_utc<? AND json_extract(metadata_json,'$.type')=1",
                       (uid,begin,end)).fetchall()
-    known = {'pending','downloaded','sent','uncertain','expired','sent_history','sent_manual','smtp_oversize'}
+    known = {'pending','downloaded','sent','uncertain','expired','sent_history','sent_manual','smtp_oversize','partial'}
     if any(state not in known for _,_,state in rows):
         raise ValueError('Unexpected local event state')
     local = {ident:(stamp,'sent_history' if state=='sent_manual' else state) for ident,stamp,state in rows}
@@ -52,10 +53,8 @@ def local_events(db, uid, begin, end):
         prior = local.get(ident)
         if prior and prior[0]!=stamp:
             raise ValueError('Historical receipt identity conflict')
-        if prior and prior[1]=='uncertain':
-            state='uncertain'
-        elif prior and prior[1]=='sent' and state!='uncertain':
-            state='sent'
+        if prior and state != 'uncertain':
+            state = prior[1]
         local[ident]=(stamp,state)
     return local
 
@@ -122,21 +121,24 @@ async def run(args):
     profiles = load_profiles(args.config)
     uid = profile_uid(profiles,args.camera)
     profile = next(p for p in profiles if p.uid == uid)
+    selected = profile.selected(args.route)
     limit = effective_batch_limit(profile,args.batch_limit)
     now = int(time.time())
     begin,end = date_range(args.first,args.last,args.tz,now)
     with batch_lock(args.queue_db), closing(sqlite3.connect(
             args.queue_db.resolve().as_uri()+('?mode=rw' if args.send else '?mode=ro'),uri=True)) as db:
         require_startable(args.config, args.queue_db)
+        queue_schema.validate(db)
+        route_state.check_bindings(db, profiles)
         if login_blocked(db):
             print('Login blocked; correct credentials and explicitly resume using the service command first.')
             return 1
         if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cloud_runtime'").fetchone()
-                and db.execute('SELECT next_due FROM cloud_runtime WHERE id=1').fetchone()[0] > now):
+                and (db.execute('SELECT next_due FROM cloud_runtime WHERE id=1').fetchone() or (0,))[0] > now):
             print('Cloud retry not due. No cloud requests.')
             return 1
         if args.send:
-            from ucon_trailcam_smtp.history_send import preflight
+            from ucon_trailcam_smtp.history_send import preflight_routes
             from ucon_trailcam_smtp.local_credentials import read_secret_values
             from ucon_trailcam_smtp.mail_message import send_message
             from ucon_trailcam_smtp.smtp_pacing import Pacer
@@ -144,7 +146,9 @@ async def run(args):
                 interval = parse_interval(tomllib.load(source).get('smtp_pacing'))
             if args.smtp_interval is not None:
                 interval = validate_interval(args.smtp_interval)
-            smtp_password = preflight(db,profile,read_secret_values())
+            jobs, deferred = preflight_routes(db, selected, read_secret_values())
+            if not jobs:
+                return 1
             pacer = Pacer(db,interval)
         account,password = read_credentials(interactive=False)
         async with httpx.AsyncClient(timeout=30,follow_redirects=False) as client:
@@ -168,21 +172,24 @@ async def run(args):
             native_read = partial(read_native, profile, device)
             select = on_complete = None
             if args.send:
-                from ucon_trailcam_smtp.history_send import eligible, send_export
-                select = partial(eligible, resend=args.resend, allow_unknown=args.allow_unknown_history)
+                from ucon_trailcam_smtp.history_send import eligible, send_routes
+
+                def select(ident):
+                    return any(eligible(route_state.target_state(db, uid, ident, r.recipient.lower()),
+                                        args.resend, args.allow_unknown_history) for r, _ in jobs)
+
                 def on_complete(root):
-                    return send_export(db, profile, root, pacer,
-                        lambda msg: send_message(msg,profile.host,profile.port,profile.security,
-                                                 profile.username or None,smtp_password),
-                        resend=args.resend, allow_unknown=args.allow_unknown_history, observation=observation,
-                        observed=observed)
-            return await export_history(db, uid, local, remote, args.output_dir, limit,
+                    return send_routes(db, jobs, root, pacer, send_message, resend=args.resend,
+                                       allow_unknown=args.allow_unknown_history,
+                                       observation=observation, observed=observed)
+            status = await export_history(db, uid, local, remote, args.output_dir, limit,
                                         native_read=native_read, adjacent=adjacent, cloud_end=last,
                                         select=select, on_complete=on_complete)
+            return int(bool(status or (args.send and deferred)))
         counts = result
     print(f'History preview: camera={args.camera}; dates={args.first} through {args.last}; tz={args.tz}')
     for key in ('total','pending','downloaded','sent','sent_history','uncertain','expired','smtp_oversize',
-                'unknown_history','cloud_only','local_only','cloud_and_local'):
+                'partial','unknown_history','cloud_only','local_only','cloud_and_local'):
         print(f'  {key}={counts[key]}')
     print('Local states are not file integrity checks. Cloud/SD historical completeness is unverified.')
     print('Unknown history is not proof of non-delivery. Preview only; no images downloaded, no SMTP, no queue changes.')
@@ -200,6 +207,7 @@ def main(argv=None):
     parser.add_argument('--tz',default='Europe/Berlin')
     parser.add_argument('--download',action='store_true',help='Export verified originals')
     parser.add_argument('--send',action='store_true',help='Explicitly submit eligible exported originals by SMTP')
+    parser.add_argument('--route', help='Send to one enabled route of the selected camera')
     parser.add_argument('--resend',action='store_true',help='Permit known previous delivery to be sent again')
     parser.add_argument('--allow-unknown-history',action='store_true',help='Permit possible duplicates when delivery history is unknown')
     parser.add_argument('--smtp-interval',type=int,help='Override shared minimum SMTP interval (1–3600 seconds)')
@@ -212,7 +220,7 @@ def main(argv=None):
         parser.error('--batch-limit requires --download and range 1–100')
     if args.send and not args.download:
         parser.error('--send requires --download and --output-dir')
-    if (args.resend or args.allow_unknown_history or args.smtp_interval is not None) and not args.send:
+    if (args.route is not None or args.resend or args.allow_unknown_history or args.smtp_interval is not None) and not args.send:
         parser.error('SMTP overrides require --send')
     if args.smtp_interval is not None and not 1 <= args.smtp_interval <= 3600:
         parser.error('--smtp-interval must be 1–3600')

@@ -62,7 +62,8 @@ class GroupedDispatchTests(unittest.TestCase):
             init_intake(db, [UID], START - 120)
         for index, item in enumerate(ITEMS):
             stamp = START - 90 + index * 10
-            ingest_events(self.queue, UID, [dict(uid=UID, itemid=item, et_utc=stamp, type=1)])
+            ingest_events(self.queue, UID, [dict(uid=UID, itemid=item, et_utc=stamp, type=1)],
+                          routes=load_profiles(self.config)[0].selected())
             original = self.media / f'{item}.jpg'
             pixels = random.Random(4200 + index).randbytes(128 * 96 * 3)
             Image.frombytes('RGB', (128, 96), pixels).save(original, 'JPEG', quality=85)
@@ -71,7 +72,7 @@ class GroupedDispatchTests(unittest.TestCase):
             record_download(self.queue, UID, item, stamp, stamp, original, details)
 
         with closing(self.read_queue()) as db:
-            profile, = load_profiles(self.config)
+            profile, = load_profiles(self.config)[0].selected()
             rows = ready_rows(db, START - 120, START + 1, 4, camera_uid=UID)
             self.assertEqual(tuple(row[1] for row in rows), ITEMS)
             self.prepared = [(row, prepare(row, load_original, self.build, profile.sender,
@@ -98,7 +99,8 @@ uid = "synthetic-dl04"
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "smtp.example.invalid"
 security = "tls"
 from = "sender@example.invalid"
@@ -218,7 +220,7 @@ limit = 3
         self.assertFalse(receipts)
 
     def test_preview_uses_full_mime_and_leaves_queue_unchanged(self):
-        default, = load_profiles(self.config)
+        default, = load_profiles(self.config)[0].selected()
         self.assertEqual(default.max_message_bytes, 10_485_760)
         self.assertEqual(self.plan(default.max_message_bytes), (ITEMS,))
         self.write_config(self.cap)
@@ -258,11 +260,14 @@ limit = 3
         self.assertEqual((self.attempts, self.cycles), ([START, START + 30], 4))
         self.assert_acceptances(GROUPS)
 
-    def test_slow_acceptance_can_send_both_parts_in_one_worker_cycle(self):
+    def test_slow_acceptance_still_requires_a_second_worker_round(self):
         self.write_config(self.cap)
         self.first_duration = 31
         self.assert_worker_succeeds()
         self.assertEqual(self.cycles, 1)
+        self.assertEqual(self.states(), ('sent', 'sent', 'downloaded'))
+        self.assert_acceptances(GROUPS[:1])
+        self.assert_worker_succeeds()
         self.assertEqual(self.states(), ('sent',) * 3)
         self.assert_acceptances(GROUPS)
         first_receipts = self.receipts()
@@ -271,7 +276,7 @@ limit = 3
         self.now = START + 61
         self.assert_worker_succeeds()
         self.assertEqual(self.receipts(), first_receipts)
-        self.assertEqual((self.attempts, self.cycles), ([START, START + 31], 2))
+        self.assertEqual((self.attempts, self.cycles), ([START, START + 31], 3))
         self.assert_acceptances(GROUPS)
 
     def test_size_advertisement_defers_without_submission_then_splits(self):
@@ -280,12 +285,12 @@ limit = 3
         self.assertEqual(self.attempts, [START])
         self.assertEqual((self.wire, self.receipts()), ([], []))
         self.assertEqual(self.states(), ('downloaded',) * 3)
-        profile, = load_profiles(self.config)
+        profile, = load_profiles(self.config)[0].selected()
         with closing(self.read_queue()) as db, patch('time.time', lambda: self.now):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM delivery_routes').fetchone(), (0,))
             self.assertEqual(effective_limit(db, UID, profile.route(), profile.max_message_bytes), self.cap)
             self.assertEqual(effective_limit(db, UID, profile.route(), self.cap - 1), self.cap - 1)
-            self.assertFalse(table_exists(db, 'smtp_retries'))
+            self.assertIsNone(db.execute('SELECT 1 FROM smtp_retries').fetchone())
         self.now = START + 30
         self.assert_worker_succeeds()
         self.assertEqual(self.states(), ('sent', 'sent', 'downloaded'))
@@ -298,11 +303,14 @@ limit = 3
     def test_receipt_write_failure_keeps_message_group_blocked_after_restart(self):
         self.write_config(self.cap)
         self.first_duration = 31
-        with closing(sqlite3.connect(self.queue)) as db, db:
-            db.execute("""CREATE TRIGGER fixture_receipt_failure BEFORE UPDATE OF state ON events
-                        WHEN OLD.itemid = 'E3' AND NEW.state = 'sent'
-                        BEGIN SELECT RAISE(ABORT, 'fixture receipt write failed'); END""")
-        code, output = self.worker()
+        from ucon_trailcam_smtp.automatic_receipts import mark_accepted
+
+        def fail_commit(*args):
+            mark_accepted(*args)
+            raise sqlite3.OperationalError('fixture receipt write failed')
+
+        with patch('ucon_trailcam_smtp.queue_smtp.mark_accepted', side_effect=fail_commit):
+            code, output = self.worker()
         self.assertEqual(code, 1, output)
         self.assertIn('SMTP acceptance not committed', output)
         self.assertEqual(self.states(), ('uncertain', 'uncertain', 'downloaded'))

@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import seed, initialize
 from pathlib import Path
 from unittest.mock import patch
 
@@ -46,50 +47,48 @@ class RetryTests(unittest.TestCase):
         self.path = Path(temp.name) / 'queue.db'
         self.db = sqlite3.connect(self.path)
         self.addCleanup(lambda: self.db.close())
-        self.db.executescript('''CREATE TABLE events(camera_uid,itemid,et_utc,state);
-            CREATE TABLE deliveries(camera_uid,itemid,message_id,accepted_utc);
-            CREATE TABLE delivery_routes(camera_uid,itemid,route_json);
-            INSERT INTO events VALUES ('a','1',100,'uncertain'),('a','2',200,'uncertain'),('b','1',100,'uncertain');
-            INSERT INTO deliveries VALUES ('a','1','msg',NULL),('a','2','msg',NULL),('b','1','other',NULL);
-            INSERT INTO delivery_routes VALUES ('a','1','{}'),('a','2','{}'),('b','1','{}');''')
+        initialize(self.db)
+        with self.db:
+            for uid, ident, stamp, mid in [('a','1',100,'msg'), ('a','2',200,'msg'), ('b','1',100,'other')]:
+                seed(self.db, uid, ident, stamp, 'uncertain', message_id=mid)
+                self.db.execute("INSERT INTO downloads VALUES (?,?,?,'image','x',1,1,1)", (uid, ident, stamp))
         self.rows = [('a','1',100),('a','2',200)]
 
     def test_group_rollback_and_restart(self):
-        self.assertEqual(rollback_unsent(self.db, self.rows, 'msg', 1000), 300)
+        self.assertEqual(rollback_unsent(self.db, self.rows, 'msg', 'primary', 1000), 300)
         self.assertEqual(self.db.execute('SELECT state FROM events ORDER BY camera_uid,itemid').fetchall(), [('downloaded',),('downloaded',),('uncertain',)])
         self.assertEqual(self.db.execute('SELECT camera_uid FROM deliveries').fetchall(), [('b',)])
         self.assertEqual(self.db.execute('SELECT camera_uid FROM delivery_routes').fetchall(), [('b',)])
         self.db.close()
         self.db = sqlite3.connect(self.path)
-        self.assertFalse(retry_due(self.db, 'a', 1299))
-        self.assertTrue(retry_due(self.db, 'a', 1300))
-        self.assertTrue(retry_due(self.db, 'b', 1000))
+        self.assertFalse(retry_due(self.db, 'a', 'primary', 1299))
+        self.assertTrue(retry_due(self.db, 'a', 'primary', 1300))
+        self.assertTrue(retry_due(self.db, 'b', 'primary', 1000))
 
     def test_wrong_receipt_rolls_back_whole_group(self):
         with self.db:
             self.db.execute("UPDATE deliveries SET accepted_utc=500 WHERE camera_uid='a' AND itemid='2'")
         with self.assertRaises(ValueError):
-            rollback_unsent(self.db, self.rows, 'msg', 1000)
+            rollback_unsent(self.db, self.rows, 'msg', 'primary', 1000)
         self.assertEqual(self.db.execute("SELECT count(*) FROM events WHERE state='uncertain'").fetchone()[0], 3)
         self.assertEqual(self.db.execute('SELECT count(*) FROM deliveries').fetchone()[0], 3)
 
     def test_backoff_and_clear(self):
         with self.db:
-            self.db.execute('CREATE TABLE smtp_retries(camera_uid TEXT PRIMARY KEY,failures,last_failure,next_due)')
-            self.db.execute("INSERT INTO smtp_retries VALUES ('a',10,100,200)")
-        self.assertEqual(rollback_unsent(self.db, self.rows, 'msg', 1000), 3600)
-        self.assertFalse(retry_due(self.db, 'a', 4599))
-        clear_retry(self.db, 'a')
-        self.assertTrue(retry_due(self.db, 'a', 1001))
+            self.db.execute("INSERT INTO smtp_retries VALUES ('a','primary',10,100,200)")
+        self.assertEqual(rollback_unsent(self.db, self.rows, 'msg', 'primary', 1000), 3600)
+        self.assertFalse(retry_due(self.db, 'a', 'primary', 4599))
+        clear_retry(self.db, 'a', 'primary')
+        self.assertTrue(retry_due(self.db, 'a', 'primary', 1001))
 
     def test_shared_cooldown_across_historical_and_automatic_failures(self):
-        self.assertEqual(record_setup_failure(self.db, 'a', 1000), 300)
-        self.assertEqual(rollback_unsent(self.db, self.rows, 'msg', 1300), 600)
-        self.assertEqual(record_setup_failure(self.db, 'a', 1900), 1200)
+        self.assertEqual(record_setup_failure(self.db, 'a', 'primary', 1000), 300)
+        self.assertEqual(rollback_unsent(self.db, self.rows, 'msg', 'primary', 1300), 600)
+        self.assertEqual(record_setup_failure(self.db, 'a', 'primary', 1900), 1200)
         self.assertEqual(self.db.execute('SELECT * FROM smtp_retries').fetchall(),
-                         [('a', 3, 1900, 3100)])
-        self.assertFalse(retry_due(self.db, 'a', 3099))
-        self.assertTrue(retry_due(self.db, 'a', 3100))
-        self.assertTrue(retry_due(self.db, 'b', 1000))
-        clear_retry(self.db, 'a')
-        self.assertTrue(retry_due(self.db, 'a', 1900))
+                         [('a', 'primary', 3, 1900, 3100)])
+        self.assertFalse(retry_due(self.db, 'a', 'primary', 3099))
+        self.assertTrue(retry_due(self.db, 'a', 'primary', 3100))
+        self.assertTrue(retry_due(self.db, 'b', 'primary', 1000))
+        clear_retry(self.db, 'a', 'primary')
+        self.assertTrue(retry_due(self.db, 'a', 'primary', 1900))

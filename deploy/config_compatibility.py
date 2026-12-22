@@ -13,6 +13,7 @@ def check_config(config, secrets):
     from ucon_trailcam_smtp.camera_smtp import load_profiles
     from ucon_trailcam_smtp.health_alerts import load_alerts
     from ucon_trailcam_smtp.local_credentials import read_secret_values
+    from ucon_trailcam_smtp.smtp_transport import require_secure_authentication
 
     # The shared parser also validates optional image_footer settings on disabled profiles.
     profiles = [profile for profile in load_profiles(config) if profile.enabled]
@@ -24,8 +25,11 @@ def check_config(config, secrets):
     if not values.get('UCON_ACCOUNT', '').strip() or not values.get('UCON_PASSWORD', ''):
         raise ValueError('Missing cloud credentials')
     for profile in profiles:
-        if profile.password_env and not values.get(profile.password_env):
-            raise ValueError('Missing camera SMTP credential')
+        for route in profile.selected():
+            if route.password_env and not values.get(route.password_env):
+                raise ValueError('Missing camera SMTP credential')
+            require_secure_authentication(route.security, route.host, route.username,
+                                          route.password or values.get(route.password_env), [route.recipient])
     if alerts.enabled and alerts.password_env and not values.get(alerts.password_env):
         raise ValueError('Missing alert SMTP credential')
     return {'enabled_cameras': len(profiles), 'alerts_enabled': alerts.enabled}

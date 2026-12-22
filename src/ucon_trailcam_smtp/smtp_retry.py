@@ -1,62 +1,57 @@
-"""Persistent per-camera cooldown and transactional rollback of proven unsent mail."""
+"""Shared automatic and historical cooldown per camera and named route."""
+from ucon_trailcam_smtp.route_state import change_state
 
 
 def table_exists(db, name):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
-def retry_due(db, uid, now):
-    if not table_exists(db, 'smtp_retries'):
-        return True
-    row = db.execute('SELECT next_due FROM smtp_retries WHERE camera_uid=?', (uid,)).fetchone()
+def retry_due(db, uid, name, now):
+    row = db.execute('SELECT next_due FROM smtp_retries WHERE camera_uid=? AND route_name=?',
+                     (uid, name)).fetchone()
     return row is None or now >= row[0]
 
 
-def _record_failure(db, uid, now):
-    """Record cooldown inside the caller's existing transaction."""
-    db.execute('''CREATE TABLE IF NOT EXISTS smtp_retries (
-            camera_uid TEXT PRIMARY KEY, failures INTEGER NOT NULL,
-            last_failure INTEGER NOT NULL, next_due INTEGER NOT NULL)''')
-    previous = db.execute('SELECT failures FROM smtp_retries WHERE camera_uid=?', (uid,)).fetchone()
-    failures = (previous[0] if previous else 0) + 1
+def record_failure(db, uid, name, now):
+    """Call inside the same transaction that releases a proven unsent reservation."""
+    row = db.execute('SELECT failures FROM smtp_retries WHERE camera_uid=? AND route_name=?',
+                     (uid, name)).fetchone()
+    failures = (row[0] if row else 0) + 1
     delay = min(3600, 300 * 2 ** min(failures - 1, 10))
-    db.execute('INSERT OR REPLACE INTO smtp_retries VALUES (?,?,?,?)', (uid, failures, now, now + delay))
+    db.execute('INSERT OR REPLACE INTO smtp_retries VALUES (?,?,?,?,?)',
+               (uid, name, failures, now, now + delay))
     return delay
 
 
-def rollback_unsent(db, rows, message_id, now):
-    """Caller proved no submission. Never use this for an ambiguous send result."""
+def rollback_unsent(db, rows, message_id, name, now):
     uid = rows[0][0]
     if any(row[0] != uid for row in rows):
         raise ValueError('Mixed SMTP retry batch')
     with db:
         db.execute('BEGIN IMMEDIATE')
-        release_unsent(db, uid, message_id, ((row[1], row[2]) for row in rows))
-        return _record_failure(db, uid, now)
+        release_unsent(db, uid, name, message_id, ((row[1], row[2]) for row in rows))
+        return record_failure(db, uid, name, now)
 
 
-def release_unsent(db, uid, message_id, items):
-    """Release proven unsent reservations inside the caller's transaction."""
-    has_routes = table_exists(db, 'delivery_routes')
+def release_unsent(db, uid, name, message_id, items, *, cutoff=0):
+    """Release a whole proven unsent group in the caller's transaction."""
     for ident, stamp in items:
-        receipt = db.execute('DELETE FROM deliveries WHERE camera_uid=? AND itemid=? '
-                             'AND message_id=? AND accepted_utc IS NULL', (uid, ident, message_id))
-        state = db.execute("UPDATE events SET state='downloaded' WHERE camera_uid=? AND itemid=? "
-                           "AND et_utc=? AND state='uncertain'", (uid, ident, stamp))
-        if receipt.rowcount != 1 or state.rowcount != 1:
+        receipt = db.execute('DELETE FROM deliveries WHERE camera_uid=? AND itemid=? AND route_name=? '
+                             'AND message_id=? AND accepted_utc IS NULL', (uid, ident, name, message_id))
+        snapshot = db.execute('DELETE FROM delivery_routes WHERE camera_uid=? AND itemid=? AND route_name=?',
+                              (uid, ident, name))
+        if (receipt.rowcount != 1 or snapshot.rowcount != 1 or
+                db.execute('SELECT et_utc FROM events WHERE camera_uid=? AND itemid=?',
+                           (uid, ident)).fetchone() != (stamp,)):
             raise ValueError('Cannot safely restore unsent delivery')
-        if has_routes:
-            db.execute('DELETE FROM delivery_routes WHERE camera_uid=? AND itemid=?', (uid, ident))
+        change_state(db, uid, ident, name, 'uncertain', 'expired' if stamp < cutoff else 'open')
 
 
-def record_setup_failure(db, uid, now):
-    """Shared camera cooldown for a proven pre-submission historical failure."""
+def record_setup_failure(db, uid, name, now):
     with db:
         db.execute('BEGIN IMMEDIATE')
-        return _record_failure(db, uid, now)
+        return record_failure(db, uid, name, now)
 
 
-def clear_retry(db, uid):
-    if table_exists(db, 'smtp_retries'):
-        with db:
-            db.execute('DELETE FROM smtp_retries WHERE camera_uid=?', (uid,))
+def clear_retry(db, uid, name):
+    db.execute('DELETE FROM smtp_retries WHERE camera_uid=? AND route_name=?', (uid, name))

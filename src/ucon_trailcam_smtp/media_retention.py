@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from ucon_trailcam_smtp.media_mounts import require_same_mount
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
-from ucon_trailcam_smtp.history_receipts import exclusion, event_uncertain
+from ucon_trailcam_smtp import route_state, queue_schema
+from ucon_trailcam_smtp.history_receipts import checked_group, event_uncertain
 
 
 @dataclass(frozen=True)
@@ -63,10 +64,6 @@ def capture_cutoff(now, automatic_days=90):
     return max(0, now - automatic_days * 86400)
 
 
-def table_exists(db, name):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
-
-
 def ordered_pages(db, query, params=()):
     """Fetch bounded pages while callers update or remove processed rows."""
     after = ()
@@ -83,81 +80,89 @@ def ordered_pages(db, query, params=()):
         after = (last[-1], last[0], last[1])
 
 
-def candidates(db, cutoff):
-    if not all(table_exists(db, t) for t in ('events', 'downloads', 'deliveries')):
-        return []
-    has_cleanup = table_exists(db, 'media_cleanup')
-    join = (' LEFT JOIN media_cleanup c USING(camera_uid,itemid)' if has_cleanup else '')
-    # A verified pending deletion must be reconciled even if the user
-    # has subsequently increased the retention interval.
-    age = ('((c.itemid IS NULL AND s.accepted_utc<=?) OR c.removed_utc=0)'
-           if has_cleanup else 's.accepted_utc<=?')
-    query = '''SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size,s.accepted_utc AS order_at
+def eligible(db, uid, ident, cutoff, preview_expiry=0):
+    """Check all destinations, including historical resends outside the plan."""
+    args = uid, ident
+    state, stamp = db.execute('SELECT state,et_utc FROM events WHERE camera_uid=? AND itemid=?', args).fetchone()
+    if not route_state.consistent(db, *args):
+        return False
+    if state not in ('sent', 'sent_manual', 'partial', 'expired', 'sent_history'):
+        if not (state == 'downloaded' and stamp < preview_expiry):
+            return False
+    for table in ('deliveries', 'historical_deliveries'):
+        for name, mid, accepted in db.execute(f'SELECT route_name,message_id,accepted_utc FROM {table} '
+                                              'WHERE camera_uid=? AND itemid=?', args):
+            if not accepted:
+                return False
+            checked_group(db, uid, name, mid, accepted, automatic=table == 'deliveries')
+        stamp_check = ' OR d.et_utc<>?' if table == 'historical_deliveries' else ''
+        if db.execute(f"""SELECT 1 FROM {table} d JOIN smtp_route_bindings USING(camera_uid,route_name)
+                LEFT JOIN delivery_marks m USING(camera_uid,itemid,recipient_key)
+                WHERE camera_uid=? AND itemid=? AND (d.accepted_utc IS NULL OR m.accepted_utc IS NULL
+                    OR d.accepted_utc>m.accepted_utc {stamp_check})""",
+                      (*args, stamp) if stamp_check else args).fetchone():
+            return False
+    return not db.execute('SELECT 1 FROM delivery_marks WHERE camera_uid=? AND itemid=? '
+                          'AND (et_utc<>? OR accepted_utc>?)', (*args, stamp, cutoff)).fetchone()
+
+
+def candidates(db, cutoff, preview_expiry=0):
+    """One row per original for automatic, historical, partial and expired events."""
+    rows = ordered_pages(db, """SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size,e.et_utc AS order_at
         FROM events e JOIN downloads d USING(camera_uid,itemid)
-        JOIN deliveries s USING(camera_uid,itemid)''' + join + " WHERE e.state='sent' AND s.accepted_utc>0 AND " + age
-    return (row[:-1] for row in ordered_pages(db, query + exclusion(db,'e',uncertain_only=True), (cutoff,)))
+        LEFT JOIN media_cleanup c USING(camera_uid,itemid)
+        WHERE (c.removed_utc IS NULL OR c.removed_utc=0)
+        AND (e.state IN ('sent','sent_manual','partial','expired') OR e.et_utc<?)""", (preview_expiry,))
+    for row in rows:
+        # A committed deletion intent survives a later increase of the interval.
+        limit = 2**63-1 if deletion_intent(db, *row[:2], row[4]) else cutoff
+        if eligible(db, *row[:2], limit, preview_expiry):
+            yield row[:-1]
 
 
-def no_receipt(db, table, alias='e'):
-    if not table_exists(db, table):
-        return ''
-    return (f' AND NOT EXISTS (SELECT 1 FROM {table} x WHERE '
-            f'x.camera_uid={alias}.camera_uid AND x.itemid={alias}.itemid)')
-
-
-def expired_candidates(db, cutoff):
-    if not table_exists(db, 'downloads'):
-        return []
-    has_cleanup = table_exists(db, 'media_cleanup')
-    join = ' LEFT JOIN media_cleanup c USING(camera_uid,itemid)' if has_cleanup else ''
-    selection = ("((e.state='downloaded' AND e.et_utc<? AND c.itemid IS NULL) "
-                 "OR (e.state='expired' AND c.removed_utc=0))" if has_cleanup
-                 else "e.state='downloaded' AND e.et_utc<?")
-    query = ('SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size,e.et_utc AS order_at '
-             'FROM events e JOIN downloads d USING(camera_uid,itemid)' + join
-             + ' WHERE ' + selection + no_receipt(db,'deliveries')
-             + no_receipt(db,'delivery_routes') + exclusion(db,'e'))
-    return (row[:-1] for row in ordered_pages(db, query, (cutoff,)))
-
-
-def expire_pending(db, cutoff, *, apply):
-    # Retain metadata for later independent pruning. A pending event must
-    # have no original or delivery receipt, including contradictory state.
-    selection = ("e.state='pending' AND e.et_utc<?" + no_receipt(db, 'downloads')
-                 + no_receipt(db, 'deliveries') + no_receipt(db, 'delivery_routes')
-                 + no_receipt(db, 'media_cleanup') + exclusion(db,'e'))
-    rows = db.execute('SELECT e.camera_uid,e.itemid FROM events e WHERE ' + selection
-                      + ' ORDER BY e.et_utc,e.camera_uid,e.itemid LIMIT 100', (cutoff,)).fetchall()
-    if not apply:
-        return len(rows)
+def expire_pending(db, cutoff, *, apply, active=None):
+    """Expire individual open obligations, including paused and removed names."""
     with db:
-        db.execute('BEGIN IMMEDIATE')
-        for uid, ident in rows:
-            cur = db.execute("UPDATE events AS e SET state='expired' WHERE e.camera_uid=? "
-                             "AND e.itemid=? AND " + selection, (uid, ident, cutoff))
-            if cur.rowcount != 1:
-                raise ValueError('Expired pending selection changed')
-            discard_expired_retry(db, uid, ident)
+        if apply:
+            db.execute('BEGIN IMMEDIATE')
+        rows = db.execute("""SELECT r.camera_uid,r.itemid,r.route_name
+            FROM event_routes r JOIN events e USING(camera_uid,itemid)
+            JOIN smtp_route_bindings b USING(camera_uid,route_name)
+            WHERE r.state='open' AND e.et_utc<?
+            AND NOT EXISTS (SELECT 1 FROM historical_deliveries h
+                JOIN smtp_route_bindings x USING(camera_uid,route_name)
+                WHERE h.camera_uid=r.camera_uid AND h.itemid=r.itemid AND x.recipient_key=b.recipient_key)
+            AND NOT EXISTS (SELECT 1 FROM delivery_marks m WHERE m.camera_uid=r.camera_uid
+                AND m.itemid=r.itemid AND m.recipient_key=b.recipient_key)
+            AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.camera_uid=r.camera_uid
+                AND d.itemid=r.itemid AND d.route_name=r.route_name)
+            ORDER BY e.et_utc,r.camera_uid,r.itemid,r.route_name LIMIT 1000""", (cutoff,)).fetchall()
+        if apply:
+            for uid, ident, name in rows:
+                if not route_state.consistent(db, uid, ident):
+                    raise ValueError('Inconsistent expiry evidence')
+                route_state.change_state(db, uid, ident, name, 'open', 'expired')
+                discard_expired_retry(db, uid, ident, active)
     return len(rows)
 
 
-def discard_expired_retry(db, uid, ident):
-    if not table_exists(db, 'download_retries'):
+def discard_expired_retry(db, uid, ident, active=None):
+    names = active.get(uid, ()) if active is not None else None
+    if route_state.needed(db, uid, ident, names):
         return
     failed = db.execute('SELECT failures FROM download_retries WHERE camera_uid=? AND itemid=?',
                         (uid, ident)).fetchone()
     db.execute('DELETE FROM download_retries WHERE camera_uid=? AND itemid=?', (uid, ident))
-    if failed and failed[0] > 0 and table_exists(db, 'health_incidents'):
+    if failed and failed[0] > 0:
         # Expiration is not evidence that the camera recovered.
+        predicate, params = route_state.needs_download(names)
         remaining = db.execute("""SELECT 1 FROM download_retries r JOIN events e USING(camera_uid,itemid)
-            WHERE e.camera_uid=? AND e.state='pending' AND r.failures>0 LIMIT 1""", (uid,)).fetchone()
+            WHERE e.camera_uid=? AND r.failures>0 AND """ + predicate + ' LIMIT 1', (uid, *params)).fetchone()
         if remaining is None:
             db.execute("DELETE FROM health_incidents WHERE category='camera' AND scope=?", (uid,))
 
 
 def deletion_intent(db, uid, ident, size):
-    if not table_exists(db, 'media_cleanup'):
-        return False
     row = db.execute('SELECT removed_utc,size FROM media_cleanup WHERE camera_uid=? AND itemid=?',
                      (uid, ident)).fetchone()
     if row is None:
@@ -185,7 +190,7 @@ class OriginalMismatch(ValueError):
     """An owner-controlled regular file disagrees with its recorded content."""
 
 
-def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
+def inspect_original(db, root, root_fd, row, *, apply, now, cutoff=0):
     uid, ident, raw_path, digest, size = row
     key = hashlib.sha256(json.dumps([uid, ident]).encode()).hexdigest()
     path = Path(raw_path)
@@ -238,14 +243,8 @@ def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
                     if not pending:
                         with db:
                             db.execute('BEGIN IMMEDIATE')
-                            if expire:
-                                cur = db.execute("UPDATE events AS e SET state='expired' "
-                                                 "WHERE e.camera_uid=? AND e.itemid=? AND e.state='downloaded'"
-                                                 + no_receipt(db, 'deliveries') + no_receipt(db, 'delivery_routes'),
-                                                 (uid, ident))
-                                if cur.rowcount != 1:
-                                    raise ValueError('Expired original selection changed')
-                                discard_expired_retry(db, uid, ident)
+                            if not eligible(db, uid, ident, cutoff):
+                                raise ValueError('Original no longer eligible for removal')
                             db.execute('INSERT INTO media_cleanup VALUES (?,?,0,?)', (uid, ident, size))
                     os.unlink(path.name, dir_fd=attempt_fd)
                     os.fsync(attempt_fd)
@@ -262,11 +261,15 @@ def inspect_original(db, root, root_fd, row, *, apply, now, expire=False):
 
 def reconcile_originals(db, root, now, *, apply=False, emit=print):
     """Requeue missing/changed unsent originals with an explicit operator action."""
-    if not table_exists(db, 'downloads'):
-        return 0
     root = Path(root).resolve(strict=True)
-    guard = ''.join(no_receipt(db, table) for table in ('deliveries','delivery_routes','media_cleanup'))
-    guard += exclusion(db, 'e')
+    guard = ''.join(f' AND NOT EXISTS (SELECT 1 FROM {table} x WHERE '
+                    'x.camera_uid=e.camera_uid AND x.itemid=e.itemid)'
+                    for table in ('deliveries', 'delivery_routes', 'media_cleanup',
+                                  'historical_deliveries', 'delivery_marks'))
+    guard += """ AND EXISTS (SELECT 1 FROM event_routes r WHERE r.camera_uid=e.camera_uid
+                  AND r.itemid=e.itemid AND r.state='open')
+                AND NOT EXISTS (SELECT 1 FROM event_routes r WHERE r.camera_uid=e.camera_uid
+                  AND r.itemid=e.itemid AND r.state NOT IN ('open','expired'))"""
     rows = ordered_pages(db, 'SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size,e.et_utc AS order_at '
                          'FROM events e JOIN downloads d USING(camera_uid,itemid) '
                          "WHERE e.state='downloaded'" + guard)
@@ -278,6 +281,8 @@ def reconcile_originals(db, root, now, *, apply=False, emit=print):
         for selected in rows:
             row = selected[:-1]
             uid, ident, path, digest, size = row
+            if route_state.projected(db, uid, ident) != "downloaded":
+                continue
             try:
                 inspect_original(db, root, root_fd, row, apply=False, now=now)
             except FileNotFoundError:
@@ -297,9 +302,6 @@ def reconcile_originals(db, root, now, *, apply=False, emit=print):
                                          (uid, ident))
                     if changed.rowcount != 1:
                         raise ValueError('Unsent original changed during reconciliation')
-                    db.execute('''CREATE TABLE IF NOT EXISTS original_repairs (
-            path TEXT PRIMARY KEY, camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
-            sha256 TEXT NOT NULL, size INTEGER NOT NULL, reason TEXT NOT NULL, repaired_utc INTEGER NOT NULL)''')
                     db.execute('INSERT INTO original_repairs VALUES (?,?,?,?,?,?,?)',
                                (path, uid, ident, digest, size, reason, now))
                     removed = db.execute('DELETE FROM downloads WHERE camera_uid=? AND itemid=? AND path=?',
@@ -312,96 +314,65 @@ def reconcile_originals(db, root, now, *, apply=False, emit=print):
     return count
 
 
-def reconcile_historical(db, *, apply):
-    """Reconcile known manual success without rewriting automatic receipts."""
-    if not table_exists(db, 'historical_deliveries'):
-        return 0
-    rows = db.execute("""SELECT e.camera_uid,e.itemid,e.et_utc,e.state
-        FROM events e WHERE e.state IN ('pending','downloaded','expired','smtp_oversize')
-        AND EXISTS (SELECT 1 FROM historical_deliveries h WHERE
-            h.camera_uid=e.camera_uid AND h.itemid=e.itemid AND h.accepted_utc>0
-            AND h.et_utc=e.et_utc)""" + exclusion(db,'e',uncertain_only=True)
-        + no_receipt(db,'deliveries') + no_receipt(db,'delivery_routes')
-        + ' ORDER BY e.et_utc,e.camera_uid,e.itemid LIMIT 1000').fetchall()
-    changed = 0
+def reconcile_historical(db, *, apply, active=None):
+    """Credit only an unambiguous exact mailbox match, including renamed routes."""
     with db:
         if apply:
             db.execute('BEGIN IMMEDIATE')
-        for uid,ident,stamp,state in rows:
-            if db.execute('SELECT 1 FROM historical_deliveries WHERE camera_uid=? AND itemid=? '
-                          'AND (et_utc<>? OR accepted_utc<=0) LIMIT 1',(uid,ident,stamp)).fetchone():
-                continue
-            original = (db.execute('SELECT 1 FROM downloads WHERE camera_uid=? AND itemid=?',
-                                   (uid,ident)).fetchone() if table_exists(db,'downloads') else None)
-            removal = (db.execute('SELECT removed_utc FROM media_cleanup WHERE camera_uid=? AND itemid=?',
-                                  (uid,ident)).fetchone() if table_exists(db,'media_cleanup') else None)
-            if ((state in ('downloaded','smtp_oversize') and not original)
-                    or (state=='pending' and original) or (removal and not original)):
-                continue
-            if state=='expired' and original and not removal:
-                continue
-            if apply:
-                db.execute('UPDATE events SET state=? WHERE camera_uid=? AND itemid=?',
-                           ('sent_manual' if original else 'sent_history',uid,ident))
-                discard_expired_retry(db,uid,ident)
-            changed += 1
-    return changed
+        rows = db.execute("""SELECT e.camera_uid,e.itemid,e.et_utc,r.route_name,MAX(h.accepted_utc)
+            FROM events e JOIN event_routes r USING(camera_uid,itemid)
+            JOIN smtp_route_bindings b USING(camera_uid,route_name)
+            JOIN historical_deliveries h ON h.camera_uid=e.camera_uid AND h.itemid=e.itemid
+            JOIN smtp_route_bindings x ON x.camera_uid=h.camera_uid AND x.route_name=h.route_name
+            WHERE x.recipient_key=b.recipient_key AND r.state IN ('open','expired','smtp_oversize')
+            GROUP BY e.camera_uid,e.itemid,r.route_name
+            HAVING MIN(h.et_utc)=e.et_utc AND MAX(h.et_utc)=e.et_utc
+            AND COUNT(*)=COUNT(h.accepted_utc) AND MIN(h.accepted_utc)>0 LIMIT 1000""").fetchall()
+        if apply:
+            for uid, ident, stamp, name, accepted in rows:
+                key = route_state.receipt_target(db, uid, name)
+                for saved_name, mid, when in db.execute('''SELECT route_name,message_id,accepted_utc
+                        FROM historical_deliveries JOIN smtp_route_bindings USING(camera_uid,route_name)
+                        WHERE camera_uid=? AND itemid=? AND recipient_key=?''', (uid, ident, key)):
+                    checked_group(db, uid, saved_name, mid, when)
+                route_state.mark(db, uid, ident, stamp, name, accepted)
+                discard_expired_retry(db, uid, ident, active)
+            # A normal history acceptance already updated the plan atomically.
+            for uid, ident in db.execute("""SELECT camera_uid,itemid FROM download_retries
+                    JOIN events USING(camera_uid,itemid) WHERE state IN ('sent_history','expired','partial')
+                    LIMIT 1000""").fetchall():
+                discard_expired_retry(db, uid, ident, active)
+    return len(rows)
 
 
-def historical_candidates(db, cutoff, *, apply):
-    if not all(table_exists(db,t) for t in ('historical_deliveries','downloads')):
-        return []
-    has_cleanup = table_exists(db,'media_cleanup')
-    join = ' LEFT JOIN media_cleanup c ON c.camera_uid=e.camera_uid AND c.itemid=e.itemid' if has_cleanup else ''
-    age = ('((c.itemid IS NULL AND h.accepted<=?) OR c.removed_utc=0)'
-           if has_cleanup else 'h.accepted<=?')
-    state = "e.state='sent_manual'" if apply else "e.state IN ('sent_manual','downloaded','smtp_oversize')"
-    query = ("""SELECT e.camera_uid,e.itemid,d.path,d.sha256,d.size,h.accepted AS order_at
-        FROM events e JOIN downloads d USING(camera_uid,itemid)
-        JOIN (SELECT camera_uid,itemid,MIN(et_utc) AS stamp,MAX(accepted_utc) AS accepted
-              FROM historical_deliveries GROUP BY camera_uid,itemid
-              HAVING MIN(et_utc)=MAX(et_utc) AND COUNT(*)=COUNT(accepted_utc)
-              AND MIN(accepted_utc)>0) h
-        ON h.camera_uid=e.camera_uid AND h.itemid=e.itemid AND h.stamp=e.et_utc"""
-        + join + ' WHERE ' + state + ' AND ' + age
-        + no_receipt(db,'deliveries') + no_receipt(db,'delivery_routes'))
-    return (row[:-1] for row in ordered_pages(db, query, (cutoff,)))
-
-
-def cleanup(db, root, policy, now, *, apply=False, emit=print):
+def cleanup(db, root, policy, now, *, apply=False, emit=print, active=None):
     if apply and not policy.enabled:
         raise ValueError('Enable retention explicitly before deleting files')
     if type(now) is not int or now <= 0:
         raise ValueError('Invalid cleanup timestamp')
-    reconciled = reconcile_historical(db,apply=apply)
+    reconciled = reconcile_historical(db, apply=apply, active=active)
     if reconciled:
         emit(f'Retention: historical_reconciled={reconciled}; apply={apply}.')
     cutoff = capture_cutoff(now, policy.automatic_days)
-    pending_count = expire_pending(db, cutoff, apply=apply)
+    pending_count = expire_pending(db, cutoff, apply=apply, active=active)
     emit(f'Retention: expired_pending={pending_count}; apply={apply}.')
-    rows = chain(((row, False) for row in candidates(db, now - policy.image_seconds)),
-                 ((row, False) for row in historical_candidates(db, now - policy.image_seconds, apply=apply)),
-                 ((row, True) for row in expired_candidates(db, cutoff)))
+    image_cutoff = now - policy.image_seconds
+    rows = candidates(db, image_cutoff, 0 if apply else cutoff)
     first = next(rows, None)
     if first is None:
         emit('Retention: eligible=0; removed=0; no file changes.')
         return 0, 0, 0
     root = Path(root).resolve(strict=True)
-    if apply:
-        with db:
-            db.execute('''CREATE TABLE IF NOT EXISTS media_cleanup (
-                camera_uid TEXT NOT NULL,itemid TEXT NOT NULL,removed_utc INTEGER NOT NULL,
-                size INTEGER NOT NULL,PRIMARY KEY(camera_uid,itemid))''')
     count = total = skipped = 0
     with ExitStack() as stack:
         root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         stack.callback(os.close, root_fd)
         safe_directory(root_fd)
-        for row, expire in chain((first,), rows):
+        for row in chain((first,), rows):
             if count >= 100:
                 break
             try:
-                size = inspect_original(db, root, root_fd, row, apply=apply, now=now, expire=expire)
+                size = inspect_original(db, root, root_fd, row, apply=apply, now=now, cutoff=image_cutoff)
             except (OSError, ValueError, TypeError) as exc:
                 emit(f'Retention candidate skipped; {error_fields(exc)}.')
                 skipped += 1
@@ -415,8 +386,7 @@ def cleanup(db, root, policy, now, *, apply=False, emit=print):
 def prune_metadata(db, root, policy, now, *, apply=False, emit=print):
     """Prune only terminal, reconciled events, independently of media age.
 
-    The caller holds the queue lock. A sent_history event is an explicit
-    minimal known-success marker after detailed delivery receipts expire.
+    The caller holds the queue lock. Marks survive detailed receipts and renames.
     """
     if apply and not policy.enabled:
         raise ValueError('Enable retention explicitly before pruning')
@@ -426,13 +396,9 @@ def prune_metadata(db, root, policy, now, *, apply=False, emit=print):
     auto_cutoff = capture_cutoff(now, policy.automatic_days)
     receipt_cutoff = now - policy.delivery_receipt_days * 86400
     root = Path(root).resolve()
-    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    related = tuple(t for t in ('deliveries', 'delivery_routes', 'downloads',
-                                'media_cleanup', 'download_retries') if t in tables)
+    related = ('downloads', 'media_cleanup', 'download_retries')
 
     def one(table, columns, uid, ident):
-        if table not in tables:
-            return None
         return db.execute(f'SELECT {columns} FROM {table} WHERE camera_uid=? AND itemid=?',
                           (uid, ident)).fetchone()
 
@@ -465,116 +431,93 @@ def prune_metadata(db, root, policy, now, *, apply=False, emit=print):
             return False
         return False
 
-    # Retire detailed manual receipts independently of automatic acceptance.
-    # Keep the last evidence while an original is still awaiting cleanup.
-    historical_retired = historical_compacted = 0
-    if 'historical_deliveries' in tables:
-        with db:
+    def safe(uid, ident):
+        event = one('events', 'et_utc', uid, ident)
+        if event_uncertain(db, uid, ident) or (event and not eligible(db, uid, ident, now)):
+            return False
+        if one('downloads', 'itemid', uid, ident):
+            return bool(event and cleaned(uid, ident))
+        return not one('media_cleanup', 'itemid', uid, ident)
+
+    retiring = set()
+
+    def retained(table, uid, ident):
+        groups = db.execute(f'SELECT route_name,message_id FROM {table} WHERE camera_uid=? AND itemid=?',
+                            (uid, ident))
+        return any((table, uid, name, mid) not in retiring for name, mid in groups)
+
+    def retire_groups(table):
+        """One message is the smallest unit of detailed receipt retirement."""
+        automatic = table == 'deliveries'
+        join = (' JOIN events USING(camera_uid,itemid) JOIN delivery_routes USING(camera_uid,itemid,route_name)'
+                if automatic else '')
+        rows = db.execute(f"""SELECT camera_uid,route_name,message_id FROM {table}
+            GROUP BY camera_uid,route_name,message_id
+            HAVING COUNT(*)=COUNT(accepted_utc) AND MAX(accepted_utc)<=?
+            ORDER BY MAX(accepted_utc)""", (receipt_cutoff,))
+        retired = 0
+        for uid, name, mid in rows.fetchall():
+            if retired >= 1000:
+                break
+            key = route_state.receipt_target(db, uid, name)
+            where = ' WHERE camera_uid=? AND route_name=? AND message_id=?'
+            group = db.execute(f'SELECT itemid,et_utc,route_json,accepted_utc FROM {table}' + join
+                               + where + ' ORDER BY itemid', (uid, name, mid)).fetchall()
+            if not group:
+                continue
+            raw, accepted = group[0][2:]
+            snap = json.loads(raw)
+            if (snap.get('items') != [[i, t] for i, t, *_ in group] or snap.get('route_name') != name
+                    or snap.get('recipient', '').lower() != key or any(
+                        saved != raw or when != accepted or not safe(uid, i)
+                        or not db.execute('SELECT 1 FROM delivery_marks WHERE camera_uid=? AND itemid=? '
+                                          'AND recipient_key=? AND et_utc=? AND accepted_utc>=?',
+                                          (uid, i, key, t, when)).fetchone()
+                        for i, t, saved, when in group)):
+                continue
             if apply:
-                db.execute('BEGIN IMMEDIATE')
-            groups = ordered_pages(db, """SELECT camera_uid,itemid,MIN(et_utc),MAX(et_utc),MAX(accepted_utc) AS order_at
-                FROM historical_deliveries GROUP BY camera_uid,itemid
-                HAVING COUNT(*)=COUNT(accepted_utc) AND MIN(accepted_utc)>0""")
-            for uid,ident,stamp,last_stamp,last_accept in groups:
-                if historical_retired+historical_compacted>=1000:
-                    break
-                event = db.execute('SELECT et_utc,state,metadata_json FROM events WHERE camera_uid=? AND itemid=?',
-                                   (uid,ident)).fetchone()
-                if stamp!=last_stamp or (event and event[0]!=stamp):
-                    continue
-                if event and event[1] not in ('sent','sent_manual','sent_history'):
-                    continue
-                original = one('downloads','itemid',uid,ident)
-                removal = one('media_cleanup','itemid',uid,ident)
-                if event and event[1]=='sent_manual' and (not original or not cleaned(uid,ident)):
-                    continue
-                if (event is None or event[1]=='sent_history') and (original or removal):
-                    continue
-                if (event is None or event[1] in ('sent_manual','sent_history')) and (
-                        one('deliveries','itemid',uid,ident) or one('delivery_routes','itemid',uid,ident)):
-                    continue
-                old_metadata = stamp<=meta_cutoff
-                outside_auto = stamp<auto_cutoff
-                if last_accept<=receipt_cutoff and apply:
-                    if event and event[1]=='sent_manual':
-                        remove_related(uid,ident)
-                        db.execute("UPDATE events SET state='sent_history' WHERE camera_uid=? AND itemid=?",(uid,ident))
-                    elif event is None and not (old_metadata and outside_auto):
-                        raw, = db.execute('SELECT metadata_json FROM historical_deliveries '
-                                          'WHERE camera_uid=? AND itemid=? ORDER BY accepted_utc DESC,message_id LIMIT 1',
-                                          (uid,ident)).fetchone()
-                        db.execute("INSERT INTO events(camera_uid,itemid,et_utc,metadata_json,state) "
-                                   "VALUES (?,?,?,?,'sent_history')",(uid,ident,stamp,raw))
-                if old_metadata:
-                    minimal = json.dumps({'itemid':ident,'et_utc':stamp,'type':1},ensure_ascii=False,allow_nan=False)
-                    args = (uid,ident,minimal,receipt_cutoff)
-                    sql = "camera_uid=? AND itemid=? AND metadata_json<>? AND accepted_utc>?"
-                    if apply:
-                        historical_compacted += db.execute('UPDATE historical_deliveries SET metadata_json=? WHERE '+sql,
-                                                           (minimal,*args)).rowcount
-                        if event and event[1]=='sent_manual':
-                            db.execute('UPDATE events SET metadata_json=? WHERE camera_uid=? AND itemid=?',(minimal,uid,ident))
-                    else:
-                        historical_compacted += db.execute('SELECT count(*) FROM historical_deliveries WHERE '+sql,args).fetchone()[0]
-                sql = 'camera_uid=? AND itemid=? AND accepted_utc<=?'
-                args = (uid,ident,receipt_cutoff)
-                if apply:
-                    historical_retired += db.execute('DELETE FROM historical_deliveries WHERE '+sql,args).rowcount
-                else:
-                    historical_retired += db.execute('SELECT count(*) FROM historical_deliveries WHERE '+sql,args).fetchone()[0]
-        emit(f'Retention historical: compacted={historical_compacted}, retired={historical_retired}; apply={apply}.')
+                if db.execute(f'DELETE FROM {table}' + where, (uid, name, mid)).rowcount != len(group):
+                    raise ValueError('Group changed during receipt retention')
+                if automatic:
+                    for ident, *_ in group:
+                        db.execute('DELETE FROM delivery_routes WHERE camera_uid=? AND itemid=? AND route_name=?',
+                                   (uid, ident, name))
+                        route_state.refresh(db, uid, ident)
+            else:
+                retiring.add((table, uid, name, mid))
+            retired += len(group)
+        return retired
+
     compacted = retired = deleted = 0
     with db:
         if apply:
             db.execute('BEGIN IMMEDIATE')
+        historical = retire_groups('historical_deliveries')
+        retire_groups('deliveries')
         rows = ordered_pages(db, """SELECT camera_uid,itemid,state,metadata_json,et_utc AS order_at FROM events
-            WHERE state IN ('sent','expired','sent_history')""")
+            WHERE state IN ('sent','sent_manual','partial','expired','sent_history')""")
         for uid, ident, state, raw, stamp in rows:
             if compacted + retired + deleted >= 1000:
                 break
-            if event_uncertain(db,uid,ident):
+            if not safe(uid, ident):
                 continue
-            old_metadata = stamp <= meta_cutoff
-            outside_auto = stamp < auto_cutoff
-            delivery = one('deliveries', 'accepted_utc', uid, ident)
-            if state == 'sent':
-                if not delivery or type(delivery[0]) is not int or delivery[0] <= 0:
-                    continue
-                if not cleaned(uid, ident):
-                    # Preserve full data until actual file cleanup completed.
-                    continue
-                old_receipt = delivery[0] <= receipt_cutoff
-                if old_receipt:
+            args = uid, ident
+            old = stamp <= meta_cutoff
+            detailed = retained('deliveries', *args)
+            manual = retained('historical_deliveries', *args)
+            if not detailed:
+                if apply:
+                    remove_related(*args)
+                    route_state.refresh(db, *args)
+                if old and stamp < auto_cutoff and not manual:
                     if apply:
-                        remove_related(uid, ident)
-                    if old_metadata and outside_auto:
-                        if apply:
-                            db.execute('DELETE FROM events WHERE camera_uid=? AND itemid=?', (uid, ident))
-                        deleted += 1
-                        continue
-                    if apply:
-                        db.execute("UPDATE events SET state='sent_history' WHERE camera_uid=? AND itemid=?",
-                                   (uid, ident))
-                    retired += 1
-            else:
-                if delivery is not None or one('delivery_routes', 'itemid', uid, ident) is not None:
-                    continue
-                original = one('downloads', 'itemid', uid, ident)
-                removal = one('media_cleanup', 'itemid', uid, ident)
-                if state == 'sent_history' and (original is not None or removal is not None):
-                    continue
-                if original is not None:
-                    if not cleaned(uid, ident):
-                        continue
-                elif removal is not None:
-                    continue
-                if old_metadata and outside_auto:
-                    if apply:
-                        remove_related(uid, ident)
-                        db.execute('DELETE FROM events WHERE camera_uid=? AND itemid=?', (uid, ident))
+                        for table in ('event_routes', 'events'):
+                            db.execute(f'DELETE FROM {table} WHERE camera_uid=? AND itemid=?', args)
                     deleted += 1
                     continue
-            if old_metadata:
+                if state in ('sent', 'sent_manual'):
+                    retired += 1
+            if old:
                 metadata = json.loads(raw)
                 if not isinstance(metadata, dict):
                     raise ValueError('Invalid retained event metadata')
@@ -585,6 +528,20 @@ def prune_metadata(db, root, policy, now, *, apply=False, emit=print):
                         db.execute('UPDATE events SET metadata_json=? WHERE camera_uid=? AND itemid=?',
                                    (minimal, uid, ident))
                     compacted += 1
+        if apply:
+            # Historical-only exports need no synthetic automatic event or plan.
+            for uid, ident, stamp in db.execute("""SELECT DISTINCT camera_uid,itemid,et_utc
+                    FROM historical_deliveries WHERE et_utc<=? AND accepted_utc>0""", (meta_cutoff,)).fetchall():
+                if safe(uid, ident) and not event_uncertain(db, uid, ident):
+                    minimal = json.dumps({'itemid': ident, 'et_utc': stamp, 'type': 1})
+                    db.execute('UPDATE historical_deliveries SET metadata_json=? WHERE camera_uid=? AND itemid=? '
+                               'AND metadata_json<>?', (minimal, uid, ident, minimal))
+            db.execute("""DELETE FROM delivery_marks AS m WHERE et_utc<=? AND et_utc<? AND accepted_utc<=?
+                AND NOT EXISTS (SELECT 1 FROM events e WHERE e.camera_uid=m.camera_uid AND e.itemid=m.itemid)
+                AND NOT EXISTS (SELECT 1 FROM historical_deliveries h
+                                WHERE h.camera_uid=m.camera_uid AND h.itemid=m.itemid)""",
+                       (meta_cutoff, auto_cutoff, receipt_cutoff))
+    emit(f'Retention historical: retired={historical}, apply={apply}.')
     emit(f'Retention metadata: compacted={compacted}, retired_receipts={retired}, '
          f'deleted_events={deleted}; apply={apply}.')
     return compacted, retired, deleted
@@ -605,14 +562,19 @@ def main():
     args = parser.parse_args()
     try:
         with args.config.open('rb') as source:
-            policy = parse_retention(tomllib.load(source).get('retention'))
+            config = tomllib.load(source)
+            policy = parse_retention(config.get('retention'))
+        from ucon_trailcam_smtp.camera_smtp import load_profiles
+        profiles = load_profiles(args.config, offline=True)
+        active = {p.uid: [r.route_name for r in p.selected()] for p in profiles}
         with batch_lock(args.queue_db), closing(sqlite3.connect(
                 args.queue_db.resolve().as_uri() + ('?mode=rw' if args.apply else '?mode=ro'), uri=True)) as db:
+            queue_schema.validate(db)
             now = int(time.time())
             if args.reconcile_originals:
                 reconcile_originals(db, args.output_dir, now, apply=args.apply)
                 return 0
-            _, _, skipped = cleanup(db, args.output_dir, policy, now, apply=args.apply)
+            _, _, skipped = cleanup(db, args.output_dir, policy, now, apply=args.apply, active=active)
             prune_metadata(db, args.output_dir, policy, now, apply=args.apply)
             _, attempt_skipped = cleanup_attempts(db, args.output_dir, now, policy.incomplete_days,
                                                   apply=args.apply)

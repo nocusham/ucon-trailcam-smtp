@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from deploy import maintenance
 from deploy.recover import recover
 from deploy.update_apply import apply, publish
-from deploy.state_backup import BackupError, verify_backup
+from deploy.state_backup import BackupError
 from deploy.program_backup import check_artifact, read_info
 from ucon_trailcam_smtp.queue_download import batch_lock
 from ucon_trailcam_smtp.maintenance_guard import MaintenanceBlocked, require_startable
@@ -65,6 +65,8 @@ class UpdateApplyTests(unittest.TestCase):
     def test_apply_preserves_latest_receipts_and_paths(self):
         with closing(sqlite3.connect(self.queue)) as db, db:
             db.execute('UPDATE deliveries SET accepted_utc=456')
+            db.execute('UPDATE delivery_marks SET accepted_utc=456')
+            db.execute('UPDATE event_routes SET accepted_utc=456')
         latest = self.queue.read_bytes()
         result = self.run_apply()
         self.assertEqual(result['source_commit'],'b'*40)
@@ -104,6 +106,18 @@ class UpdateApplyTests(unittest.TestCase):
             self.run_apply(runner=fail)
         self.fixture.unchanged()
         self.assertTrue((self.venv/'old-runtime').exists())
+
+    def test_incompatible_queue_after_prepare_refused_before_switch(self):
+        with closing(sqlite3.connect(self.queue)) as db, db:
+            db.execute('PRAGMA user_version=1')
+        self.fixture.before[self.queue] = self.queue.read_bytes()
+        with self.assertRaisesRegex(BackupError, 'schema version'):
+            self.run_apply()
+        self.fixture.unchanged()
+        self.assertEqual(self.calls, [])
+        self.assertTrue((self.venv/'old-runtime').is_file())
+        self.assertFalse((self.root/maintenance.MARKER).exists())
+        self.assertFalse((self.group/'applying.json').exists())
 
     def test_current_check_failure_before_switch(self):
         def fail(argv,*,cwd):
@@ -163,6 +177,8 @@ class UpdateApplyTests(unittest.TestCase):
     def test_hard_interruption_blocks_worker_and_recovery_preserves_latest_evidence(self):
         with closing(sqlite3.connect(self.queue)) as db, db:
             db.execute('UPDATE deliveries SET accepted_utc=789')
+            db.execute('UPDATE delivery_marks SET accepted_utc=789')
+            db.execute('UPDATE event_routes SET accepted_utc=789')
         latest = self.queue.read_bytes()
 
         def interrupted(root, work, *, runner):

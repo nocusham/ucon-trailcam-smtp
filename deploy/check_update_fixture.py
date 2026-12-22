@@ -9,12 +9,14 @@ import sys
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from deploy.schema_compatibility import DDL, check_schema
+from deploy.schema_compatibility import check_schema
 from deploy.config_compatibility import check_config
 from deploy.state_backup import verify_backup
 from deploy.program_backup import verify_program, read_info, check_artifact
 from deploy.backup_rotation import verified_group
 from ucon_trailcam_smtp.event_queue import open_queue
+from ucon_trailcam_smtp import route_state
+from ucon_trailcam_smtp.history_receipts import snapshot
 from ucon_trailcam_smtp.cloud_intake import init_intake
 from ucon_trailcam_smtp.camera_telemetry import init_telemetry
 from ucon_trailcam_smtp.download_retry import init_retry
@@ -37,16 +39,7 @@ def check_environment(root):
     print('Runtime matches retained bundle. Camera SDK present:', bool(expected))
 
 
-def migrate(root):
-    cfg = root/'config/config.toml'
-    check_environment(root)
-    with cfg.open('a') as out:
-        out.write('\n[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n')
-    check_config(cfg, root/'config/.env')
-    from ucon_trailcam_smtp.camera_smtp import load_profiles
-    profile, = load_profiles(cfg)
-    assert (profile.reader, profile.camera_timezone) == ('native', 'UTC')
-    print('Explicit native profile verified offline by the previous program.')
+ROUTE = dict(route_name='archiv', recipient='recipient@example.invalid', host='smtp.example.invalid')
 
 
 def append(root, db, name, stamp, *, uncertain=False):
@@ -57,14 +50,20 @@ def append(root, db, name, stamp, *, uncertain=False):
     path.chmod(0o600)
     raw = path.read_bytes()
     with db:
-        db.execute('INSERT INTO events VALUES (?,?,?,?,?)',
-                   (uid, name, stamp, json.dumps({'type': 1, 'itemid': name, 'et_utc': stamp}),
-                    'uncertain' if uncertain else 'sent'))
+        route_state.create_event(db, uid, name, stamp,
+                                 json.dumps({'type': 1, 'itemid': name, 'et_utc': stamp}),
+                                 [('archiv', ROUTE['recipient'])])
         db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
                    (uid,name,stamp,str(path),hashlib.sha256(raw).hexdigest(),
                     len(raw),16,16))
-        db.execute('INSERT INTO deliveries (camera_uid,itemid,message_id,started_utc,accepted_utc) VALUES (?,?,?,?,?)',
-                   (uid,name,f'<{name}@example.invalid>',stamp+10,None if uncertain else stamp+20))
+        db.execute('INSERT INTO deliveries VALUES (?,?,?,?,?,?)',
+                   (uid, 'archiv', name, f'<{name}@example.invalid>', stamp+10, None if uncertain else stamp+20))
+        db.execute('INSERT INTO delivery_routes VALUES (?,?,?,?)',
+                   (uid, 'archiv', name, snapshot(ROUTE, [(name, stamp)])))
+        if uncertain:
+            route_state.change_state(db, uid, name, 'archiv', 'open', 'uncertain')
+        else:
+            route_state.mark(db, uid, name, stamp, 'archiv', stamp+20)
 
 
 def seed(root):
@@ -79,9 +78,6 @@ def seed(root):
         init_intake(db,['fixture'],100)
         init_telemetry(db)
         init_retry(db)
-        with db:
-            db.execute(DDL['downloads'])
-            db.execute(DDL['deliveries'])
         append(root,db,'first',100)
         check_schema(db)
     queue.chmod(0o600)
@@ -141,12 +137,9 @@ def append_next(root, step):
             # Another camera can still submit while this one is held.
             append(root, db, 'uncertain', 350, uncertain=True)
             with db:
-                db.execute(DDL['smtp_pacing'])
-                db.execute('INSERT INTO smtp_pacing VALUES (1,?)', (360 * 10**9,))
-                db.execute(DDL['delivery_routes'])
-                db.execute('INSERT INTO delivery_routes VALUES (?,?,?)',
-                           ('held', 'uncertain', '{"host":"test.example.invalid"}'))
-                db.execute("INSERT INTO events VALUES ('held','retry',340,?, 'pending')", ('{"type":1}',))
+                db.execute("INSERT INTO smtp_pacing VALUES (1,?,'held','archiv')", (360 * 10**9,))
+                route_state.create_event(db, 'held', 'retry', 340, '{"type":1}',
+                                         [('archive', 'archive@example.invalid')])
                 db.execute("INSERT INTO download_retries VALUES ('held','retry',345,645,1,345,345,345,'missing')")
         check_holds(db)
 
@@ -158,7 +151,7 @@ def check_holds(db):
     group, = list_uncertain(db, 'held')
     assert (group.message_id, group.started_utc, group.items) == (
         '<uncertain@example.invalid>', 360, (('uncertain', 350),))
-    assert json.loads(group.route_json) == {'host': 'test.example.invalid'}
+    assert json.loads(group.route_json) == dict(ROUTE, items=[['uncertain', 350]])
     assert db.execute('SELECT last_attempt_ns FROM smtp_pacing').fetchall() == [(360 * 10**9,)]
     assert db.execute('SELECT next_due,failures,reason FROM download_retries').fetchall() == [(645, 1, 'missing')]
 
@@ -224,8 +217,6 @@ if __name__ == '__main__':
     assert root.name == 'install with spaces' and root.parent.name.startswith('ucon-update-check.')
     if action == 'seed':
         seed(root)
-    elif action == 'migrate':
-        migrate(root)
     elif action == 'later':
         later(root)
     elif action == 'verify':

@@ -1,6 +1,7 @@
 """Allowlisted passive cloud telemetry and optional inactivity observations."""
 from dataclasses import dataclass
 
+from ucon_trailcam_smtp.queue_schema import DDL
 from ucon_trailcam_smtp.event_metadata import valid_event_timestamp
 from ucon_trailcam_smtp.health_alerts import init_health, observe
 from ucon_trailcam_smtp.smtp_retry import table_exists
@@ -13,12 +14,7 @@ MAX_FALLBACK_GAP = 3600
 def init_telemetry(db):
     init_health(db)
     with db:
-        db.execute('''CREATE TABLE IF NOT EXISTS camera_telemetry (
-            camera_uid TEXT PRIMARY KEY, observed_utc INTEGER NOT NULL,
-            latest_active_utc INTEGER, activity_field_seen INTEGER NOT NULL,
-            battery INTEGER, signal INTEGER, online_state TEXT,
-            charging INTEGER, low_power INTEGER, fallback_since INTEGER,
-            source TEXT NOT NULL, activity_utc INTEGER, status TEXT NOT NULL)''')
+        db.execute(DDL['camera_telemetry'])
 
 
 def integer(value, low, high):
@@ -90,11 +86,7 @@ def record_history(db, uids, devices, now):
                      integer(info.get('battery'), 0, 100), integer(info.get('signal'), 0, 255),
                      online, flag(info.get('is_battery_charging')), flag(info.get('is_low_power'))))
     with db:
-        db.execute('''CREATE TABLE IF NOT EXISTS camera_telemetry_history (
-            camera_uid TEXT NOT NULL, observed_utc INTEGER NOT NULL,
-            latest_active_utc INTEGER, battery INTEGER, signal INTEGER,
-            online_state TEXT, charging INTEGER, low_power INTEGER,
-            PRIMARY KEY(camera_uid,observed_utc))''')
+        db.execute(DDL['camera_telemetry_history'])
         db.executemany('INSERT OR IGNORE INTO camera_telemetry_history VALUES (?,?,?,?,?,?,?,?)', rows)
 
 

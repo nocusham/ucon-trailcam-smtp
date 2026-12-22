@@ -152,6 +152,126 @@ def inventory(root):
     return result
 
 
+def check_routes(db):
+    """Audit the saved plan and message groups without importing candidate code."""
+    from deploy.schema_compatibility import check_schema
+    check_schema(db)
+    if db.execute('PRAGMA foreign_key_check').fetchone():
+        raise BackupError('Orphan queue receipt')
+    if db.execute('SELECT 1 FROM historical_deliveries WHERE accepted_utc IS NULL').fetchone():
+        raise BackupError('Unresolved historical SMTP; preserve external export and resolve before verified backup')
+    if db.execute('SELECT 1 FROM media_cleanup WHERE removed_utc<=0').fetchone():
+        raise BackupError('Unfinished media deletion; reconcile cleanup before backup')
+    if db.execute("""SELECT 1 FROM media_cleanup c LEFT JOIN downloads d USING(camera_uid,itemid)
+                     WHERE d.size IS NOT c.size""").fetchone():
+        raise BackupError('Cleanup receipt disagrees with original')
+    bindings = {}
+    for uid, name, key in db.execute('SELECT * FROM smtp_route_bindings'):
+        if (not uid or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name)
+                or key != key.lower() or not key.isascii() or key.count('@') != 1):
+            raise BackupError('Invalid SMTP binding')
+        # A retired name remains reserved even after all its events are gone.
+        bindings[uid, name] = key
+    recipients = {(uid, key) for (uid, _), key in bindings.items()}
+    marks, stamps = {}, {}
+    for uid, ident, key, stamp, accepted in db.execute('SELECT * FROM delivery_marks'):
+        if (not ident or (uid, key) not in recipients or type(stamp) is not int or stamp <= 0
+                or type(accepted) is not int or accepted <= 0
+                or stamps.setdefault((uid, ident), stamp) != stamp):
+            raise BackupError('Invalid acceptance mark')
+        marks[uid, ident, key] = accepted
+    groups = {}
+    automatic = {}
+    for kind, query in (
+        ('automatic', """SELECT camera_uid,route_name,itemid,message_id,et_utc,started_utc,
+                          accepted_utc,route_json FROM deliveries
+                          JOIN events USING(camera_uid,itemid)
+                          LEFT JOIN delivery_routes USING(camera_uid,itemid,route_name)"""),
+        ('historical', """SELECT camera_uid,route_name,itemid,message_id,et_utc,started_utc,
+                          accepted_utc,route_json FROM historical_deliveries""")):
+        for uid, name, ident, mid, stamp, start, accepted, raw in db.execute(query):
+            key = bindings.get((uid, name))
+            if (not key or not ident or not mid or not raw or type(start) is not int or start <= 0
+                    or type(stamp) is not int or stamp <= 0 or stamps.setdefault((uid, ident), stamp) != stamp
+                    or (accepted is not None and (type(accepted) is not int or accepted < start
+                        or marks.get((uid, ident, key), 0) < accepted))):
+                raise BackupError('Missing or inconsistent delivery receipt')
+            if kind == 'automatic':
+                automatic[uid, ident, name] = accepted
+            group = groups.setdefault((kind, uid, name, mid), (raw, start, accepted, []))
+            if group[:3] != (raw, start, accepted):
+                raise BackupError('Inconsistent SMTP message group')
+            group[3].append([ident, stamp])
+    def check_snapshot(uid, name, raw, items):
+        saved = json.loads(raw)
+        if (not isinstance(saved, dict) or saved.get('route_name') != name
+                or saved.get('items') != sorted(items)
+                or saved.get('recipient', '').lower() != bindings[uid, name]):
+            raise BackupError('Incomplete or inconsistent SMTP snapshot')
+        details = saved.get('image_footer', saved)
+        if 'attachments' in details or 'image_footer' in saved:
+            attachments = details.get('attachments')
+            if (not isinstance(attachments, list)
+                    or sorted(entry['itemid'] for entry in attachments) != sorted(i for i, _ in items)
+                    or any(not re.fullmatch('[a-f0-9]{64}', entry['sha256'])
+                           or any(type(entry[k]) is not int or entry[k] <= 0 for k in ('size','width','height'))
+                           for entry in attachments)):
+                raise BackupError('Invalid SMTP attachment receipt')
+
+    for (_, uid, name, _), (raw, _, _, items) in groups.items():
+        check_snapshot(uid, name, raw, items)
+    # Resolution records survive receipt retirement. Verify the saved group even
+    # after the original and the corresponding automatic plan have expired.
+    for kind, uid, name, mid, start, resolved, decision, raw, items_raw, evidence in db.execute(
+            'SELECT * FROM delivery_resolutions'):
+        items = json.loads(items_raw)
+        if (kind not in ('automatic', 'historical') or decision not in ('accepted', 'not-submitted')
+                or not mid or type(start) is not int or type(resolved) is not int or not 0 < start <= resolved
+                or not isinstance(items, list) or not items
+                or any(not isinstance(item, list) or len(item) != 2 or not isinstance(item[0], str)
+                       or not item[0] or type(item[1]) is not int or item[1] <= 0 for item in items)
+                or len({i for i, _ in items}) != len(items)
+                or (kind == 'automatic' and (not isinstance(evidence, str) or not evidence.isprintable()
+                                            or not 1 <= len(evidence) <= 512))):
+            raise BackupError('Invalid offline resolution')
+        check_snapshot(uid, name, raw, items)
+        live = groups.get((kind, uid, name, mid))
+        if live and (decision != 'accepted' or (raw, start, resolved) != live[:3]):
+            raise BackupError('Resolution disagrees with active receipt')
+    if db.execute("""SELECT 1 FROM delivery_routes LEFT JOIN deliveries USING(camera_uid,itemid,route_name)
+                     WHERE message_id IS NULL""").fetchone():
+        raise BackupError('Orphan delivery snapshot')
+    for uid, ident, stamp, state, raw, downloaded in db.execute("""SELECT e.camera_uid,e.itemid,e.et_utc,
+            e.state,e.plan_json,d.itemid IS NOT NULL FROM events e LEFT JOIN downloads d USING(camera_uid,itemid)"""):
+        plan, states, sent = {}, set(), False
+        for name, status, accepted in db.execute('SELECT route_name,state,accepted_utc FROM event_routes '
+                                                 'WHERE camera_uid=? AND itemid=?', (uid, ident)):
+            key = plan[name] = bindings[uid, name]
+            states.add(status)
+            receipt = (uid, ident, name)
+            if (marks.get((uid, ident, key)) != accepted
+                    or (status == 'uncertain') != (receipt in automatic and automatic[receipt] is None)
+                    or (receipt in automatic and (not downloaded or status not in ('accepted','uncertain')))
+                    or (status in ('uncertain','smtp_oversize') and not downloaded)):
+                raise BackupError('Event and delivery receipt disagree')
+            sent |= receipt in automatic
+        if (not plan or plan != json.loads(raw) or len(set(plan.values())) != len(plan)
+                or type(stamp) is not int or stamp <= 0 or stamps.get((uid, ident), stamp) != stamp):
+            raise BackupError('Invalid event identity or route plan')
+        if 'uncertain' in states:
+            expected = 'uncertain'
+        elif 'smtp_oversize' in states:
+            expected = 'smtp_oversize'
+        elif 'open' in states:
+            expected = 'downloaded' if downloaded else 'pending'
+        elif 'expired' in states:
+            expected = 'partial' if 'accepted' in states else 'expired'
+        else:
+            expected = ('sent' if sent else 'sent_manual') if downloaded else 'sent_history'
+        if state != expected:
+            raise BackupError('Event and route states disagree')
+
+
 def check_state(db_path, media, original_media):
     """Validate receipts; media=None checks database consistency only."""
     regular(db_path)
@@ -160,78 +280,40 @@ def check_state(db_path, media, original_media):
     with closing(read_db(db_path)) as db:
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise BackupError('SQLite integrity check failed')
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not {'events', 'cloud_runtime', 'cloud_cursors'} <= tables:
-            raise BackupError('Missing required intake tables')
-        if db.execute("SELECT 1 FROM events WHERE state IS NULL OR state NOT IN "
-                      "('pending','downloaded','sent','uncertain','expired','sent_history','sent_manual',"
-                      "'smtp_oversize') LIMIT 1").fetchone():
-            raise BackupError('Unknown event state')
-        if 'historical_deliveries' in tables and db.execute(
-                'SELECT 1 FROM historical_deliveries WHERE accepted_utc IS NULL LIMIT 1').fetchone():
-            raise BackupError('Unresolved historical SMTP; preserve external export and resolve before verified backup')
+        try:
+            check_routes(db)
+        except (TypeError, AttributeError, KeyError, json.JSONDecodeError) as exc:
+            raise BackupError('Invalid route evidence') from exc
         counts = dict(db.execute('SELECT state,count(*) FROM events GROUP BY state'))
-        if counts.get('sent_manual',0):
-            if 'historical_deliveries' not in tables or db.execute("""SELECT 1 FROM events e
-                WHERE e.state='sent_manual' AND NOT EXISTS (SELECT 1 FROM historical_deliveries h
-                WHERE h.camera_uid=e.camera_uid AND h.itemid=e.itemid AND h.accepted_utc>0) LIMIT 1""").fetchone():
-                raise BackupError('Missing historical acceptance for sent_manual')
-        if counts.get('sent', 0) or counts.get('uncertain', 0):
-            if 'deliveries' not in tables:
-                raise BackupError('Missing delivery receipts')
-        if 'deliveries' in tables:
-            if db.execute("""SELECT 1 FROM events e LEFT JOIN deliveries d USING(camera_uid,itemid)
-                WHERE (e.state='sent' AND (d.accepted_utc IS NULL OR d.accepted_utc<=0))
-                   OR (e.state='uncertain' AND (d.itemid IS NULL OR d.accepted_utc IS NOT NULL))
-                   OR (e.state IN ('pending','downloaded','expired','sent_history','sent_manual','smtp_oversize')
-                       AND d.itemid IS NOT NULL)
-                LIMIT 1""").fetchone():
-                raise BackupError('Event and delivery receipt disagree')
-            if db.execute("""SELECT 1 FROM deliveries d LEFT JOIN events e USING(camera_uid,itemid)
-                WHERE e.itemid IS NULL LIMIT 1""").fetchone():
-                raise BackupError('Orphan delivery receipt')
-        if any(counts.get(s, 0) for s in ('sent', 'downloaded', 'uncertain','sent_manual','smtp_oversize')):
-            if 'downloads' not in tables or db.execute("""SELECT 1 FROM events e
-                LEFT JOIN downloads d USING(camera_uid,itemid)
-                WHERE e.state IN ('sent','downloaded','uncertain','sent_manual','smtp_oversize')
-                AND d.itemid IS NULL LIMIT 1""").fetchone():
-                raise BackupError('Missing original receipt')
-        if 'media_cleanup' in tables and db.execute(
-                'SELECT 1 FROM media_cleanup WHERE removed_utc<=0 LIMIT 1').fetchone():
-            raise BackupError('Unfinished media deletion; reconcile cleanup before backup')
-        for table in ('downloads', 'delivery_routes', 'media_cleanup', 'download_retries'):
-            if table in tables and db.execute(f"SELECT 1 FROM {table} r JOIN events e USING(camera_uid,itemid) "
-                                              "WHERE e.state='sent_history' LIMIT 1").fetchone():
-                raise BackupError('Retired delivery marker still has related receipts')
-        if 'downloads' in tables:
-            cleaned = ('EXISTS (SELECT 1 FROM media_cleanup c WHERE c.camera_uid=d.camera_uid AND c.itemid=d.itemid)'
-                       if 'media_cleanup' in tables else '0')
-            rows = db.execute('SELECT e.state,d.path,d.sha256,d.size,' + cleaned +
-                              ' FROM downloads d LEFT JOIN events e USING(camera_uid,itemid)')
-            seen = set()
-            for state, raw, digest, size, removed in rows:
-                path = Path(raw)
-                if not path.is_absolute() or '..' in path.parts or not path.is_relative_to(original_media):
-                    raise BackupError('Original receipt outside source media directory')
-                relative = path.relative_to(original_media)
-                if not relative.parts or relative in seen or state not in (
-                        'sent','downloaded','uncertain','expired','sent_manual','smtp_oversize'):
-                    raise BackupError('Invalid original receipt')
-                seen.add(relative)
-                if removed:
-                    if state not in ('sent','expired','sent_manual'):
+        cleaned = ('EXISTS (SELECT 1 FROM media_cleanup c WHERE c.camera_uid=d.camera_uid AND c.itemid=d.itemid)')
+        rows = db.execute('SELECT e.state,e.et_utc,d.sd_time,d.path,d.sha256,d.size,d.width,d.height,' + cleaned +
+                          ' FROM downloads d LEFT JOIN events e USING(camera_uid,itemid)')
+        seen = set()
+        for state, stamp, sd, raw, digest, size, width, height, removed in rows:
+            if (type(sd) is not int or type(stamp) is not int or abs(sd-stamp) > 2
+                    or any(type(v) is not int or v <= 0 for v in (size, width, height))
+                    or not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest)):
+                raise BackupError('Invalid original receipt')
+            path = Path(raw)
+            if not path.is_absolute() or '..' in path.parts or not path.is_relative_to(original_media):
+                raise BackupError('Original receipt outside source media directory')
+            relative = path.relative_to(original_media)
+            if not relative.parts or relative in seen or state not in (
+                    'sent','downloaded','uncertain','expired','partial','sent_manual','smtp_oversize'):
+                raise BackupError('Invalid original receipt')
+            seen.add(relative)
+            if removed:
+                if state not in ('sent','expired','partial','sent_manual'):
+                    raise BackupError('Cleanup receipt disagrees with media')
+                if media is not None:
+                    local = media / relative
+                    if local.exists() or local.is_symlink():
                         raise BackupError('Cleanup receipt disagrees with media')
-                    if media is not None:
-                        local = media / relative
-                        if local.exists() or local.is_symlink():
-                            raise BackupError('Cleanup receipt disagrees with media')
-                else:
-                    if state == 'expired':
+            else:
+                if media is not None:
+                    local = media / relative
+                    if local.resolve() != local or fingerprint(local) != {'sha256': digest, 'size': size}:
                         raise BackupError('Original differs from receipt')
-                    if media is not None:
-                        local = media / relative
-                        if local.resolve() != local or fingerprint(local) != {'sha256': digest, 'size': size}:
-                            raise BackupError('Original differs from receipt')
     return counts
 
 

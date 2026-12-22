@@ -39,7 +39,8 @@ uid = "{UID}"
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "smtp.invalid"
 from = "fixture@example.invalid"
 to = "test@example.invalid"

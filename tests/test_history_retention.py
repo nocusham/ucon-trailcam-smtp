@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import seed, initialize, ROUTE, ADDRESS, snapshot
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,11 +26,7 @@ class HistoryRetentionTests(unittest.TestCase):
         self.external.write_bytes(b'export preserved')
         self.db=sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
-        self.db.executescript("""
-            CREATE TABLE events(camera_uid,itemid,et_utc,metadata_json,state);
-            CREATE TABLE downloads(camera_uid,itemid,path,sha256,size);
-            CREATE TABLE deliveries(camera_uid,itemid,accepted_utc);
-        """)
+        initialize(self.db)
         self.now=200*DAY
         self.policy=parse_retention(None)
 
@@ -38,20 +35,20 @@ class HistoryRetentionTests(unittest.TestCase):
         path=None
         with self.db:
             if state is not None:
-                self.db.execute('INSERT INTO events VALUES (?,?,?,?,?)',('a',ident,stamp,json.dumps(meta),state))
+                seed(self.db, 'a', ident, stamp, state, json.dumps(meta))
             if original:
                 key=hashlib.sha256(json.dumps(['a',ident]).encode()).hexdigest()
                 path=self.root/key/'attempt-test'/'original.jpg'
                 path.parent.parent.mkdir(mode=0o700)
                 path.parent.mkdir(mode=0o700)
                 path.write_bytes(b'original')
-                self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?)',
-                    ('a',ident,str(path),hashlib.sha256(b'original').hexdigest(),8))
+                self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,1,1)',
+                    ('a',ident,self.db.execute('SELECT count(*) FROM downloads').fetchone()[0],str(path),hashlib.sha256(b'original').hexdigest(),8))
         rec=dict(camera_uid='a',itemid=ident,et_utc=stamp,metadata=meta,
                  path=str(self.external),sha256=hashlib.sha256(self.external.read_bytes()).hexdigest(),size=self.external.stat().st_size)
-        reserve(self.db,'a',[rec],ident,accepted if accepted else self.now-1,{},allow_unknown=True)
+        reserve(self.db,'a',[rec],ident,accepted if accepted else self.now-1,ROUTE,allow_unknown=True)
         if accepted:
-            finish(self.db,'a',ident,accepted,1)
+            finish(self.db,'a',ident,accepted,1,name='primary')
         return path
 
     def clean(self,apply=True):
@@ -85,14 +82,14 @@ class HistoryRetentionTests(unittest.TestCase):
         a.write_bytes(b'changed!')
         self.assertEqual(self.clean(),(0,0,1))
         self.prune()
-        self.assertTrue(protected(self.db,'a','a'))
+        self.assertTrue(protected(self.db,'a','a',ADDRESS))
         self.assertTrue(a.exists())
 
     def test_reconciled_cleanup_and_receipt_retirement(self):
         self.add('a',100,self.now-100*DAY)
         self.assertEqual(self.clean(),(1,8,0))
         self.prune()
-        self.assertFalse(protected(self.db,'a','a'))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
         self.assertEqual(self.db.execute('SELECT count(*) FROM events').fetchone(),(0,))
         self.assertEqual(self.db.execute('SELECT count(*) FROM downloads').fetchone(),(0,))
         self.assertTrue(self.external.exists())
@@ -103,7 +100,7 @@ class HistoryRetentionTests(unittest.TestCase):
         self.add('a',stamp,self.now-10*DAY,state=None,original=False)
         self.clean()
         self.prune()
-        self.assertFalse(protected(self.db,'a','a'))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
         self.assertEqual(local_events(self.db,'a',1,self.now),{'a':(stamp,'sent_history')})
         self.now+=71*DAY
         self.prune()
@@ -115,7 +112,7 @@ class HistoryRetentionTests(unittest.TestCase):
         self.clean()
         self.prune()
         self.assertEqual(self.db.execute('SELECT state FROM events').fetchone(),('sent_history',))
-        self.assertFalse(protected(self.db,'a','a'))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
 
     def test_interrupted_unlink_reconciles(self):
         a=self.add('a',100,self.now-100*DAY)
@@ -124,10 +121,10 @@ class HistoryRetentionTests(unittest.TestCase):
                 self.clean()
         self.assertFalse(a.exists())
         self.prune()
-        self.assertTrue(protected(self.db,'a','a'))
+        self.assertTrue(protected(self.db,'a','a',ADDRESS))
         self.assertEqual(self.clean(),(1,8,0))
         self.prune()
-        self.assertFalse(protected(self.db,'a','a'))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
 
 
     def test_automatic_and_manual_receipt_ages_remain_independent(self):
@@ -135,16 +132,18 @@ class HistoryRetentionTests(unittest.TestCase):
         path=self.add('a',stamp,self.now-2*DAY)
         with self.db:
             self.db.execute("UPDATE events SET state='sent' WHERE itemid='a'")
-            self.db.execute("INSERT INTO deliveries VALUES ('a','a',?)",(self.now-99*DAY,))
+            self.db.execute("INSERT INTO deliveries VALUES ('a','primary','a','mid',1,?)",(self.now-99*DAY,))
+            self.db.execute("INSERT INTO delivery_routes VALUES ('a','primary','a',?)",
+                            (snapshot(ROUTE, [('a',stamp)]),))
         self.assertEqual(self.clean(),(1,8,0))
         self.prune()
         self.assertFalse(path.exists())
         self.assertEqual(self.db.execute('SELECT count(*) FROM deliveries').fetchone(),(0,))
-        self.assertTrue(protected(self.db,'a','a'))
+        self.assertTrue(protected(self.db,'a','a',ADDRESS))
         self.assertEqual(local_events(self.db,'a',1,self.now),{'a':(stamp,'sent_history')})
         self.now+=89*DAY
         self.prune()
-        self.assertFalse(protected(self.db,'a','a'))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
         self.assertEqual(self.db.execute('SELECT count(*) FROM events').fetchone(),(0,))
 
     def test_private_fixture_independent_of_group_writable_umask(self):
@@ -163,5 +162,5 @@ class HistoryRetentionTests(unittest.TestCase):
         self.assertEqual(self.clean(),(0,0,1))
         self.prune()
         self.assertTrue(path.exists())
-        self.assertTrue(protected(self.db,'a','a'))
+        self.assertTrue(protected(self.db,'a','a',ADDRESS))
         self.assertTrue(self.external.exists())

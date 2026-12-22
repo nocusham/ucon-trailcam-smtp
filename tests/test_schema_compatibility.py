@@ -1,7 +1,6 @@
 """Use real runtime startup DDL and synthetic optional-table catalog entries."""
 import ast
 from pathlib import Path
-import sqlite3
 import tempfile
 import unittest
 
@@ -54,21 +53,19 @@ class SchemaCompatibilityTests(unittest.TestCase):
         (state / 'events.sqlite3.lock').touch(mode=0o600)
         create_backup(config, state, destination)
         self.assertEqual(check_backup_schema(destination),
-                         {'schema_contract':1,'tables':6})
+                         {'schema_contract':2,'tables':len(DDL)})
         (destination / 'config/config.toml').write_text('# changed\n')
         with self.assertRaisesRegex(BackupError, 'digest mismatch'):
             check_backup_schema(destination)
 
     def test_actual_startup_schema(self):
         before = self.db.serialize()
-        self.assertEqual(check_schema(self.db), {'schema_contract':1,'tables':6})
+        self.assertEqual(check_schema(self.db), {'schema_contract':2,'tables':len(DDL)})
         self.assertEqual(self.db.serialize(), before)
 
-    def test_optional_tables(self):
-        for name in sorted(DDL.keys() - REQUIRED):
-            self.db.execute(DDL[name])
-            check_schema(self.db)
-        self.assertEqual(check_schema(self.db)['tables'], 19)
+    def test_every_table_is_required(self):
+        self.assertEqual(REQUIRED, set(DDL))
+        self.assertEqual(check_schema(self.db)['tables'], 23)
 
     def test_missing_required_table(self):
         self.db.execute('DROP TABLE camera_telemetry')
@@ -103,7 +100,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
             self.db.execute(f'PRAGMA {pragma}=1')
             with self.assertRaisesRegex(BackupError, 'version or application ID'):
                 check_schema(self.db)
-            self.db.execute(f'PRAGMA {pragma}=0')
+            self.db.execute(f'PRAGMA {pragma}={2 if pragma == "user_version" else 0}')
 
 
 if __name__ == '__main__':

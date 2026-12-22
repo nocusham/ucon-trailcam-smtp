@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import seed, ROUTE
 from unittest.mock import patch
 
 from ucon_trailcam_smtp.event_queue import open_queue
@@ -27,7 +28,8 @@ class ResolveCLITests(unittest.TestCase):
 name = "fixture"
 uid = "a"
 enabled = false
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "current.example.invalid"
 from = "sender@example.invalid"
 to = "current@example.invalid"
@@ -36,7 +38,8 @@ security = "tls"
 [[cameras]]
 name = "other"
 uid = "b"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "other.example.invalid"
 from = "sender@example.invalid"
 to = "other@example.invalid"
@@ -52,7 +55,7 @@ security = "tls"
                                 path='/fixture/export.jpg',sha256='a'*64,size=123)
                            for ident in ('one','two')]
                 reserve(db,uid,records,self.mid,200,
-                        {'host':'saved.example.invalid','recipient':'saved@example.invalid',
+                        {'route_name':'saved','host':'saved.example.invalid','recipient':'saved@example.invalid',
                          'private_fixture':'DO_NOT_PRINT'},allow_unknown=True)
 
     def call(self,args=None,*,answer=None,tty=True):
@@ -71,6 +74,23 @@ security = "tls"
         with closing(sqlite3.connect(self.queue)) as db:
             return db.execute('SELECT camera_uid,itemid,accepted_utc FROM historical_deliveries '
                               'ORDER BY camera_uid,itemid').fetchall()
+
+    def test_route_filter_disambiguates_identical_message_ids_even_when_removed(self):
+        with closing(open_queue(self.queue)) as db:
+            record = dict(camera_uid='a', itemid='one', et_utc=100,
+                          metadata=dict(itemid='one', et_utc=100, type=1),
+                          path='/fixture/export.jpg', sha256='a'*64, size=123)
+            reserve(db, 'a', [record], self.mid, 200, ROUTE, allow_unknown=True)
+        code, out, calls = self.call(self.args + ['--route', 'saved'])
+        self.assertEqual((code, calls), (0, 0))
+        self.assertIn('Route: saved', out)
+        self.assertNotIn('Route: primary', out)
+        self.assertEqual(self.call(self.action())[0], 1)
+        self.assertEqual(self.call(self.action()+['--route','saved'], answer='accepted '+self.mid)[0], 0)
+        with closing(open_queue(self.queue)) as db:
+            self.assertEqual(db.execute("SELECT route_name FROM historical_deliveries "
+                                        "WHERE camera_uid='a' AND accepted_utc IS NULL").fetchall(),
+                             [('primary',)])
 
     def test_listing_is_read_only_and_uses_saved_destination(self):
         before = self.queue.read_bytes()
@@ -140,7 +160,7 @@ security = "tls"
 
     def test_automatic_uncertainty_remains_separate(self):
         with closing(sqlite3.connect(self.queue)) as db, db:
-            db.execute("INSERT INTO events VALUES ('a','automatic',100,'{}','uncertain')")
+            seed(db, 'a', 'automatic', 100, 'uncertain')
         code,out,_ = self.call(self.action(),answer='accepted '+self.mid)
         self.assertEqual(code,0)
         self.assertIn('still has unresolved',out)
@@ -154,10 +174,12 @@ security = "tls"
         with closing(sqlite3.connect(self.queue)) as db:
             with db:
                 db.execute("DELETE FROM historical_deliveries WHERE camera_uid='a'")
-                db.executemany("INSERT INTO events VALUES (?,?,?,'{}','downloaded')", rows)
+                for row, sd in zip(rows, (99, 104), strict=True):
+                    seed(db, *row, 'downloaded', '{}')
+                    db.execute("INSERT INTO downloads VALUES (?,?,?,'x','x',1,1,1)", (*row[:2], sd))
             # The two original seconds must each be exclusive to their own capture.
-            verified = [(*row, '{}', sd) for row, sd in zip(rows, (99, 104), strict=True)]
-            begin_delivery(db, verified, mid, {'host': 'original.example.invalid'})
+            verified = [(*row, '{}', sd, 'x', 'x', 1, 1, 1) for row, sd in zip(rows, (99, 104), strict=True)]
+            begin_delivery(db, verified, mid, dict(ROUTE, host='original.example.invalid'))
         return mid
 
     def test_automatic_acceptance_after_reopen_keeps_evidence_and_other_camera(self):
@@ -186,7 +208,7 @@ security = "tls"
         self.assertEqual(self.call(args, answer=['not-submitted '+mid, ''])[0], 1)
         self.assertEqual(self.call(args, answer=['not-submitted '+mid, 'Fixture relay rejection'])[0], 0)
         with closing(sqlite3.connect(self.queue)) as db:
-            self.assertEqual(db.execute('SELECT DISTINCT state FROM events').fetchall(), [('downloaded',)])
+            self.assertEqual(db.execute('SELECT DISTINCT state FROM events').fetchall(), [('expired',)])
             self.assertEqual(db.execute('SELECT count(*) FROM deliveries').fetchone(), (0,))
             self.assertEqual(db.execute('SELECT message_id,decision FROM delivery_resolutions').fetchone(),
                              (mid, 'not-submitted'))

@@ -1,6 +1,5 @@
 """Full backups of the new install layout; real SQLite, synthetic state only."""
 from contextlib import closing
-import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -8,8 +7,9 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from tests.route_fixtures import seed
 
-from deploy.schema_compatibility import DDL, check_backup_schema
+from deploy.schema_compatibility import check_backup_schema
 from deploy.state_backup import (BackupError, create_installation_backup,
                                  locked_installation_backup, verify_backup, rehearse)
 from ucon_trailcam_smtp.event_queue import open_queue
@@ -48,15 +48,10 @@ class InstallationBackupTests(unittest.TestCase):
             init_telemetry(db)
             init_retry(db)
             with db:
-                db.execute(DDL['downloads'])
-                db.execute(DDL['deliveries'])
-                db.execute("INSERT INTO events VALUES (?,?,?,?,?)",
-                           ('fixture','photo',100,'{"type":1}','sent'))
+                seed(db, 'fixture', 'photo', 100, 'sent', message_id='fixture-message')
                 db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
                            ('fixture','photo',100,str(self.original),
                             hashlib.sha256(b'original').hexdigest(),8,2,2))
-                db.execute("INSERT INTO deliveries (camera_uid,itemid,message_id,started_utc,accepted_utc) VALUES (?,?,?,?,?)",
-                           ('fixture','photo','fixture-message',120,123))
         self.queue.chmod(0o600)
         with batch_lock(self.queue):
             pass
@@ -70,7 +65,7 @@ class InstallationBackupTests(unittest.TestCase):
         manifest = verify_backup(self.destination)
         self.assertEqual(manifest['original_media'],str(self.root/'media'))
         self.assertEqual((self.destination/'state/media/image.jpg').read_bytes(),b'original')
-        self.assertEqual(check_backup_schema(self.destination)['schema_contract'],1)
+        self.assertEqual(check_backup_schema(self.destination)['schema_contract'],2)
         self.assertEqual(self.queue.read_bytes(),before)
         self.assertNotIn('install-info.json',manifest['files'])
         self.assertEqual((self.destination/'config/.env').stat().st_mode & 0o777,0o600)
@@ -162,7 +157,7 @@ class InstallationBackupTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT accepted_utc FROM deliveries').fetchone(),(123,))
         with self.assertRaisesRegex(BackupError,'excludes media'):
             check_backup_schema(self.destination)
-        self.assertEqual(check_backup_schema(self.destination,allow_without_media=True)['schema_contract'],1)
+        self.assertEqual(check_backup_schema(self.destination,allow_without_media=True)['schema_contract'],2)
 
     def test_partial_backup_refuses_recovery_rehearsal(self):
         self.create_partial()

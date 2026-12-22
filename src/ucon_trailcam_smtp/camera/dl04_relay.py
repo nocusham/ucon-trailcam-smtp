@@ -7,8 +7,6 @@ from socket import AF_INET, SOCK_DGRAM, socket
 from time import monotonic
 from zoneinfo import ZoneInfo
 
-from kcp.extension import KCP
-
 from ..h4_compat import matches_requested_conv
 from . import _p4p as wire
 from . import dl04_original, dl04_sd
@@ -95,7 +93,10 @@ class DL04Reader:
         self._selection: tuple[int, int] | None = None
         self.download = dl04_original.DownloadEvidence()
         self._diagnostic_keys = diagnostic_keys
-        self._kcp: KCP | None = None
+        # Queue-only commands can inspect and export local media without opening a reader.
+        from kcp.extension import KCP
+        self._protocol = KCP
+        self._kcp = None
         self._outgoing: list[bytes] = []
         self._buffer = bytearray()
         self.inventory: tuple[Recording, ...] = ()
@@ -234,9 +235,10 @@ class DL04Reader:
         self._send(wire.bind(alive))
         self._clock_start = monotonic()
         self._next_bind = self._clock_start + 1
-        self._kcp = KCP(int.from_bytes(alive[24:28], 'little', signed=True),
-                        no_delay=True, update_interval=10, resend_count=0, no_congestion_control=True,
-                        send_window_size=128, receive_window_size=256)
+        self._kcp = self._protocol(
+            int.from_bytes(alive[24:28], 'little', signed=True),
+            no_delay=True, update_interval=10, resend_count=0, no_congestion_control=True,
+            send_window_size=128, receive_window_size=256)
         # Native callbacks cannot propagate socket exceptions. Flush in Python.
         outgoing = self._outgoing
         self._kcp.include_outbound_handler(lambda _, data: outgoing.append(data))

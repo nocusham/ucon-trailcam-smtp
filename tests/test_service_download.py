@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import unittest
+from tests.route_fixtures import initialize, seed
 from ucon_trailcam_smtp.download_retry import init_retry, reserve, RetryPolicy
 from ucon_trailcam_smtp.service_download import plan_download, parse_batch_limit, effective_batch_limit
 from types import SimpleNamespace
@@ -11,12 +12,12 @@ class PlanTests(unittest.TestCase):
         self.db = sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
         with self.db:
-            self.db.execute('CREATE TABLE events(camera_uid TEXT,itemid TEXT,et_utc INTEGER,state TEXT,metadata_json TEXT,PRIMARY KEY(camera_uid,itemid))')
+            initialize(self.db)
         init_retry(self.db)
 
     def insert(self, ident, stamp, state='pending', uid='a', kind=1):
         with self.db:
-            self.db.execute('INSERT INTO events VALUES (?,?,?,?,?)', (uid, ident, stamp, state, json.dumps({'type':kind})))
+            seed(self.db, uid, ident, stamp, state, json.dumps({'type':kind}))
 
     def test_no_due(self):
         self.insert('sent', 1, 'sent')

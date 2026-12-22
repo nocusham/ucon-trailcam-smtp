@@ -11,7 +11,8 @@ REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/pyth
 MODE="${2:-}"
 [[ ( "$#" -le 2 || "$#" == 4 ) && ( -z "$MODE" || "$MODE" == --rollback-rotation || "$MODE" == --uninstall || "$MODE" == --recover ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
-OLD="${3:-a60ed3386e98eb07239f3084b5e2825a57a34fbc}"
+OLD="${3:-$(git -C "$ROOT" log -1 --format=%H --diff-filter=A -- src/ucon_trailcam_smtp/queue_schema.py)}"
+INCOMPATIBLE="4058f55f76095ca1211e34807fde7d7a2a63d777"
 NEW="${4:-$(git -C "$ROOT" rev-parse HEAD)}"
 [[ "$OLD" =~ ^[0-9a-f]{40}$ && "$NEW" =~ ^[0-9a-f]{40}$ && "$OLD" != "$NEW" ]]
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-update-check.XXXXXXXX")"
@@ -66,25 +67,38 @@ echo "=== Seed exclusively synthetic state ==="
     "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" seed "$TARGET"
 )
 sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" "$TARGET/media/first.jpg" "$TARGET/install-info.json" "$TARGET/artifacts/current.zip" > "$WORK/before-prepare.sha256"
-# Exercise the old implicit reader independently from successful migration.
-if grep -q '^p4p-camera-sdk==' "$WORK/old-source/deploy/requirements-reference.txt" &&
-   ! grep -q '^p4p-camera-sdk==' "$WORK/new-source/deploy/requirements-reference.txt"; then
-    echo "=== Reject the old implicit reader without changing the active installation ==="
-    rejected="$TARGET/backups/update-legacy"
-    if PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WORK/new.zip" \
-            --commit "$NEW" --sha256 "$NEW_SHA" --destination "$rejected" > "$WORK/legacy.log" 2>&1; then
-        echo "Unexpected acceptance of an implicit legacy reader." >&2
-        exit 1
-    fi
-    grep -q 'camera_timezone' "$WORK/legacy.log"
-    [[ ! -e "$rejected/prepared.json" && ! -e "$TARGET/.maintenance-in-progress" ]]
-    sha256sum -c "$WORK/before-prepare.sha256"
-    # Retain this failed rehearsal separately from the rotation fixtures.
-    mv -- "$rejected" "$WORK/rejected-legacy"
-    "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" migrate "$TARGET"
-    sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" \
-        "$TARGET/media/first.jpg" "$TARGET/install-info.json" "$TARGET/artifacts/current.zip" > "$WORK/before-prepare.sha256"
+# Exercise the last reviewed SDK-free single-route program separately. Check
+# its schema reader in isolation so a TOML rejection cannot hide a false pass.
+echo "=== Reject the incompatible single-route program before activation ==="
+build_bundle "$INCOMPATIBLE" incompatible
+(
+    cd "$WORK/incompatible-source"
+    "$PY" -B - "$TARGET/data/events.sqlite3" <<'PY_CHECK'
+from contextlib import closing
+from pathlib import Path
+import sys
+from deploy.state_backup import BackupError, read_db
+from deploy.schema_compatibility import check_schema
+with closing(read_db(Path(sys.argv[1]))) as db:
+    try:
+        check_schema(db)
+    except BackupError:
+        pass
+    else:
+        raise SystemExit('Single-route schema check unexpectedly passed')
+PY_CHECK
+)
+rejected="$TARGET/backups/update-incompatible"
+if PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WORK/incompatible.zip" \
+        --commit "$INCOMPATIBLE" --sha256 "$(sha256sum "$WORK/incompatible.zip" | cut -d ' ' -f 1)" \
+        --destination "$rejected" > "$WORK/incompatible.log" 2>&1; then
+    echo "Unexpected acceptance of a single-route program." >&2
+    exit 1
 fi
+grep -q 'Unexpected SQLite schema version' "$WORK/incompatible.log"
+[[ ! -e "$rejected/prepared.json" && ! -e "$TARGET/.maintenance-in-progress" ]]
+sha256sum -c "$WORK/before-prepare.sha256"
+mv -- "$rejected" "$WORK/rejected-incompatible"
 echo "=== Prepare actual candidate ==="
 PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WORK/new.zip" --commit "$NEW" --sha256 "$NEW_SHA" --destination "$GROUP"
 sha256sum -c "$WORK/before-prepare.sha256"

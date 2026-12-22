@@ -2,8 +2,9 @@
 import json
 from dataclasses import dataclass
 
+from ucon_trailcam_smtp.queue_schema import DDL
 from ucon_trailcam_smtp.health_alerts import init_health, observe
-from ucon_trailcam_smtp.history_receipts import exclusion, protected
+from ucon_trailcam_smtp.route_state import needed, needs_download
 
 
 @dataclass(frozen=True)
@@ -30,18 +31,13 @@ def parse_retry(raw):
 def init_retry(db):
     init_health(db)
     with db:
-        db.execute('''CREATE TABLE IF NOT EXISTS download_retries (
-            camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
-            last_attempt INTEGER NOT NULL, next_due INTEGER NOT NULL,
-            failures INTEGER NOT NULL DEFAULT 0, first_failure INTEGER,
-            last_failure INTEGER, failed_attempt INTEGER, reason TEXT,
-            PRIMARY KEY(camera_uid,itemid))''')
+        db.execute(DDL['download_retries'])
 
 
 def pending_photo(row, begin, end):
-    ident, stamp, state, raw = row
+    _, stamp, _, raw = row
     kind = json.loads(raw).get('type')
-    return state == 'pending' and begin <= stamp < end and type(kind) is int and kind == 1
+    return begin <= stamp < end and type(kind) is int and kind == 1
 
 
 def due_ids(db, uid, rows, begin, end, now, limit):
@@ -49,18 +45,18 @@ def due_ids(db, uid, rows, begin, end, now, limit):
     retries = dict(db.execute('SELECT itemid,next_due FROM download_retries WHERE camera_uid=?', (uid,)))
     candidates = [(retries.get(r[0], r[1]), r[1], r[0]) for r in rows
                   if pending_photo(r, begin, end) and retries.get(r[0], r[1]) <= now
-                  and not protected(db,uid,r[0])]
+                  and needed(db,uid,r[0])]
     return [ident for _, _, ident in sorted(candidates)[:limit]]
 
 
-def reserve(db, uid, ids, now, policy):
+def reserve(db, uid, ids, now, policy, *, active=None):
     """Persist cooldown before network; reservation alone is not a failure."""
     with db:
         db.execute('BEGIN IMMEDIATE')
         for ident in ids:
             row = db.execute('SELECT et_utc,state,metadata_json FROM events WHERE camera_uid=? AND itemid=?',
                              (uid, ident)).fetchone()
-            if row is None or not pending_photo((ident, *row), 0, now + 1) or protected(db,uid,ident):
+            if row is None or not pending_photo((ident, *row), 0, now + 1) or not needed(db, uid, ident, active):
                 raise ValueError('Retry selection changed')
             previous = db.execute('SELECT next_due,failures FROM download_retries WHERE camera_uid=? AND itemid=?',
                                   (uid, ident)).fetchone()
@@ -89,7 +85,7 @@ def record_failure(db, uid, ident, now, reason, policy):
         row = db.execute('''SELECT r.last_attempt,r.failures,r.failed_attempt,e.state
             FROM download_retries r JOIN events e USING(camera_uid,itemid)
             WHERE r.camera_uid=? AND r.itemid=?''', (uid, ident)).fetchone()
-        if row is None or row[3] != 'pending' or now < row[0] or row[2] == row[0]:
+        if row is None or not needed(db,uid,ident) or now < row[0] or row[2] == row[0]:
             raise ValueError('No outstanding reserved download attempt')
         db.execute('''UPDATE download_retries SET failures=failures+1,
             first_failure=COALESCE(first_failure,?),last_failure=?,failed_attempt=last_attempt,
@@ -97,16 +93,17 @@ def record_failure(db, uid, ident, now, reason, policy):
                    (now, now, now + policy.delay(row[1]), reason, uid, ident))
 
 
-def sync_download_health(db, uid, now, threshold):
+def sync_download_health(db, uid, now, threshold, *, active=None):
     """Project failed pending originals into the existing per-camera alarm state.
 
     At least one individual event must span the threshold. A later successful
     photo cannot clear an older failed pending original. Resolved receipts are
     retained for audit but do not participate in the alarm.
     """
+    condition, args = needs_download(active)
     rows = db.execute('''SELECT r.first_failure,r.last_failure,r.failures
         FROM download_retries r JOIN events e USING(camera_uid,itemid)
-        WHERE r.camera_uid=? AND e.state='pending' AND r.failures>0''' + exclusion(db,'e'), (uid,)).fetchall()
+        WHERE r.camera_uid=? AND r.failures>0 AND ''' + condition, (uid, *args)).fetchall()
     if not rows:
         observe(db, 'camera', uid, healthy=True, now=now)
         return

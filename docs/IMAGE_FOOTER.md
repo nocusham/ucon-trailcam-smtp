@@ -4,15 +4,13 @@ The footer is disabled by default. Offline verification and operator acceptance 
 
 ## Configuration
 
-Add this table inside the intended `[[cameras]]` profile. Set `enabled = true` to apply the footer to that camera's worker, configured manual sender and `history --send`. Single and grouped messages use the same setting. The standalone `queue_smtp.py` command has no camera profile and continues to attach originals.
+Keep the camera default off. Add the inline table to each `[[cameras.smtp_routes]]` block that needs a labelled copy, before the next TOML table.
 
 ```toml
-[cameras.image_footer]
-enabled = false
-# timezone = "UTC"
+image_footer = { enabled = true }
 ```
 
-The optional IANA `timezone` overrides the footer only. Otherwise the footer uses `[cameras.download].camera_timezone`. A profile without a camera zone, such as a legacy offline preview, uses the service's top-level `timezone` (default `Europe/Berlin`). The override never changes SD matching, mail subject and body timestamps or historical date selection. [Configuration reference](CONFIGURATION.md#image-footer)
+To override the clock zone too, use `image_footer = { enabled = true, timezone = "UTC" }`. Each missing option inherits the corresponding camera footer value. The zone falls back to `camera_timezone` and then the global `timezone`. These choices leave SD matching, mail subject and body times and historical date selection unchanged. The worker, configured manual sender and `history --send` use the same per-route settings. The standalone queue sender has no profile and attaches originals. [Complete two-route example](CONFIGURATION.md#camera-smtp)
 
 ## Contents
 
@@ -49,8 +47,8 @@ The delivery copy is re-encoded in memory at JPEG quality 95 with 4:4:4 sampling
 1. The sender checks the event, original JPEG, SHA-256, byte count and dimensions against the download or export receipt. Without the option it attaches those exact bytes.
 2. With the footer enabled it checks the 40,000,000-pixel limit for the expanded canvas before allocation. The sender fully decodes the new JPEG and verifies its dimensions, all 16 × 16 scene block averages and each strip pixel with a tolerance for compression.
 3. The sender checks the MIME type, original filename and decoded attachment against the selected bytes. The mail body identifies each delivery copy, gives its footer values in text and lists the attachment dimensions, size and MD5. Each photo uses its own event, including in groups.
-4. The [SMTP size policy](CONFIGURATION.md#camera-smtp) applies to the complete serialized message after encoding. A smaller server limit can split a group. Automatic delivery holds an individually oversized event in `smtp_oversize` and later photos remain eligible. Historical delivery retains the exported original and reports a skipped image.
-5. The private message route snapshot stores the effective footer zone and the ordered list of item IDs, text equivalents, attachment dimensions, byte counts and SHA-256 values under `image_footer`. Each entry includes `signal` and `signal_observed_utc`, both null if the code is unavailable. All rows of a message carry the same snapshot for [resolution](SERVICE.md#historical-delivery-and-resolution). Original download and historical file receipts still describe the stored original. The renderer writes no second image collection and requires no schema migration.
+4. The [SMTP size policy](CONFIGURATION.md#camera-smtp) applies to the complete serialized message after encoding. A smaller server limit can split a group. Automatic delivery holds the affected assignment in `smtp_oversize` and later photos remain eligible. Historical delivery retains the exported original and reports a skipped image.
+5. The private message route snapshot stores the effective footer zone and the ordered list of item IDs, text equivalents, attachment dimensions, byte counts and SHA-256 values under `image_footer`. Each entry includes `signal` and `signal_observed_utc`, both null if the code is unavailable. All rows of a message carry the same snapshot for [resolution](SERVICE.md#historical-delivery-and-resolution). Original download and historical file receipts still describe the stored original. Unlabelled routes store the attachment evidence directly under `attachments`. The renderer writes no second image collection.
 
 | Local category | Action |
 | --- | --- |
@@ -58,7 +56,7 @@ The delivery copy is re-encoded in memory at JPEG quality 95 with 4:4:4 sampling
 | `footer_orientation` | Inspect the original's EXIF orientation privately. The sender refuses to rotate or mirror the scene. |
 | `footer_validation` | Review the local encoding, decoded content and attachment checks before trying again. |
 
-These failures stop preparation before the affected message is reserved or submitted. The sender never silently substitutes an unlabelled original. The automatic event stays `downloaded` for another local attempt under normal retention rules. A failed historical preflight leaves the private export intact. No render failure schedules another camera download.
+These failures stop preparation before the affected message is reserved or submitted. The sender never silently substitutes an unlabelled original. The affected automatic assignment stays `open` and waits five minutes for another local attempt. Other destinations can still send the verified original during that round. A failed historical preflight leaves the private export intact. No render failure schedules another camera download.
 
 ## Acceptance tests
 

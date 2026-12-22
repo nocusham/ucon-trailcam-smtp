@@ -9,6 +9,7 @@ import time
 from contextlib import closing, ExitStack
 from pathlib import Path
 
+from ucon_trailcam_smtp.queue_schema import DDL, validate
 from ucon_trailcam_smtp.media_mounts import require_same_mount
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 
@@ -16,10 +17,9 @@ from ucon_trailcam_smtp.safe_diagnostics import error_fields
 def register_attempt(db_path, uid, ident, attempt):
     """Commit ownership before transfer; caller holds the queue lock."""
     with closing(sqlite3.connect(db_path, timeout=10)) as db, db:
+        validate(db)
         db.execute('BEGIN IMMEDIATE')
-        db.execute('''CREATE TABLE IF NOT EXISTS download_attempts (
-            path TEXT PRIMARY KEY, camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
-            created_utc INTEGER NOT NULL)''')
+        db.execute(DDL['download_attempts'])
         db.execute('INSERT INTO download_attempts VALUES (?,?,?,?)',
                    (str(attempt), uid, ident, int(time.time())))
 

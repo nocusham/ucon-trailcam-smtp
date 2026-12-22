@@ -52,31 +52,71 @@ The worker reserves at most one due original per camera per cycle. Its `--batch-
 
 ### Image footer
 
-The optional `[cameras.image_footer]` table belongs to a single `[[cameras]]` profile. Omit it to keep sending the verified original bytes. The worker, manual camera sender and `history --send` all use this setting. The export directory always contains originals.
+Set the camera default in `[cameras.image_footer]` or use `image_footer = { enabled = false }` directly under `[[cameras]]`. Each route inherits missing fields separately. Inside a route, use `image_footer = { enabled = true }` to label only that delivery copy. Omit the option at both levels to keep original bytes everywhere. Exports always contain originals.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `enabled` | Boolean | `false` | Append a black strip below each photo on an in-memory JPEG delivery copy. |
 | `timezone` | String | Camera clock zone, then global `timezone` | Optional named IANA zone for the footer only. The global default is `Europe/Berlin`. |
 
-For example, to label one camera's attachments in its own clock zone, add the following table to its profile.
-
-```toml
-[cameras.image_footer]
-enabled = true
-# timezone = "UTC"
-```
+The footer time zone comes from the route, then the camera footer, then `camera_timezone`, then global `timezone`. It affects neither SD matching nor the mail subject or body.
 
 The footer shows the local alias, a battery icon with the event charge, an antenna with the latest raw UBIA signal code for that camera, and the capture date, time and zone. Either reading can be `-` when unavailable. The signal observation can be earlier or later than the photo. Check the mail body for its time.
 
-The service validates these settings even when disabled. Unknown keys and invalid values stop loading. Older releases that predate this option reject the table. Remove it from the private configuration before rolling back to such a release. [Geometry, delivery evidence and errors](IMAGE_FOOTER.md)
+The service validates these settings even when disabled. Unknown keys and invalid values stop loading. [Geometry, delivery evidence and errors](IMAGE_FOOTER.md)
 
 ## Camera SMTP
 
-Each camera entry requires a `[cameras.smtp]` table, including when disabled. A camera has a single configured sender and recipient. String fields reject control characters and leading or trailing whitespace.
+Use one `[[cameras.smtp_routes]]` block per destination, even for one mailbox. Each camera needs at least one route and each enabled camera needs an enabled route. Single-table and mixed forms are rejected. There is no implicit route. The first block below works by itself.
+
+```toml
+timezone = "Europe/Berlin"
+
+[[cameras]]
+name = "Waldkamera"
+uid = "REPLACE_WITH_CAMERA_UID"
+image_footer = { enabled = false }
+
+[cameras.download]
+reader = "native"
+camera_timezone = "Europe/Berlin"
+
+[[cameras.smtp_routes]]
+name = "archiv"
+enabled = true
+host = "smtp.example.invalid"
+port = 465
+security = "tls"
+from = "camera@example.invalid"
+to = "archive@example.invalid"
+username = "camera@example.invalid"
+password_env = "SMTP_ARCHIVE_PASSWORD"
+mode = "grouped"
+limit = 3
+max_message_bytes = 10485760
+
+[[cameras.smtp_routes]]
+name = "revierwelt"
+enabled = true
+host = "smtp.revierwelt.de"
+port = 5025
+security = "none"
+from = "cam@revierwelt.de"
+to = "REPLACE_WITH_DEVICE@revierwelt.de"
+username = "cam@revierwelt.de"
+password = "mail"
+mode = "single"
+limit = 1
+image_footer = { enabled = true }
+```
+
+Replace the placeholders in private files. Put `SMTP_ARCHIVE_PASSWORD` in the private credential file. The second route uses the published account and sends unencrypted mail. Each SMTP message goes to exactly one address. Compare the entire ASCII recipient without regard to case. Preserve dots and plus tags. Recipients must be unique within a camera. Revierwelt recipients must be unique across all cameras. These rules include disabled cameras and routes. Strings must be free of surrounding whitespace and control characters.
 
 | Key | Type | Default or requirement | Values and effect |
 | --- | --- | --- | --- |
+| `name` | String | Required | Unique within the camera, matching `[A-Za-z0-9_-]{1,64}`. |
+| `enabled` | Boolean | `true` | Include this route in new plans and allow dispatch. |
+| `image_footer` | Table | Inherit per field | See [image footer](#image-footer). |
 | `host` | String | Required | Host name or IP without URL scheme, using ASCII letters, digits, dots, colons or hyphens. |
 | `security` | String | `"starttls"` | `"starttls"`, `"tls"` or explicit `"none"`. Private SMTP credentials require certificate-verified TLS. `none` is available for unauthenticated relays and the published Revierwelt account and matching recipient route. |
 | `port` | Integer | 587 for STARTTLS, 465 for TLS, 25 for `none` | 1–65535. |
@@ -86,13 +126,18 @@ Each camera entry requires a `[cameras.smtp]` table, including when disabled. A 
 | `password` | String | Empty | Literal exception for the documented public Revierwelt credential only, restricted to its SMTP host and recipient domain. |
 | `mode` | String | `"single"` | `"single"` sends one image. `"grouped"` groups images for one camera. Revierwelt requires single-image mode and distinct recipient addresses across profiles. |
 | `limit` | Integer | `3` | 1–10 eligible originals per SMTP selection. In grouped mode this caps images per message. Paced single-image dispatch sends at most one per call. |
-| `max_message_bytes` | Integer | `10485760` (10 MiB) | Positive per-camera limit for the full serialized SMTP message, including headers, body and Base64-encoded attachments. A lower SMTP `SIZE` advertisement takes precedence. The original JPEG file limit is 16 MiB. |
+| `max_message_bytes` | Integer | `10485760` (10 MiB) | Positive per-route limit for the full serialized SMTP message, including headers, body and Base64-encoded attachments. A lower SMTP `SIZE` advertisement takes precedence. The original JPEG file limit is 16 MiB. |
 
-Automatic and historical delivery use the camera's `[cameras.smtp]` setting. For a route with an 8 MiB limit, add this value to the camera's existing table.
+### Changing a route
 
-```toml
-max_message_bytes = 8388608
-```
+The first intake of a photo freezes the active names and recipients. A new route applies to new events. Use `history --send --route NAME` for selected older photos. A new name for the same mailbox honors earlier acceptances and unresolved attempts.
+
+| Change | Effect on queued work |
+| --- | --- |
+| Disable a route or camera | Open assignments pause and the age clock continues. Startup reports paused counts, earliest expiry and protected outcomes. |
+| Remove or rename a route | Assignments under the previous name pause. Restore that name and recipient before expiry to resume. Expired work stays expired. |
+| Change host, port or security | The next submission uses the validated transport. Existing snapshots and cooldowns survive. The old server limit no longer applies. |
+| Change the mailbox | Use a new name. Reassigning a bound name fails before network access, including after its old events are pruned. A case-only edit keeps the binding. |
 
 The standalone checkout sender uses the same default and accepts its own `--max-message-bytes` override. The historical export manifest describes the original bytes. A footer-enabled delivery route also records the attachment checksums and footer contents. Treat these records as private. [Size holds and sending](SERVICE.md#delivery-and-retry)
 
@@ -141,5 +186,7 @@ Historical sending and the configured manual camera sender accept a per-invocati
 | `delivery_receipt_days` | Integer | `90` | 1–3,650 days since acceptance for detailed receipts, subject to evidence guards. |
 | `incomplete_days` | Integer | `7` | 1–3,650 days for registered incomplete attempts. File activity and protected receipts also matter. |
 | `telemetry_days` | Integer | `90` | 1–3,650 days since observation. The worker prunes telemetry at startup and hourly independently of image cleanup and `retention.enabled`. |
+
+A writing cleanup expires individual open routes strictly after `automatic_days` from capture, including paused routes and images without downloads. Unresolved attempts and size holds remain protected. Cleanup waits for all planned routes to finish or expire and for the image interval after the **latest** acceptance, including historical resends. A mixed result stays `partial`.
 
 The standalone media cleanup tool previews by default and uses `--apply` for changes. The automatic age cutoff still affects processing even if managed image cleanup is disabled. Uncertain deliveries protect their evidence. Definitely unsent events can expire, including local originals eligible for age-based deletion. Manual exports are separate from managed retention. The [architecture](ARCHITECTURE.md#queue-state-and-tables) describes the state transitions.

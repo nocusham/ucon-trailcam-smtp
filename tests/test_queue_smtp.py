@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tests.route_fixtures import initialize, seed, ROUTE
 from email.message import EmailMessage
 from email.policy import SMTP
 from pathlib import Path
@@ -18,22 +19,22 @@ from ucon_trailcam_smtp.smtp_transport import transmit
 
 
 class QueueSMTPTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, split=False):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db = sqlite3.connect(Path(self.tmp.name) / 'test.sqlite3')
         self.addCleanup(self.db.close)
-        self.db.executescript('''CREATE TABLE events(camera_uid,itemid,et_utc,state,metadata_json);
-            CREATE TABLE downloads(camera_uid,itemid,sd_time,path,sha256,size,width,height);''')
+        initialize(self.db)
         self.path = Path(self.tmp.name) / 'native.jpg'
         Image.new('RGB', (12, 8)).save(self.path, 'JPEG')
         data = self.path.read_bytes()
         for ident, stamp, state in [('a', 100, 'downloaded'), ('b', 200, 'downloaded'), ('c', 300, 'pending')]:
             event = {'itemid': ident, 'et_utc': stamp, 'type': 1, 'battery': 87}
-            self.db.execute('INSERT INTO events VALUES (?,?,?,?,?)', ('own', ident, stamp, state, json.dumps(event)))
+            uid = 'second' if split and ident == 'b' else 'own'
+            seed(self.db, uid, ident, stamp, state, json.dumps(event))
             if state == 'downloaded':
                 self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
-                                ('own', ident, stamp, str(self.path), hashlib.sha256(data).hexdigest(), len(data), 12, 8))
+                                (uid, ident, stamp, str(self.path), hashlib.sha256(data).hexdigest(), len(data), 12, 8))
         self.db.commit()
 
     def load(self, path):
@@ -52,17 +53,17 @@ class QueueSMTPTests(unittest.TestCase):
 
     def run_batch(self, send=None, begin=1, end=400, mode="single", state="downloaded"):
         return process(self.db, ready_rows(self.db, begin, end, 3, state), load_image=self.load,
-                       build_message=self.build, sender='s@example.invalid', recipient='r@example.invalid',
+                       build_message=self.build, sender='s@example.invalid', recipient='r@example.invalid', route=ROUTE,
                        send=send, emit=lambda _: None, mode=mode)
 
     def test_conflict_after_planning_rolls_back_whole_group_before_submission(self):
         planned = ready_rows(self.db, 1, 400, 3, for_delivery=True)
         with self.db:
-            self.db.execute("INSERT INTO events VALUES ('own','later',202,'pending','{}')")
+            seed(self.db, 'own', 'later', 202)
         send = Mock()
         with self.assertRaises(DeliveryError):
             process(self.db, planned, load_image=self.load, build_message=self.build,
-                    sender='a@example.invalid', recipient='b@example.invalid',
+                    sender='a@example.invalid', recipient='r@example.invalid', route=ROUTE,
                     mode='grouped', send=send, emit=lambda _: None)
         send.assert_not_called()
         self.assertEqual(self.states().count('downloaded'), 2)
@@ -125,7 +126,7 @@ class QueueSMTPTests(unittest.TestCase):
     def test_validation_only(self):
         self.assertEqual(self.run_batch(), 0)
         self.assertEqual(self.states(), ['downloaded', 'downloaded', 'pending'])
-        self.assertIsNone(self.db.execute("SELECT name FROM sqlite_master WHERE name='deliveries'").fetchone())
+        self.assertIsNone(self.db.execute("SELECT 1 FROM deliveries").fetchone())
 
     def test_success_and_no_resend(self):
         send = Mock()
@@ -154,7 +155,8 @@ class QueueSMTPTests(unittest.TestCase):
         def accepted(_):
             self.db.execute("""CREATE TRIGGER fixture_fail BEFORE UPDATE OF accepted_utc ON deliveries
                 WHEN OLD.itemid='b' BEGIN SELECT RAISE(ABORT, 'fixture commit failure'); END""")
-        self.assertEqual(self.run_batch(accepted, mode='grouped'), 1)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.run_batch(accepted, mode='grouped')
         group, = list_uncertain(self.db, 'own')
         self.assertEqual(group.items, (('a', 100), ('b', 200)))
         self.assertEqual(self.states(), ['uncertain', 'uncertain', 'pending'])
@@ -175,7 +177,7 @@ class QueueSMTPTests(unittest.TestCase):
         send = Mock()
         rows = ready_rows(self.db, 1, 400, 3)
         self.assertEqual(process(self.db, rows, load_image=self.load, build_message=self.build,
-                                 sender='s@example.invalid', recipient='r@example.invalid', send=send,
+                                 sender='s@example.invalid', recipient='r@example.invalid', route=ROUTE, send=send,
                                  mode='grouped', max_message_bytes=1600, emit=lambda _: None), 0)
         self.assertEqual(self.states(), ['smtp_oversize', 'sent', 'pending'])
         self.assertEqual(original.read_bytes(), data)
@@ -184,7 +186,7 @@ class QueueSMTPTests(unittest.TestCase):
 
     def test_advertised_limit_splits_group_without_uncertainty(self):
         rows = ready_rows(self.db, 1, 400, 3)
-        route = dict(host='smtp.example.invalid', port=25, security='none',
+        route = dict(route_name='primary', host='smtp.example.invalid', port=25, security='none',
                      sender='s@example.invalid', recipient='r@example.invalid')
         with patch('ucon_trailcam_smtp.smtp_transport.smtplib.SMTP') as factory:
             client = factory.return_value.__enter__.return_value
@@ -232,7 +234,7 @@ class QueueSMTPTests(unittest.TestCase):
         rows = ready_rows(self.db, 1, 400, 3)
         self.assertEqual(process(self.db, rows, load_image=self.load,
                                  build_message=self.build, sender='s@example.invalid',
-                                 recipient='r@example.invalid', send=send,
+                                 recipient='r@example.invalid', route=ROUTE, send=send,
                                  emit=lambda _: None, pacer=pacer), 1)
         self.assertFalse(pacer.due())
         self.assertEqual(self.states(), ['downloaded','downloaded','pending'])
@@ -244,7 +246,7 @@ class QueueSMTPTests(unittest.TestCase):
         send = Mock()
         self.assertEqual(process(self.db, ready_rows(self.db, 1, 400, 3),
                                  load_image=self.load, build_message=self.build,
-                                 sender='s@example.invalid', recipient='r@example.invalid',
+                                 sender='s@example.invalid', recipient='r@example.invalid', route=ROUTE,
                                  send=send, emit=lambda _: None, pacer=pacer, mode='grouped'), 0)
         send.assert_called_once()
         self.assertEqual(self.states(), ['sent','sent','pending'])

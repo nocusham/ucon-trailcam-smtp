@@ -23,7 +23,8 @@ def one(db, table, columns, uid, ident):
                       (uid,ident)).fetchone()
 
 
-def read_original(path):
+def read_original_bytes(path):
+    """Read a bounded private original without following links."""
     path = Path(path)
     if not path.is_absolute() or path.resolve() != path:
         raise ValueError('Unsafe original path')
@@ -35,6 +36,11 @@ def read_original(path):
         data = source.read(MAX_ORIGINAL_BYTES + 1)
     if len(data) > MAX_ORIGINAL_BYTES:
         raise ValueError('Original exceeds size limit')
+    return data
+
+
+def read_original(path):
+    data = read_original_bytes(path)
     _,w,h = validate_original(data)
     return data, (hashlib.sha256(data).hexdigest(),len(data),w,h)
 
@@ -43,7 +49,10 @@ def local_original(db, uid, ident, stamp, state):
     receipt = one(db,'downloads','sd_time,path,sha256,size,width,height',uid,ident)
     removed = one(db,'media_cleanup','removed_utc,size',uid,ident)
     if receipt is None:
-        if removed is not None or state in ('downloaded','sent','smtp_oversize'):
+        if (removed is not None or state in ('downloaded','sent','smtp_oversize')
+                or one(db, 'deliveries', 'itemid', uid, ident)
+                or db.execute("SELECT 1 FROM event_routes WHERE camera_uid=? AND itemid=? "
+                              "AND state IN ('uncertain','smtp_oversize')", (uid, ident)).fetchone()):
             raise ValueError('Missing original receipt')
         return None
     sd,raw,*details = receipt
@@ -121,11 +130,13 @@ async def export_history(db, uid, local, remote, parent, limit, *, native_read,
     fd = os.open(root/'manifest.jsonl',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(fd,'w',encoding='utf-8') as manifest:
         for ident,(stamp,state,raw) in sorted(candidates.items(),key=lambda x:(x[1][0],x[0])):
-            delivery = one(db,'deliveries','accepted_utc',uid,ident)
-            if state=='uncertain' or event_uncertain(db,uid,ident) or (delivery is not None and delivery[0] is None):
+            # A send selection has already excluded blocked targets. Plain export stays conservative.
+            if select is None and (state == 'uncertain' or event_uncertain(db,uid,ident) or db.execute(
+                    'SELECT 1 FROM deliveries WHERE camera_uid=? AND itemid=? AND accepted_utc IS NULL',
+                    (uid, ident)).fetchone()):
                 skipped += 1
                 continue
-            if select is not None and not select(state):
+            if select is not None and not select(ident):
                 excluded += 1
                 continue
             if cloud_end is not None and stamp + 4 >= cloud_end:

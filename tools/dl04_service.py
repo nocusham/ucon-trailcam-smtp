@@ -50,7 +50,8 @@ uid = {json.dumps(uid)}
 reader = "native"
 camera_timezone = {json.dumps(zone)}
 batch_limit = 1
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "example.invalid"
 from = "a@example.invalid"
 to = "b@example.invalid"
@@ -95,7 +96,7 @@ async def _exercise(root: Path, values: dict, selected: Target, zone: str, mode:
         if local or observed != stamp:
             raise ValueError
         if mode == 'automatic':
-            ingest_events(queue, uid, [dict(json.loads(raw), uid=uid)])
+            ingest_events(queue, uid, [dict(json.loads(raw), uid=uid)], routes=profile.selected())
             if await download_one(db, args, profile, devices, RetryPolicy(), AlertSettings(),
                                   meter=meter, directory=directory):
                 raise ValueError

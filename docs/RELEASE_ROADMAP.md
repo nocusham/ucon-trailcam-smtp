@@ -28,7 +28,7 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 | Revierwelt video-to-JPEG fallback | [#33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33) |
 | DL04 capture-mode readback | [#34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34) |
 | Release and production decision | [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36) |
-| Multiple SMTP delivery routes per camera | [#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56) |
+| Separate live acceptance of multiple SMTP routes per camera | [#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56) |
 | Repository restructuring and German/English user documentation | [#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58) |
 | CLI command to list account cameras and UIDs for setup | [#60](https://github.com/nocusham/ucon-trailcam-smtp/issues/60) |
 
@@ -78,7 +78,7 @@ The S5.6 live check covers one DL04 original through the relay (A-011), delivery
 
 ## Default SMTP message size
 
-**Implemented and verified offline.** The project adopted **10 MiB (10,485,760 bytes)** on 2026-12-02 after both tested Revierwelt ports advertised that limit. Automatic and historical camera delivery and the standalone checkout queue sender now share this default for the full serialized message. An explicit `[cameras.smtp].max_message_bytes` or `--max-message-bytes` overrides the default. A lower advertised SMTP `SIZE` also applies. [Revierwelt test](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Configuration](CONFIGURATION.md#camera-smtp) · [Sizing code](../src/ucon_trailcam_smtp/smtp_size.py)
+**Implemented and verified offline.** The project adopted **10 MiB (10,485,760 bytes)** on 2026-12-02 after both tested Revierwelt ports advertised that limit. Automatic and historical camera delivery and the standalone checkout queue sender now share this default for the full serialized message. An explicit `max_message_bytes` in `[[cameras.smtp_routes]]` or `--max-message-bytes` overrides the default. A lower advertised SMTP `SIZE` also applies. [Revierwelt test](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Configuration](CONFIGURATION.md#camera-smtp) · [Sizing code](../src/ucon_trailcam_smtp/smtp_size.py)
 
 Synthetic fixtures verified that messages of 10,485,759 and 10,485,760 bytes fit the default and that a 10,485,761-byte message is held. SMTP stubs verified regrouping at a smaller server limit, continued delivery of eligible images after a size hold, and historical checks that retain skipped originals. [Queue sender tests](../tests/test_queue_smtp.py) · [Camera route tests](../tests/test_camera_smtp.py) · [Historical sender tests](../tests/test_history_send.py)
 

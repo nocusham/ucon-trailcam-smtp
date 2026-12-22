@@ -58,13 +58,13 @@ The [simulations](test_camera_interface.py) use single and repeated pages, whole
 
 ## Installation and maintenance
 
-Use a clean checkout with both commits, a non-root Linux user and an absolute `REF_PY` pointing to a supported interpreter outside any installation. The scripts use private temporary directories, create disposable installations and can download dependencies. The previous program needs its own SDK. Keep it separate from the new runtime and protect the private UDP loopback trace as above. No live camera, provider or mail account is needed.
+Use a clean checkout with both commits, a non-root Linux user and an absolute `REF_PY` pointing to a supported interpreter outside any installation. The scripts use private temporary directories, create disposable installations and can download dependencies. Choose two different commits supporting schema 2. Keep the SDK-free single-route baseline `4058f55f7609` available for the independent negative check. Protect the private UDP loopback trace as above. No live camera, provider or mail account is needed.
 
 ```sh
 set -eu
 umask 077
 test -x "$REF_PY"
-OLD=a60ed3386e98eb07239f3084b5e2825a57a34fbc
+OLD=$(git log -1 --format=%H --diff-filter=A -- src/ucon_trailcam_smtp/queue_schema.py)
 NEW=$(git rev-parse HEAD)
 test "$OLD" != "$NEW"
 test -z "$(git status --porcelain)"
@@ -73,4 +73,4 @@ bash deploy/check-install.sh "$REF_PY"
 bash deploy/check-update.sh "$REF_PY" --rollback-rotation "$OLD" "$NEW"
 ```
 
-The disposable installation script runs the [local source builder](../deploy/build-local.sh), checks the digest and private ZIP permissions and exercises overwrite refusal. The [installed check](s56_installed_check.py) runs outside the checkout with synthetic cloud, reader and SMTP boundaries. The [maintenance fixture](../deploy/check_update_fixture.py) checks refusal of the previous default, explicit migration, current receipts, uncertainty, pacing and retained originals through two updates and two program rollbacks. See [step 10 evidence](../docs/development/TEST_EVIDENCE.md#sdk-removal) and the [operator migration](../deploy/README.md#dl04-migration).
+The disposable installation script runs the [local source builder](../deploy/build-local.sh), checks the digest and private ZIP permissions and exercises overwrite refusal. The [installed check](s56_installed_check.py) runs outside the checkout with synthetic cloud, reader and SMTP boundaries. The [maintenance fixture](../deploy/check_update_fixture.py) checks rejection of an incompatible single-route program, current receipts, uncertainty, pacing and retained originals through two updates and two program rollbacks. See [step 10 evidence](../docs/development/TEST_EVIDENCE.md#sdk-removal) and the [operator migration](../deploy/README.md#dl04-migration).

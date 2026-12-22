@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Named SMTP routes
+
+- Added [multiple destinations per camera](docs/CONFIGURATION.md#camera-smtp) with one verified download, optional per-route footers, separate receipts, size holds, retries and fair dispatch. Each worker round gives each due destination at most one attempt.
+- Added `--route` to the configured sender, `history --send` and offline `resolve`. Historical submission checks every selected route and shares one export.
+- **New queue required.** Only `[[cameras.smtp_routes]]` and SQLite schema 2 are supported. Earlier development queues and programs are rejected without conversion. Retention preserves uncertainty and records mixed successes and expiry as `partial`. [Deployment boundary](deploy/README.md#dl04-migration)
+
 ### Dependency review
 
 - Added `deploy/build-local.sh` for private DL04 installations from a trusted Git checkout. It writes a verified local ZIP and prints its SHA-256. Use the existing installer from the matching checkout to install dependencies separately.

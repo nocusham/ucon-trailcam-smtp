@@ -6,7 +6,7 @@ Ucon Trailcam SMTP is an experimental, self-hosted bridge that sends original SD
 
 ## Capabilities
 
-- Camera-specific SMTP routing with single-image or grouped delivery. Grouped delivery is implemented and has offline coverage. Live grouped acceptance remains open.
+- One verified download per photo with [named SMTP routes](docs/CONFIGURATION.md#camera-smtp), independent single-image or grouped delivery and optional per-route footers. Start with a new schema-2 queue. Grouped delivery is implemented and has offline coverage. Live grouped acceptance remains open.
 - An optional [image footer](docs/IMAGE_FOOTER.md) adds the camera alias, event battery, latest observed signal code and capture time below the full photo on email copies. It is off by default. Local originals stay unchanged.
 - Photo emails show the running version, camera name, capture time, image details and available battery and signal readings. Use the [time zone setting](docs/CONFIGURATION.md#photo-email-time-zone) to change the default `Europe/Berlin`.
 - Persistent retries, camera telemetry and optional alerts, a configurable retention policy, and explicit export or delivery of historical photos.
@@ -26,7 +26,7 @@ Linux, an unprivileged account and Python 3.12 or later are required. The histor
 
 Rehearse locally with `python -m tools.dl04_field --rehearse` after [setup](docs/development/DL04_READ_SESSION.md#rehearse-without-equipment). Set up [automatic private capture](docs/development/DL04_MEASUREMENTS.md) before live DL04 tests. Use the account exclusively and finish all scripted access before a phone comparison.
 
-**SMTP status.** A live DL04 test confirmed delivery from the camera through the bridge to the Revierwelt portal over plain SMTP on the documented port 5025. The forum-reported TLS endpoint on port 5465 failed certificate verification. The default limit for a complete SMTP message is **10 MiB (10,485,760 bytes)**. Set `[cameras.smtp].max_message_bytes` or the standalone queue sender's `--max-message-bytes` to override it. A smaller server-advertised `SIZE` also applies. [Revierwelt live test](docs/development/TEST_EVIDENCE.md#revierwelt-dl04-live-delivery-2026-12-12) · [SMTP size policy](docs/RELEASE_ROADMAP.md#default-smtp-message-size)
+**SMTP status.** A live DL04 test confirmed delivery from the camera through the bridge to the Revierwelt portal over plain SMTP on the documented port 5025. The forum-reported TLS endpoint on port 5465 failed certificate verification. The default limit for a complete SMTP message is **10 MiB (10,485,760 bytes)**. Set `max_message_bytes` in `[[cameras.smtp_routes]]` or the standalone queue sender's `--max-message-bytes` to override it. A smaller server-advertised `SIZE` also applies. [Revierwelt live test](docs/development/TEST_EVIDENCE.md#revierwelt-dl04-live-delivery-2026-12-12) · [SMTP size policy](docs/RELEASE_ROADMAP.md#default-smtp-message-size)
 
 ## Documentation
 

@@ -19,7 +19,7 @@ The installer creates the target and inner directories with mode `0700` and priv
 
 ## Private source installation
 
-Use this procedure for a **new private DL04 installation** on Linux x86-64. For an existing installation, follow [migration](#dl04-migration) and [update](#update-and-software-rollback) to preserve its state. Keep the checkout, build output and installation in separate directories outside any protected installation.
+Use this procedure for a **new private DL04 installation** on Linux x86-64. Check the [queue version boundary](#dl04-migration) before updating any installation. Keep the checkout, build output and installation in separate directories outside any protected installation.
 
 Start at the root of a clean, trusted Git checkout of [this repository](https://github.com/nocusham/ucon-trailcam-smtp) at the revision you intend to run. Check the full commit against the version you reviewed. Use Bash, Git, tar, sha256sum and a Python 3.12 or newer interpreter with `venv` and `pip`. Package downloads need network access. If KCP has no compatible wheel, install a C compiler and the matching Python development headers first. See the [tested combinations](../docs/development/DEPENDENCY_REVIEW.md#artifacts-and-advisory-checks).
 
@@ -107,23 +107,16 @@ State backups exclude the venv, logs, program artifact and external historical e
 
 ## DL04 migration
 
-The last SDK-based program for this rehearsal is [`a60ed3386e98`](https://github.com/nocusham/ucon-trailcam-smtp/commit/a60ed3386e98eb07239f3084b5e2825a57a34fbc). It already understands the native reader. The new bundle removes the SDK. A profile that relied on the previous default needs an explicit decision.
+The first multi-route build requires a **new queue and explicit named routes**. Existing single-route development queues, including unversioned files, are incompatible. There is no automatic conversion or in-place migration. Keep the prior installation, private config, media and database together and unchanged. Resolve outstanding uncertainty with the matching program. Use a separate directory for the new installation and configure the native reader, camera zone and [named SMTP routes](../docs/CONFIGURATION.md#camera-smtp). Stop prior workers before activating the new one. The new queue has no evidence of old deliveries. Overlapping historical requests can duplicate mail.
 
-1. Stop all writers and scheduled starts. Save verified program and state backups, including originals. Preserve private historical exports separately. Keep the old bundle and access to its dependencies for a rebuild. A full backup refuses unresolved historical mail. Reconcile such a message from positive evidence before proceeding.
-2. On the old installation, confirm the model, photo mode and clock. Set [both download keys](../docs/CONFIGURATION.md#dl04-reader-selection) on each enabled DL04. Leave other cameras disabled. Keep UIDs, queue and media paths unchanged. Review the change manually. Never copy the example over a private file.
-3. Before any downloads, check the profile offline with the old program and the matching trusted candidate checkout. Set `INSTALL` to the installation root and `OLD_CHECKOUT` to the trusted source tree matching the installed program. Run from the candidate root. These commands use the old environment's dependencies without installing into it. They read the two local files and make no provider requests.
+For later compatible updates, verify the private configuration with the candidate checkout and an interpreter containing its dependencies. This offline check makes no provider request.
 
 ```sh
-"$INSTALL/.venv/bin/python" -I -B "$OLD_CHECKOUT/deploy/config_compatibility.py" \
-  --config "$INSTALL/config/config.toml" --secrets "$INSTALL/config/.env"
 PYTHONPATH="$PWD/src" "$INSTALL/.venv/bin/python" -B deploy/config_compatibility.py \
   --config "$INSTALL/config/config.toml" --secrets "$INSTALL/config/.env"
 ```
 
-4. Require both checks to pass. Use the [prepare and apply commands](#update-and-software-rollback) with a fresh group. Staging can download packages and repeats compatibility checks with the candidate environment. Never apply a rejected or incomplete group. Correct the profile and prepare a fresh group.
-5. Inspect current receipts and unresolved messages offline before any restart. To return to the previous program, run `--rollback` with the applied group and a fresh destination. Keep the native profile. The old bundle can require the SDK again in its own rebuilt environment. Restoring an old SQLite snapshot would discard newer evidence. Use the current queue and media throughout. For another forward update use a fresh prepare and apply.
-
-The [disposable rehearsal](../tests/README.md#installation-and-maintenance) exercises both directions. The offline checks cannot certify the camera clock, device mode or account credentials.
+Full and partial backups check the complete version-2 catalog, foreign keys, saved plans, mailbox bindings, group membership, receipts, timestamps, aggregate state and deletion journal. Both require intact source originals under the queue lock during creation. A partial backup omits media and cannot restore originals. Unresolved automatic groups and size holds require their originals. An unresolved historical group prevents verification because the private export is external. Finish interrupted cleanup before backup. After verified cleanup and receipt retirement, `partial` and `expired` can have no download row. A binding can outlive every event that referred to it.
 
 ## Update and software rollback
 
@@ -138,7 +131,7 @@ Use a matching trusted source checkout and a maintenance interpreter outside `IN
 
 `--apply`, `--rollback` and `--recover` select the wrapper mode and must come first. Program rollback retains the latest database, configuration, media and automatic/historical SMTP receipts. Restoring an older queue can lose acceptance evidence and risk repeat messages.
 
-Rollback preparation can refuse an older program if its schema or configuration contract cannot read the current state. The offline test with a `delivery_resolutions` table refused rollback before the program exchange and verified the current installation and receipts by hash. Keep the current queue for diagnosis and select a compatible, verified program if recovery is needed. [Compatibility test](../docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)
+Preparation and apply both check the selected program against a fresh snapshot before the first active program path changes. The same guard applies to rollback. The candidate must support the saved schema, the current configuration and existing recipient bindings. Single-route programs fail this check. The offline test with a `delivery_resolutions` table refused rollback before the program exchange and verified the current installation and receipts by hash. Keep the current queue for diagnosis and select a compatible, verified program if recovery is needed. [Compatibility test](../docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)
 
 ### Before first start
 

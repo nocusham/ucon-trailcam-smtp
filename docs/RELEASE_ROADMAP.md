@@ -30,6 +30,7 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 | Release and production decision | [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36) |
 | Multiple SMTP delivery routes per camera | [#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56) |
 | Repository restructuring and German/English user documentation | [#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58) |
+| CLI command to list account cameras and UIDs for setup | [#60](https://github.com/nocusham/ucon-trailcam-smtp/issues/60) |
 
 The repository restructuring item ([#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58)) separates end-user installation and program documentation (in German and English) from English-only development material and moves obsolete files into a dedicated subfolder.
 

@@ -1,12 +1,16 @@
 """Explicit historical SMTP dispatch from a new private export, under queue lock."""
+import hashlib
 import json
 import sqlite3
 import time
+from collections import deque
+from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 from ucon_trailcam_smtp import route_state
 from ucon_trailcam_smtp.camera_telemetry import latest_camera_observation
-from ucon_trailcam_smtp.history_download import read_original
+from ucon_trailcam_smtp.history_download import read_original, read_original_bytes
 from ucon_trailcam_smtp.history_receipts import camera_uncertain, reserve, finish, rollback_unsent
 from ucon_trailcam_smtp.image_footer import FooterBatch
 from ucon_trailcam_smtp.queue_smtp import prepare, message_batches, validate_destination
@@ -15,7 +19,12 @@ from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, re
 from ucon_trailcam_smtp.smtp_retry import retry_due
 from ucon_trailcam_smtp.smtp_size import effective_limit, remember_limit
 from ucon_trailcam_smtp.safe_diagnostics import error_fields, FooterRenderError
-from ucon_trailcam_smtp.service_download import exclusive_original, delivery_hold
+from ucon_trailcam_smtp.service_download import exclusive_original
+
+
+# Local history can be much larger than the remote download limit. Bound the
+# encoded payload retained across all routes, and never spool delivery copies.
+MAX_CACHED_PAYLOAD = 20 * 1024 * 1024
 
 
 def eligible(state,resend=False,allow_unknown=False):
@@ -92,147 +101,205 @@ def safe_load(path):
     return data,'jpg',w,h,path.name
 
 
-def send_routes(db, jobs, root, pacer, send_message, *, resend, allow_unknown, **options):
-    """Prepare every target from a single verified export before the first SMTP attempt."""
-    records = records_from_export(root, jobs[0][0].uid)
+def _check_identity(db, rec, known):
+    # History has its own fresh cloud window, including excluded neighbors.
+    # Only automatic delivery waits for the worker's next successful poll.
+    if not exclusive_original(db, rec['camera_uid'], rec['itemid'], rec['et_utc'], rec['sd_time'], known):
+        raise ValueError('Historical original has a competing cloud identity')
+
+
+def _row(rec):
+    return (rec['camera_uid'], rec['itemid'], rec['et_utc'],
+            json.dumps(rec['metadata'], ensure_ascii=False, allow_nan=False),
+            rec['sd_time'], rec['path'], rec['sha256'], rec['size'], rec['width'], rec['height'])
+
+
+@dataclass
+class _Chunk:
+    rows: list
+    messages: list | None
+    batches: list | None
+
+
+class _RoutePlan:
+    """Preflight one destination, then submit only the images that passed."""
+
+    def __init__(self, db, profile, observation, emit):
+        self.db = db
+        self.profile = profile
+        self.route = profile.route()
+        self.footer = FooterBatch(profile.footer_timezone)
+        self.observation = observation
+        self.limit = effective_limit(db, profile.uid, self.route, profile.max_message_bytes)
+        self.emit = emit
+        self.skipped = False
+        self.chunks = deque()
+
+    def _prepare(self, rows):
+        p = self.profile
+        for row in rows:
+            try:
+                msg = prepare(row, safe_load, build_message, p.sender, p.recipient, camera_name=p.name,
+                              observation=self.observation, timezone=p.timezone, footer=self.footer)
+            except FooterRenderError as exc:
+                self.emit(f'Historical route {p.route_name}: footer failed; capture_utc={row[2]}; {error_fields(exc)}')
+                self.skipped = True
+                continue
+            yield row, msg
+
+    def _split(self, messages):
+        p = self.profile
+        batches, oversize = message_batches(messages, p.mode, camera_name=p.name,
+                                            limit=self.limit, timezone=p.timezone)
+        for row, size in oversize:
+            self.emit(f'Historical SMTP size hold: route={p.route_name}; capture_utc={row[2]}; '
+                      f'message_bytes={size}; limit_bytes={self.limit}. Export original retained.')
+            self.skipped = True
+        return batches
+
+    def preflight(self, rows, budget):
+        size = self.profile.limit if self.profile.mode == 'grouped' else 1
+        prepared = self._prepare(rows)
+        while messages := list(islice(prepared, size)):
+            batches = self._split(messages)
+            if not batches:
+                continue
+            # A later server SIZE reduction may require the individual messages
+            # again. Exclude every hold now, including from any future replan.
+            ready = [row for group, _ in batches for row in group]
+            ids = {row[1] for row in ready}
+            messages = [item for item in messages if item[0][1] in ids]
+            payload = sum(len(part.get_payload()) for _, msg in messages
+                          for part in msg.walk() if not part.is_multipart())
+            if payload <= budget:
+                self.chunks.append(_Chunk(ready, messages, batches))
+                budget -= payload
+            else:
+                self.chunks.append(_Chunk(ready, None, None))
+        return budget
+
+    def dispatch(self, reserve_group, send_message, password, now):
+        p = self.profile
+        uid, name = p.uid, p.route_name
+        initial_limit = self.limit
+        while self.chunks:
+            if camera_uncertain(self.db, uid, p.recipient) or not retry_due(self.db, uid, name, now()):
+                self.emit(f'Historical route {name} deferred by uncertainty or cooldown.')
+                return 1
+            chunk = self.chunks.popleft()
+            messages, batches = chunk.messages, chunk.batches
+            if messages is None:
+                # The preflight cache was full. Rebuild only this bounded chunk.
+                messages = list(self._prepare(chunk.rows))
+            if batches is None or self.limit != initial_limit:
+                batches = self._split(messages)
+            while batches:
+                group, msg = batches.pop(0)
+                message_id = str(msg['Message-ID'])
+                reserve_group(group, message_id, self.footer.route(self.route, group))
+                try:
+                    send_message(msg, p.host, p.port, p.security, p.username or None, password)
+                except SMTPSizeLimit as exc:
+                    rollback_unsent(self.db, uid, message_id, len(group), name=name)
+                    if not 0 < exc.limit < self.limit:
+                        self.emit('SMTP advertised a size limit inconsistent with local message sizing.')
+                        return 1
+                    self.limit = exc.limit
+                    remember_limit(self.db, uid, self.route, self.limit)
+                    pending = {row[1] for batch, _ in batches for row in batch} | {row[1] for row in group}
+                    batches = self._split(item for item in messages if item[0][1] in pending)
+                    continue
+                except SafeSMTPFailure as exc:
+                    delay = rollback_unsent(self.db, uid, message_id, len(group), name=name, failure_time=now())
+                    self.emit(f'Historical SMTP setup failed before submission; {smtp_failure_fields(exc)}; '
+                              f'cooldown={delay}s.')
+                    return 1
+                except sqlite3.Error:
+                    raise
+                except Exception as exc:
+                    self.emit(f'Historical SMTP outcome uncertain; {smtp_failure_fields(exc)}. '
+                              'Check inbox before resolution.')
+                    return 1
+                try:
+                    finish(self.db, uid, message_id, now(), len(group), name=name)
+                except sqlite3.Error:
+                    raise
+                except Exception as exc:
+                    self.emit(f'Historical SMTP acceptance not committed; {error_fields(exc)}. '
+                              'Check inbox before resolution.')
+                    return 1
+                self.emit(f'Historical SMTP accepted: images={len(group)}.')
+        return int(self.skipped)
+
+
+def _preflight_export(db, jobs, records, observation, resend, allow_unknown, emit):
+    uid = jobs[0][0].uid
+    observation = latest_camera_observation(db, uid, observation)
+    rows = [_row(rec) for rec in records]
     plans = []
     selected = set()
+    budget = MAX_CACHED_PAYLOAD
     for profile, password in jobs:
-        batch = [r for r in records if eligible(route_state.target_state(
-            db, profile.uid, r['itemid'], profile.recipient.lower()), resend, allow_unknown)]
-        selected.update(r['itemid'] for r in batch)
-        plans.append((profile, password, batch))
+        batch = [row for row in rows if eligible(route_state.target_state(
+            db, uid, row[1], profile.recipient.lower()), resend, allow_unknown)]
+        if not batch:
+            continue
+        selected.update(row[1] for row in batch)
+        plan = _RoutePlan(db, profile, observation, emit)
+        budget = plan.preflight(batch, budget)
+        plans.append((plan, password))
     if len(selected) != len(records):
         raise ValueError('Historical selection changed')
-    failed = False
-    emit = options.get('emit', print)
-    for preview in (True, False):
-        for profile, password, batch in plans:
-            if not batch:
+
+    plaintext = [plan.profile.route_name for plan, _ in plans if plan.profile.security == 'none']
+    if plaintext:
+        emit(f'WARNING: SMTP is unencrypted. Routes: {", ".join(plaintext)}. '
+             'Configure certificate-verified TLS or STARTTLS when available.')
+    if allow_unknown:
+        emit('WARNING: unknown delivery history explicitly allowed; duplicates are possible.')
+    return plans
+
+
+def send_routes(db, jobs, root, pacer, send_message, *, resend=False, allow_unknown=False, observed=(),
+                sleep=time.sleep, now=lambda: int(time.time()), emit=print, observation=None):
+    """Check all routes against one export before reserving any SMTP attempt."""
+    if not jobs or any(profile.uid != jobs[0][0].uid for profile, _ in jobs):
+        raise ValueError('Historical delivery requires routes for one camera')
+    uid = jobs[0][0].uid
+    records = records_from_export(root, uid)
+    by_id = {r['itemid']: r for r in records}
+    known = list(observed) + [(r['itemid'], r['et_utc']) for r in records]
+    for rec in records:
+        _check_identity(db, rec, known)
+    plans = _preflight_export(db, jobs, records, observation, resend, allow_unknown, emit)
+
+    def reserve_group(group, message_id, snapshot):
+        items = [by_id[row[1]] for row in group]
+        while True:
+            if pacer is not None and not pacer.due():
+                sleep(1)
                 continue
-            def deliver(msg):
-                send_message(msg, profile.host, profile.port, profile.security, profile.username or None, password)
-            result = send_export(db, profile, root, pacer, deliver, resend=resend, allow_unknown=allow_unknown,
-                                 records=batch, preview=preview, **options)
-            failed |= bool(result)
-            if not preview:
-                outcome = 'incomplete' if result else 'completed'
-                emit(f'Historical route {profile.route_name}: {outcome}.')
+            for rec in items:
+                _check_identity(db, rec, known)
+                # Matching bytes preserve the preflight JPEG and MIME checks
+                # without another decode or footer render after the pacing wait.
+                data = read_original_bytes(rec['path'])
+                if len(data) != rec['size'] or hashlib.sha256(data).hexdigest() != rec['sha256']:
+                    raise ValueError('Historical export changed after preflight')
+            if reserve(db, uid, items, message_id, now(), snapshot,
+                       resend=resend, allow_unknown=allow_unknown, pacer=pacer):
+                return
+            sleep(1)
+
+    failed = False
+    for plan, password in plans:
+        result = plan.dispatch(reserve_group, send_message, password, now)
+        failed |= bool(result)
+        outcome = 'incomplete' if result else 'completed'
+        emit(f'Historical route {plan.profile.route_name}: {outcome}.')
     return int(failed)
 
 
-def send_export(db,profile,root,pacer,send,*,resend=False,allow_unknown=False,observed=(),
-                records=None,preview=False,
-                sleep=time.sleep,now=lambda:int(time.time()),emit=print,observation=None):
-    if records is None:
-        records = records_from_export(root, profile.uid)
-        for rec in records:
-            state = route_state.target_state(db, profile.uid, rec['itemid'], profile.recipient.lower())
-            if not eligible(state, resend, allow_unknown):
-                raise ValueError('Unexpected historical export selection')
-    name = profile.route_name
-    known = list(observed) + [(rec['itemid'], rec['et_utc']) for rec in records]
-
-    def check_identity(rec):
-        if rec.get('source') == 'local' and delivery_hold(db, row(rec)):
-            raise ValueError('Historical managed original still on hold')
-        if not exclusive_original(db, profile.uid, rec['itemid'], rec['et_utc'], rec['sd_time'], known):
-            raise ValueError('Historical original has a competing cloud identity')
-
-    observation = latest_camera_observation(db, profile.uid, observation)
-    footer = FooterBatch(profile.footer_timezone)
-    # Verify the full requested export before the first attempt. Reverify
-    # each actual message at preparation, retaining only one group in memory.
-    def row(rec):
-        return (rec['camera_uid'],rec['itemid'],rec['et_utc'],
-                json.dumps(rec['metadata'],ensure_ascii=False,allow_nan=False),
-                rec['sd_time'],rec['path'],rec['sha256'],rec['size'],rec['width'],rec['height'])
-    def prepared(rec):
-        r=row(rec)
-        return r,prepare(r,safe_load,build_message,profile.sender,profile.recipient,
-                         camera_name=profile.name,observation=observation,timezone=profile.timezone,
-                         footer=footer)
-    valid = []
-    skipped = 0
-    for rec in records:
-        check_identity(rec)
-        try:
-            prepared(rec)
-        except FooterRenderError as exc:
-            emit(f'Historical route {name}: footer failed; {error_fields(exc)}')
-            skipped += 1
-        else:
-            valid.append(rec)
-    records = valid
-    if profile.security=='none':
-        emit('WARNING: SMTP is unencrypted. Configure certificate-verified TLS or STARTTLS when available.')
-    if allow_unknown:
-        emit('WARNING: unknown delivery history explicitly allowed; duplicates are possible.')
-    route = profile.route()
-    limit = effective_limit(db, profile.uid, route, profile.max_message_bytes)
-    def plan(messages):
-        nonlocal skipped
-        batches, oversize = message_batches(messages, profile.mode, camera_name=profile.name, limit=limit,
-                                            timezone=profile.timezone)
-        skipped += len(oversize)
-        for item, size in oversize:
-            emit(f'Historical SMTP size hold: capture_utc={item[2]}; message_bytes={size}; '
-                 f'limit_bytes={limit}. Export original retained.')
-        return batches
-
-    group_size=profile.limit if profile.mode=='grouped' else 1
-    for start in range(0,len(records),group_size):
-        chunk = records[start:start+group_size]
-        if camera_uncertain(db,profile.uid,profile.recipient):
-            emit('Historical SMTP blocked by uncertain delivery.')
-            return 1
-        if not retry_due(db,profile.uid,name,now()):
-            emit('Historical SMTP camera cooldown active.')
-            return 1
-        by_id = {rec['itemid']: rec for rec in chunk}
-        messages = [prepared(rec) for rec in chunk]
-        batches = plan(messages)
-        if preview:
-            continue
-        while batches:
-            group, msg = batches.pop(0)
-            # The service is stopped and the shared queue lock is held.
-            message_id = str(msg['Message-ID'])
-            while True:
-                for item in group:
-                    check_identity(by_id[item[1]])
-                if reserve(db, profile.uid, [by_id[item[1]] for item in group], message_id,
-                           now(), footer.route(route, group), resend=resend, allow_unknown=allow_unknown,
-                           pacer=pacer):
-                    break
-                sleep(1)
-            try:
-                send(msg)
-            except SMTPSizeLimit as exc:
-                rollback_unsent(db,profile.uid,message_id,len(group), name=name)
-                if not 0 < exc.limit < limit:
-                    emit('SMTP advertised a size limit inconsistent with local message sizing.')
-                    return 1
-                limit = exc.limit
-                remember_limit(db, profile.uid, route, limit)
-                pending = {item[1] for batch, _ in batches for item in batch} | {item[1] for item in group}
-                batches = plan(item for item in messages if item[0][1] in pending)
-                continue
-            except SafeSMTPFailure as exc:
-                delay=rollback_unsent(db,profile.uid,message_id,len(group), name=name, failure_time=now())
-                emit(f'Historical SMTP setup failed before submission; {smtp_failure_fields(exc)}; cooldown={delay}s.')
-                return 1
-            except sqlite3.Error:
-                raise
-            except Exception as exc:
-                emit(f'Historical SMTP outcome uncertain; {smtp_failure_fields(exc)}. Check inbox before resolution.')
-                return 1
-            try:
-                finish(db,profile.uid,message_id,now(),len(group), name=name)
-            except sqlite3.Error:
-                raise
-            except Exception as exc:
-                emit(f'Historical SMTP acceptance not committed; {error_fields(exc)}. Check inbox before resolution.')
-                return 1
-            emit(f'Historical SMTP accepted: images={len(group)}.')
-    return int(bool(skipped))
+def send_export(db, profile, root, pacer, send, **options):
+    """Use the same preflight and dispatch for one preconfigured sender."""
+    return send_routes(db, [(profile, None)], root, pacer, lambda msg, *_: send(msg), **options)

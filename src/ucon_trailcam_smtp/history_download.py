@@ -23,7 +23,8 @@ def one(db, table, columns, uid, ident):
                       (uid,ident)).fetchone()
 
 
-def read_original(path):
+def read_original_bytes(path):
+    """Read a bounded private original without following links."""
     path = Path(path)
     if not path.is_absolute() or path.resolve() != path:
         raise ValueError('Unsafe original path')
@@ -35,6 +36,11 @@ def read_original(path):
         data = source.read(MAX_ORIGINAL_BYTES + 1)
     if len(data) > MAX_ORIGINAL_BYTES:
         raise ValueError('Original exceeds size limit')
+    return data
+
+
+def read_original(path):
+    data = read_original_bytes(path)
     _,w,h = validate_original(data)
     return data, (hashlib.sha256(data).hexdigest(),len(data),w,h)
 

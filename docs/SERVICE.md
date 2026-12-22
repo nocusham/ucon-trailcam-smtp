@@ -38,7 +38,7 @@ The unit renderer supports User systemd and a system service. Both use loop mode
 
 **Allow another poll before delivery.** The worker waits until the camera cursor has passed the event second plus four seconds before reserving a download. This covers the farthest possible competing event when each event can be two seconds from the same SD second. No retry or wake is consumed while the window is open.
 
-A newly downloaded original in a managed queue stays `downloaded` until a successful poll advances the cursor beyond its persisted attempt time. A single `--cycles 1 --download --send` call can therefore leave a new original unsent. Continue the normal polling schedule with the same queue. Catch-up or cloud failures can extend the wait. Previews can still show the file. The worker skips held rows before applying the mail limit, so an independent original can proceed.
+For automatic delivery, the worker waits until a successful poll advances the cursor beyond the persisted download attempt time. A single `--cycles 1 --download --send` call can therefore leave a new original unsent. Continue the normal polling schedule with the same queue. Catch-up or cloud failures can extend the wait. Previews can still show the file. The worker skips held rows before applying the mail limit, so an independent original can proceed.
 
 Before submission, automatic and historical paths recheck the SD second against known events and historical evidence, including excluded neighbors. A competing claim blocks delivery. Inspect it privately and preserve the original and receipts. Historical downloads query up to four additional seconds on each side of the date range, stop at an open current-time boundary and recheck local copies. Neither mode guarantees provider completeness. A later poll can miss older events beyond the 15-minute overlap, the intake start or the retention horizon. Standalone queues without a cloud cursor only have the known-identity check.
 
@@ -86,6 +86,8 @@ A worker round permits **at most one SMTP attempt per due destination**, even if
 Without `--route`, the configured manual camera sender and historical sender consider every enabled destination. A route selection requires `--camera`. The standalone queue sender refuses ambiguous destinations. `resolve` requires one exact group after applying the kind and saved-name filters. Its inspection needs no SMTP password.
 
 Historical sending checks every selected credential before login. Unavailable targets are reported separately and a partial failure returns a nonzero status. With no available target it skips cloud access. It exports the union of eligible photos once, then checks all destinations before the first SMTP connection. Unknown history and resend permissions apply per mailbox. Neither overrides an unresolved attempt.
+
+`history --send` uses its own fresh cloud query to check the competing identity window. It can send a recently downloaded original without waiting for or advancing the worker cursor. After the pacing wait, it rechecks the SD identity, exported byte count and SHA-256 before reserving each message. Preflight keeps prepared messages in a bounded in-memory cache. For larger exports, only eligible groups that did not fit need a second preparation.
 
 An export stops before SMTP when an item cannot be safely matched or verified. Partial local exports may remain. Confirm state and evidence before retrying a send. [State and storage](ARCHITECTURE.md#queue-state-and-tables)
 

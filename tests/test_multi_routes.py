@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from deploy.state_backup import BackupError, check_state
-from ucon_trailcam_smtp import automatic_receipts, history_receipts, route_state
+from ucon_trailcam_smtp import automatic_receipts, history_receipts, history_send, image_footer, route_state
 from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch, warn_paused, warn_plaintext
 from ucon_trailcam_smtp.cloud_image import validate_original
 from ucon_trailcam_smtp.cloud_intake import init_intake
@@ -350,7 +350,27 @@ class MultiRouteTests(unittest.TestCase):
 
     def test_history_all_or_one_single_export_and_explicit_resend(self):
         self.original()
-        self.assertEqual(self.history(), (0,1), self.logs)
+        # A fresh historical query covers this image while the automatic
+        # sender is still waiting for the first poll after download.
+        with self.db:
+            self.db.execute('INSERT INTO cloud_runtime VALUES (1,0,0)')
+            self.db.execute('INSERT INTO cloud_cursors VALUES (?,?,?)', (UID, STAMP-10, self.now))
+            self.db.execute('INSERT INTO download_retries(camera_uid,itemid,last_attempt,next_due) '
+                            'VALUES (?,?,?,?)', (UID, 'one', self.now, self.now+300))
+        cursor = self.query('SELECT last_end FROM cloud_cursors')
+        self.assertEqual(self.send(), 0)
+        self.mail.assert_not_called()
+        self.assertIn('next_poll', str(self.logs))
+        counts_at_submission = []
+        with (patch.object(history_send, 'prepare', wraps=history_send.prepare) as prepare,
+              patch.object(image_footer, 'delivery_copy', wraps=image_footer.delivery_copy) as render):
+            self.mail.side_effect = lambda *_: counts_at_submission.append((prepare.call_count, render.call_count))
+            self.assertEqual(self.history('--allow-unknown-history'), (0,1), self.logs)
+            self.mail.side_effect = None
+        self.assertEqual(counts_at_submission, [(2, 1), (2, 1)])
+        self.assertEqual(self.query('SELECT last_end FROM cloud_cursors'), cursor)
+        self.assertEqual(self.logs[-1].count('SMTP is unencrypted'), 1)
+        self.assertEqual(self.logs[-1].count('unknown delivery history explicitly allowed'), 1)
         self.assertEqual(self.mail.call_count, 2)
         manifest, = (self.root/'exports').glob('*/manifest.jsonl')
         self.assertEqual(len(manifest.read_text().splitlines()), 1)

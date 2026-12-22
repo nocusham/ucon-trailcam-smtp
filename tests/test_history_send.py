@@ -6,14 +6,16 @@ import tempfile
 import unittest
 from tests.route_fixtures import seed, initialize
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from PIL import Image
+from ucon_trailcam_smtp import history_send
 from ucon_trailcam_smtp.camera_smtp import Destination
 from ucon_trailcam_smtp.camera_telemetry import record_history
 from ucon_trailcam_smtp.history_send import send_export,preflight,eligible
 from ucon_trailcam_smtp.history_receipts import camera_uncertain
 from ucon_trailcam_smtp.smtp_pacing import Pacer,NANOSECONDS
-from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure
+from ucon_trailcam_smtp.smtp_size import message_bytes
+from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit
 from ucon_trailcam_smtp.smtp_retry import retry_due
 
 
@@ -113,13 +115,30 @@ class HistorySendTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT accepted_utc FROM historical_deliveries').fetchall(),[(None,)])
 
     def test_changed_export_stops_before_any_attempt(self):
-        self.add('a',100)
+        first = self.add('a',100)
         path=self.add('b',200)
+        original = path.read_bytes()
         Image.new('RGB',(14,8)).save(path,'JPEG')
         with self.assertRaises(Exception):
             self.run_send()
         self.send.assert_not_called()
         self.assertTrue(self.pacer.due())
+
+        # A cached message must still match its export after a pacing wait.
+        path.write_bytes(original)
+        self.assertTrue(self.pacer.reserve())
+        sleep = self.sleep
+
+        def change_during_wait(seconds):
+            if not self.sleeps:
+                first.write_bytes(bytes(first.stat().st_size))
+            sleep(seconds)
+
+        with patch.object(self, 'sleep', change_during_wait), self.assertRaisesRegex(ValueError, 'after preflight'):
+            self.run_send()
+        self.send.assert_not_called()
+        self.assertTrue(self.pacer.due())
+        self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
 
     def test_grouped_uses_one_slot(self):
         from dataclasses import replace
@@ -131,12 +150,28 @@ class HistorySendTests(unittest.TestCase):
         self.assertEqual(len(list(self.send.call_args.args[0].iter_attachments())),2)
         self.assertEqual(self.db.execute('SELECT count(DISTINCT message_id) FROM historical_deliveries').fetchone(),(1,))
 
+        # Replan a rejected pair from the preflight messages without rendering again.
+        cap = message_bytes(self.send.call_args.args[0]) - 200
+        self.send.reset_mock()
+        self.send.side_effect = [SMTPSizeLimit(cap), None, None]
+        with patch.object(history_send, 'prepare', wraps=history_send.prepare) as prepare:
+            self.assertEqual(self.run_send(resend=True), 0)
+            self.assertEqual(prepare.call_count, 2)
+        self.assertEqual([len(list(call.args[0].iter_attachments())) for call in self.send.call_args_list],
+                         [2, 1, 1])
+        self.assertEqual(self.db.execute('SELECT count(accepted_utc) FROM historical_deliveries').fetchone(), (4,))
+
     def test_historical_size_hold_continues_and_retains_export(self):
         from dataclasses import replace
         self.profile=replace(self.profile,mode='grouped',max_message_bytes=2300)
         held=self.add('a',100,'smtp_oversize',padding=5000)
         self.add('b',200)
-        self.assertEqual(self.run_send(),1)
+        warnings = []
+        with (patch.object(history_send, 'MAX_CACHED_PAYLOAD', 0),
+              patch.object(history_send, 'prepare', wraps=history_send.prepare) as prepare):
+            self.assertEqual(self.run_send(emit=warnings.append), 1)
+        self.assertEqual([call.args[0][1] for call in prepare.call_args_list], ['a', 'b', 'b'])
+        self.assertEqual(sum('Historical SMTP size hold' in line for line in warnings), 1)
         self.send.assert_called_once()
         self.assertEqual(self.db.execute('SELECT itemid FROM historical_deliveries').fetchall(), [('b',)])
         self.assertGreater(held.stat().st_size, 5000)

@@ -354,7 +354,8 @@ class ServiceTests(unittest.TestCase):
         self.config.write_text(self.config.read_text().replace(
             '[[cameras.smtp_routes]]', '[[cameras.smtp_routes]]\nmax_message_bytes=8192')
             + '[cameras.image_footer]\nenabled=true\n')
-        self.assertIn('Historical SMTP size hold', self.invoke('--send', history=True, expect=1))
+        output = self.invoke('--send', history=True, expect=1)
+        self.assertEqual(output.count('Historical SMTP size hold'), 1, output)
         self.assertFalse(self.sent)
         self.assertEqual(self.states(), {'first': 'downloaded'})
         manifest, = self.exports.glob('*/manifest.jsonl')
@@ -365,8 +366,10 @@ class ServiceTests(unittest.TestCase):
         self.peer()
         self.invoke()
         self.config.write_text(self.config.read_text() + '[cameras.image_footer]\nenabled=true\n')
-        with patch(PKG + 'image_footer._encode', return_value=b'invalid'):
-            self.assertIn('category=footer_validation', self.invoke('--send', history=True, expect=1))
+        with patch(PKG + 'image_footer._encode', return_value=b'invalid') as encode:
+            output = self.invoke('--send', history=True, expect=1)
+            self.assertEqual(output.count('category=footer_validation'), 1, output)
+            encode.assert_called_once()
         self.assertFalse(self.sent)
         self.assertEqual(self.states(), {'first': 'downloaded'})
         self.assertEqual(self.sql("SELECT 1 FROM historical_deliveries"), [])
@@ -641,10 +644,14 @@ class ServiceTests(unittest.TestCase):
     def test_late_neighbor_outside_sd_tolerance_does_not_hold_delivery(self):
         self.peer()
         self.invoke()
+        cursor = self.sql('SELECT last_end FROM cloud_cursors')
+        self.assertEqual(cursor, self.sql('SELECT last_attempt FROM download_retries'))
         self.now += 60
         self.items.append(item('near', STAMP + 3))
         self.invoke('--send', history=True)
         self.check_message([HD])
+        self.assertEqual(self.sql('SELECT last_end FROM cloud_cursors'), cursor)
+        self.lookup.assert_awaited_once()
 
     def test_migration_before_worker_or_history_network_and_queue_writes(self):
         before = self.queue.read_bytes()

@@ -121,11 +121,13 @@ async def export_history(db, uid, local, remote, parent, limit, *, native_read,
     fd = os.open(root/'manifest.jsonl',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(fd,'w',encoding='utf-8') as manifest:
         for ident,(stamp,state,raw) in sorted(candidates.items(),key=lambda x:(x[1][0],x[0])):
-            delivery = one(db,'deliveries','accepted_utc',uid,ident)
-            if state=='uncertain' or event_uncertain(db,uid,ident) or (delivery is not None and delivery[0] is None):
+            # A send selection has already excluded blocked targets. Plain export stays conservative.
+            if select is None and (state == 'uncertain' or event_uncertain(db,uid,ident) or db.execute(
+                    'SELECT 1 FROM deliveries WHERE camera_uid=? AND itemid=? AND accepted_utc IS NULL',
+                    (uid, ident)).fetchone()):
                 skipped += 1
                 continue
-            if select is not None and not select(state):
+            if select is not None and not select(ident):
                 excluded += 1
                 continue
             if cloud_end is not None and stamp + 4 >= cloud_end:

@@ -5,6 +5,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import seed, initialize
 from io import BytesIO
 from pathlib import Path
 
@@ -22,12 +23,7 @@ class HistoryDownloadTests(unittest.TestCase):
         self.root=Path(tmp.name)
         self.db=sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
-        self.db.executescript("""
-            CREATE TABLE events(camera_uid,itemid,et_utc,metadata_json,state);
-            CREATE TABLE downloads(camera_uid,itemid,sd_time,path,sha256,size,width,height);
-            CREATE TABLE deliveries(camera_uid,itemid,accepted_utc);
-            CREATE TABLE media_cleanup(camera_uid,itemid,removed_utc,size);
-        """)
+        initialize(self.db)
         self.local={}
         self.remote={}
         self.events=[]
@@ -39,7 +35,7 @@ class HistoryDownloadTests(unittest.TestCase):
     def add(self,ident,stamp,state,*,original=False):
         raw=self.raw(ident,stamp)
         self.local[ident]=(stamp,state)
-        self.db.execute('INSERT INTO events VALUES (?,?,?,?,?)',('a',ident,stamp,raw,state))
+        seed(self.db, 'a', ident, stamp, state, raw)
         if original:
             path=self.root/(ident+'.jpg')
             Image.new('RGB',(12,8)).save(path,'JPEG')

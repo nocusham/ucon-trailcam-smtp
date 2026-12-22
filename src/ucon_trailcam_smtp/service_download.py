@@ -1,5 +1,6 @@
 """Select due originals in bounded SD windows, independent of calendar days."""
-from ucon_trailcam_smtp.history_receipts import exclusion, observations
+from ucon_trailcam_smtp.history_receipts import observations
+from ucon_trailcam_smtp.route_state import needs_download
 from ucon_trailcam_smtp.media_retention import capture_cutoff
 from ucon_trailcam_smtp.smtp_retry import table_exists
 
@@ -33,25 +34,28 @@ def _cursor(db, uid):
     if not table_exists(db, 'cloud_cursors'):
         return None  # Standalone queues do not track cloud polling.
     row = db.execute('SELECT last_end FROM cloud_cursors WHERE camera_uid=?', (uid,)).fetchone()
+    if row is None and table_exists(db, 'cloud_runtime') and not db.execute('SELECT 1 FROM cloud_runtime').fetchone():
+        return None
     if row is None or type(row[0]) is not int:
         raise ValueError('Missing cloud cursor for camera')
     return row[0]
 
 
-def plan_download(db, uid, now, limit, *, automatic_days=90):
+def plan_download(db, uid, now, limit, *, automatic_days=90, active=None):
     validate_batch_limit(limit)
     cutoff = capture_cutoff(now, automatic_days)
     # Do not reserve or wake at an unpolled edge of a catch-up or current window.
     cursor = _cursor(db, uid)
     through = now if cursor is None else min(now, cursor - NEIGHBOR_SECONDS - 1)
+    condition, args = needs_download(active)
     rows = db.execute("""SELECT e.itemid,e.et_utc FROM events e
                       LEFT JOIN download_retries r USING(camera_uid,itemid)
-                      WHERE e.camera_uid=? AND e.state='pending' AND e.et_utc BETWEEN ? AND ?
+                      WHERE e.camera_uid=? AND e.et_utc BETWEEN ? AND ?
                       AND COALESCE(r.next_due,e.et_utc)<=?
                       AND json_type(e.metadata_json,'$.type')='integer'
-                      AND json_extract(e.metadata_json,'$.type')=1""" + exclusion(db, 'e') +
+                      AND json_extract(e.metadata_json,'$.type')=1""" + ' AND ' + condition +
                       ' ORDER BY COALESCE(r.next_due,e.et_utc),e.et_utc,e.itemid LIMIT ?',
-                      (uid, cutoff, through, now, limit)).fetchall()
+                      (uid, cutoff, through, now, *args, limit)).fetchall()
     if not rows:
         return None
     begin = rows[0][1]

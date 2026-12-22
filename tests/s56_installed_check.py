@@ -42,7 +42,8 @@ uid = "synthetic-dl04"
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "test.example.invalid"
 port = 465
 security = "tls"

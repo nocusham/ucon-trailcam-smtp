@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import initialize, seed
 from pathlib import Path
 
 from ucon_trailcam_smtp.download_attempts import register_attempt, cleanup_attempts
@@ -23,11 +24,7 @@ class AttemptTests(unittest.TestCase):
         self.path = Path(tmp.name) / 'queue.sqlite3'
         self.db = sqlite3.connect(self.path)
         self.addCleanup(self.db.close)
-        self.db.executescript("""
-            CREATE TABLE events(camera_uid,itemid,state);
-            CREATE TABLE downloads(camera_uid,itemid,path);
-            CREATE TABLE deliveries(camera_uid,itemid,accepted_utc);
-        """)
+        initialize(self.db)
         self.now = 20 * DAY
 
     def add(self, ident, *, age=7, name='photo.jpg', register=True):
@@ -90,9 +87,9 @@ class AttemptTests(unittest.TestCase):
         b = self.add('uncertain')
         c = self.add('receipt')
         with self.db:
-            self.db.execute('INSERT INTO downloads VALUES (?,?,?)',('cam','committed',str(a/'photo.jpg')))
-            self.db.execute("INSERT INTO events VALUES ('cam','uncertain','uncertain')")
-            self.db.execute("INSERT INTO deliveries VALUES ('cam','receipt',NULL)")
+            self.db.execute("INSERT INTO downloads VALUES (?,?,1,?,'x',1,1,1)",('cam','committed',str(a/'photo.jpg')))
+            seed(self.db, 'cam', 'uncertain', 1, 'uncertain')
+            seed(self.db, 'cam', 'receipt', 2, 'uncertain')
         self.assertEqual(self.cleanup(),(0,3))
         self.assertTrue(all(p.exists() for p in (a,b,c)))
 

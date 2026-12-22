@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import initialize, seed, ROUTE, snapshot
 from unittest.mock import patch
 
 from deploy.state_backup import BackupError, create_backup, verify_backup, rehearse
@@ -35,18 +36,12 @@ class StateBackupTests(unittest.TestCase):
         self.original.chmod(0o600)
         self.db.touch(mode=0o600)
         with closing(sqlite3.connect(self.db)) as db, db:
-            db.executescript("""
-                CREATE TABLE events(camera_uid TEXT,itemid TEXT,state TEXT);
-                CREATE TABLE cloud_runtime(id INTEGER,failures INTEGER,next_due INTEGER);
-                CREATE TABLE cloud_cursors(camera_uid TEXT,start_utc INTEGER,last_end INTEGER);
-                CREATE TABLE downloads(camera_uid TEXT,itemid TEXT,path TEXT,sha256 TEXT,size INTEGER);
-                CREATE TABLE deliveries(camera_uid TEXT,itemid TEXT,message_id TEXT,accepted_utc INTEGER);
-                INSERT INTO events VALUES ('synthetic','a','sent'),('synthetic','b','pending');
-                INSERT INTO cloud_runtime VALUES (1,0,0);
-                INSERT INTO cloud_cursors VALUES ('synthetic',100,200);
-                INSERT INTO deliveries VALUES ('synthetic','a','fixture-message',123);
-            """)
-            db.execute('INSERT INTO downloads VALUES (?,?,?,?,?)', (
+            initialize(db)
+            seed(db, 'synthetic', 'a', 100, 'sent', message_id='fixture-message')
+            seed(db, 'synthetic', 'b', 110)
+            db.execute("INSERT INTO cloud_runtime VALUES (1,0,0)")
+            db.execute("INSERT INTO cloud_cursors VALUES ('synthetic',100,200)")
+            db.execute('INSERT INTO downloads VALUES (?,?,100,?,?,?,1,1)', (
                 'synthetic','a',str(self.original),
                 hashlib.sha256(self.original.read_bytes()).hexdigest(),
                 self.original.stat().st_size))
@@ -85,7 +80,7 @@ class StateBackupTests(unittest.TestCase):
     def test_wal_committed_rows_are_in_snapshot(self):
         with closing(sqlite3.connect(self.db)) as db:
             db.execute('PRAGMA journal_mode=WAL')
-            db.execute("INSERT INTO events VALUES ('synthetic','c','pending')")
+            seed(db, 'synthetic', 'c', 120)
             db.commit()
             self.assertTrue(Path(str(self.db) + '-wal').exists())
             self.assertEqual(self.create(), {'pending':2,'sent':1})
@@ -144,7 +139,6 @@ class StateBackupTests(unittest.TestCase):
         self.original.unlink()
         with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
-                CREATE TABLE media_cleanup(camera_uid TEXT,itemid TEXT,removed_utc INTEGER,size INTEGER);
                 INSERT INTO media_cleanup VALUES ('synthetic','a',200,18);
             """)
         self.assertEqual(self.create(), {'pending':1,'sent':1})
@@ -154,7 +148,6 @@ class StateBackupTests(unittest.TestCase):
         self.original.unlink()
         with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
-                CREATE TABLE media_cleanup(camera_uid TEXT,itemid TEXT,removed_utc INTEGER,size INTEGER);
                 INSERT INTO media_cleanup VALUES ('synthetic','a',0,18);
             """)
         with self.assertRaisesRegex(BackupError, 'Unfinished media deletion'):
@@ -166,8 +159,10 @@ class StateBackupTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
                 UPDATE events SET state='expired' WHERE itemid='a';
+                UPDATE event_routes SET state='expired',accepted_utc=NULL WHERE itemid='a';
+                DELETE FROM delivery_marks;
                 DELETE FROM deliveries;
-                CREATE TABLE media_cleanup(camera_uid TEXT,itemid TEXT,removed_utc INTEGER,size INTEGER);
+                DELETE FROM delivery_routes;
                 INSERT INTO media_cleanup VALUES ('synthetic','a',200,18);
             """)
         self.assertEqual(self.create(), {'expired':1,'pending':1})
@@ -179,6 +174,7 @@ class StateBackupTests(unittest.TestCase):
             db.executescript("""
                 UPDATE events SET state='sent_history' WHERE itemid='a';
                 DELETE FROM deliveries;
+                DELETE FROM delivery_routes;
                 DELETE FROM downloads;
             """)
         self.assertEqual(self.create(), {'pending':1,'sent_history':1})
@@ -190,17 +186,17 @@ class StateBackupTests(unittest.TestCase):
             db.execute(DDL['historical_deliveries'])
             db.execute("UPDATE events SET state='sent_manual' WHERE itemid='a'")
             db.execute('DELETE FROM deliveries')
-            db.execute('INSERT INTO historical_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                       ('synthetic','a','fixture-manual',100,120,accepted,
+            db.execute('DELETE FROM delivery_routes')
+            db.execute('INSERT INTO historical_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                       ('synthetic','primary','a','fixture-manual',100,120,accepted,
                         '{"itemid":"a","et_utc":100,"type":1}',
-                        str(self.root/'external-export.jpg'),'a'*64,18,'{}'))
+                        str(self.root/'external-export.jpg'),'a'*64,18,snapshot(ROUTE, [('a',100)])))
 
     def test_historical_acceptance_backup_and_external_export_exclusion(self):
         self.historical_fixture(123)
         self.original.unlink()
         with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
-                CREATE TABLE media_cleanup(camera_uid TEXT,itemid TEXT,removed_utc INTEGER,size INTEGER);
                 INSERT INTO media_cleanup VALUES ('synthetic','a',200,18);
             """)
         self.assertEqual(self.create(), {'pending':1,'sent_manual':1})
@@ -230,6 +226,8 @@ class StateBackupTests(unittest.TestCase):
     def test_uncertain_receipt_preserved(self):
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("UPDATE events SET state='uncertain' WHERE itemid='a'")
+            db.execute("UPDATE event_routes SET state='uncertain',accepted_utc=NULL WHERE itemid='a'")
+            db.execute("DELETE FROM delivery_marks")
             db.execute('UPDATE deliveries SET accepted_utc=NULL')
         self.assertEqual(self.create(), {'pending':1,'uncertain':1})
         self.assertEqual(rehearse(self.backup,self.recovery), {'pending':1,'uncertain':1})

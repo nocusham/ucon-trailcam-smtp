@@ -11,7 +11,8 @@ from uuid import uuid4
 
 from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES
 from ucon_trailcam_smtp.download_attempts import register_attempt
-from ucon_trailcam_smtp.history_receipts import protected
+from ucon_trailcam_smtp.route_state import needed, refresh
+from ucon_trailcam_smtp.queue_schema import validate
 
 
 @contextmanager
@@ -57,21 +58,17 @@ def sync_directories(directory, through):
 
 def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None):
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        validate(db)
         db.execute('PRAGMA synchronous=FULL')
         db.execute('BEGIN IMMEDIATE')
-        if protected(db,uid,ident):
-            raise ValueError('Historical receipt blocks automatic download')
-        db.execute('''CREATE TABLE IF NOT EXISTS downloads (
-            camera_uid TEXT NOT NULL, itemid TEXT NOT NULL, sd_time INTEGER NOT NULL,
-            path TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
-            width INTEGER NOT NULL, height INTEGER NOT NULL,
-            PRIMARY KEY(camera_uid,itemid), UNIQUE(camera_uid,sd_time))''')
-        cur = db.execute("UPDATE events SET state='downloaded' WHERE camera_uid=? "
-                         "AND itemid=? AND et_utc=? AND state='pending'", (uid, ident, stamp))
-        if cur.rowcount != 1:
+        if not needed(db, uid, ident):
+            raise ValueError('Queue entry changed or no route needs this download')
+        if db.execute('SELECT et_utc FROM events WHERE camera_uid=? AND itemid=?',
+                      (uid, ident)).fetchone() != (stamp,):
             raise ValueError('Queue entry changed during download')
         db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
                    (uid, ident, sd, str(dest.resolve()), *details))
+        refresh(db, uid, ident)
         if attempt is not None:
             if dest.resolve().parent != attempt:
                 raise ValueError('Original is outside its registered attempt')

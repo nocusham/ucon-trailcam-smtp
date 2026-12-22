@@ -1,5 +1,6 @@
 import json
 import unittest
+from tests.route_fixtures import camera
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
@@ -7,28 +8,26 @@ from PIL import Image
 import hashlib
 
 from tests import test_queue_smtp
-from ucon_trailcam_smtp.camera_smtp import Camera, load_profiles, route_batch
+from ucon_trailcam_smtp.camera_smtp import Destination, load_profiles, route_batch
 from ucon_trailcam_smtp.queue_smtp import DeliveryError, process, ready_rows
 
 
 class CameraRoutingTests(unittest.TestCase):
     def setUp(self):
         self.fixture = test_queue_smtp.QueueSMTPTests()
-        self.fixture.setUp()
+        self.fixture.setUp(split=True)
         self.addCleanup(self.fixture.doCleanups)
         self.db = self.fixture.db
-        self.db.execute("UPDATE events SET camera_uid='second' WHERE itemid='b'")
-        self.db.execute("UPDATE downloads SET camera_uid='second' WHERE itemid='b'")
         self.second_path = Path(self.fixture.tmp.name) / 'second.jpg'
         Image.new('RGB', (12, 8), 'red').save(self.second_path, 'JPEG')
         payload = self.second_path.read_bytes()
         self.db.execute("UPDATE downloads SET path=?,sha256=?,size=? WHERE itemid='b'",
                         (str(self.second_path), hashlib.sha256(payload).hexdigest(), len(payload)))
         self.db.commit()
-        self.a = Camera('one', 'own', True, 'smtp.one.invalid', 587, 'starttls',
-                        's@one.invalid', 'r@one.invalid', 'user1', 'PASS1', 'single', 3)
-        self.b = Camera('two', 'second', True, 'smtp.two.invalid', 465, 'tls',
-                        's@two.invalid', 'r@two.invalid', 'user2', 'PASS2', 'grouped', 3)
+        self.a = Destination('one', 'own', True, 'smtp.one.invalid', 587, 'starttls',
+                        's@one.invalid', 'r@example.invalid', 'user1', 'PASS1', 'single', 3, 'primary')
+        self.b = Destination('two', 'second', True, 'smtp.two.invalid', 465, 'tls',
+                        's@two.invalid', 'r@example.invalid', 'user2', 'PASS2', 'grouped', 3, 'primary')
 
     def build(self, sender, recipient, image, event, **kwargs):
         msg = self.fixture.build(sender, recipient, image, event, **kwargs)
@@ -37,7 +36,7 @@ class CameraRoutingTests(unittest.TestCase):
         return msg
 
     def route(self, profiles, send, **kwargs):
-        return route_batch(self.db, profiles, 1, 400, load_image=self.fixture.load,
+        return route_batch(self.db, [camera(p) for p in profiles], 1, 400, load_image=self.fixture.load,
                            build_message=self.build, send_message=send,
                            emit=lambda _: None, **kwargs)
 
@@ -59,7 +58,7 @@ class CameraRoutingTests(unittest.TestCase):
             expected = self.second_path if p.uid == 'second' else self.fixture.path
             self.assertEqual(attachment.get_payload(decode=True), expected.read_bytes())
             snapshot, = self.db.execute('SELECT route_json FROM delivery_routes WHERE camera_uid=?', (p.uid,)).fetchone()
-            self.assertEqual(json.loads(snapshot), p.route())
+            self.assertLessEqual(p.route().items(), json.loads(snapshot).items())
             self.assertNotIn('password', snapshot)
 
     def test_unknown_disabled_and_preview(self):
@@ -77,7 +76,7 @@ class CameraRoutingTests(unittest.TestCase):
         now = 90 * 86400 + 200
         send = Mock()
         self.assertEqual(route_batch(
-            self.db, [self.a, self.b], capture_cutoff(now), now + 1,
+            self.db, [camera(self.a), camera(self.b)], capture_cutoff(now), now + 1,
             load_image=self.fixture.load, build_message=self.build,
             send_message=send, send_enabled=True, environ={'PASS2':'b'},
             emit=lambda _: None), 0)
@@ -95,7 +94,8 @@ uid = "own"
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "smtp.one.invalid"
 from = "s@example.invalid"
 to = "r@example.invalid"
@@ -106,13 +106,14 @@ uid = "second"
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "smtp.two.invalid"
 from = "s@example.invalid"
 to = "r@example.invalid"
 max_message_bytes = 12582912
 ''')
-        profiles = load_profiles(path)
+        profiles = [p.routes[0] for p in load_profiles(path)]
         self.assertEqual([p.max_message_bytes for p in profiles], [10_485_760, 12_582_912])
         send = Mock()
         self.assertEqual(self.route(profiles, send, send_enabled=True, environ={}), 0)
@@ -148,6 +149,7 @@ max_message_bytes = 12582912
 
     def test_uncertain_other_camera_does_not_block(self):
         self.db.execute("UPDATE events SET state='uncertain' WHERE itemid='a'")
+        self.db.execute("UPDATE event_routes SET state='uncertain' WHERE itemid='a'")
         self.db.commit()
         send = Mock()
         self.assertEqual(self.route([self.a, self.b], send, send_enabled=True, environ={'PASS2': 'b'}), 1)
@@ -168,7 +170,8 @@ uid = "{uid}"
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "smtp.example.invalid"
 from = "s@example.invalid"
 to = "{recipient}"
@@ -176,7 +179,7 @@ mode = "{mode}"
 '''
         first = entry('one', 'a', 'a@revierwelt.de')
         path.write_text(first + entry('two', 'b', 'r@example.invalid', 'grouped'))
-        self.assertEqual([p.mode for p in load_profiles(path)], ['single', 'grouped'])
+        self.assertEqual([p.routes[0].mode for p in load_profiles(path)], ['single', 'grouped'])
         for bad in (first + entry('two', 'b', 'A@revierwelt.de'),
                     first + entry('two', 'a', 'r@example.invalid'),
                     entry('one', 'a', 'a@revierwelt.de', 'grouped'),
@@ -194,20 +197,27 @@ uid = "own"
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "smtp.revierwelt.de"
 port = 5025
 from = "s@example.invalid"
 to = "r@revierwelt.de"
-username = "public-user"
+username = "cam@revierwelt.de"
 password = "mail"
 '''
         path.write_text(config)
-        p, = load_profiles(path)
+        p, = load_profiles(path)[0].selected()
         self.assertEqual(p.password, 'mail')
         self.assertNotIn('password', p.route())
         self.assertNotIn('mail\'', repr(p).split('password_env=')[1])
         send = Mock()
+        # A previously planned mailbox cannot be repointed to the public relay.
+        with self.assertRaisesRegex(ValueError, 'new route name'):
+            self.route([p], send, send_enabled=True, environ={})
+        self.db.execute("UPDATE smtp_route_bindings SET recipient_key=? WHERE camera_uid='own'", (p.recipient,))
+        self.db.execute("UPDATE events SET plan_json=? WHERE camera_uid='own'", (json.dumps({'primary':p.recipient}),))
+        self.db.commit()
         self.assertEqual(self.route([p], send, send_enabled=True, environ={}), 0)
         self.assertEqual(send.call_args.args[-1], 'mail')
         for bad in (config + 'password_env = "PASS1"\n',
@@ -226,7 +236,8 @@ uid = "own"
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "smtp.revierwelt.de"
 security = "none"
 port = 5025

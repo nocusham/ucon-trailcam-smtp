@@ -70,7 +70,8 @@ uid = {json.dumps(values['DL04_UID'])}
 reader = "native"
 camera_timezone = "Europe/Berlin"
 batch_limit = 1
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 mode = "single"
 limit = 1
 max_message_bytes = {10 * MIB}
@@ -86,9 +87,10 @@ def profile(root, config, *, new):
             raise ValueError
     camera, = load_profiles(path)
     load_alerts(path)
-    if not camera.enabled or camera.reader != 'native' or camera.mode != 'single':
+    if (not camera.enabled or camera.reader != 'native' or len(camera.selected()) != 1
+            or camera.selected()[0].mode != 'single'):
         raise ValueError
-    return camera
+    return camera.selected()[0]
 
 
 def private_run(directory, program):

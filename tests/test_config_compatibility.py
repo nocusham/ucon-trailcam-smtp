@@ -16,7 +16,8 @@ enabled = true
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "smtp.example.invalid"
 from = "sender@example.invalid"
 to = "recipient@example.invalid"

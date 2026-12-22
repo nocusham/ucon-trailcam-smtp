@@ -1,6 +1,8 @@
 """Shared persisted minimum interval between image and alarm SMTP attempts."""
 import time
 
+from ucon_trailcam_smtp.queue_schema import DDL
+
 DEFAULT_INTERVAL = 30
 MAX_INTERVAL = 3600
 NANOSECONDS = 1_000_000_000
@@ -33,14 +35,27 @@ class Pacer:
         row = self.db.execute('SELECT last_attempt_ns FROM smtp_pacing WHERE id=1').fetchone()
         return row is None or self.clock() - row[0] >= self.interval
 
+    def last_target(self):
+        row = self.db.execute('SELECT camera_uid,route_name FROM smtp_pacing WHERE id=1').fetchone()
+        return row if row and row[0] is not None else ('', '')
+
+    def reserve_in_transaction(self, uid, name):
+        """Reserve the queue clock and rotation cursor alongside one message."""
+        if not self.db.in_transaction:
+            raise ValueError('SMTP reservation requires a transaction')
+        now = self.clock()
+        row = self.db.execute('SELECT last_attempt_ns FROM smtp_pacing WHERE id=1').fetchone()
+        if row is not None and now - row[0] < self.interval:
+            return False
+        self.db.execute("""INSERT INTO smtp_pacing VALUES (1,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET last_attempt_ns=excluded.last_attempt_ns,
+            camera_uid=COALESCE(excluded.camera_uid,camera_uid),
+            route_name=COALESCE(excluded.route_name,route_name)""", (now, uid, name))
+        return True
+
     def reserve(self):
+        """An alert advances the shared clock without moving the image cursor."""
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            self.db.execute('''CREATE TABLE IF NOT EXISTS smtp_pacing (
-                id INTEGER PRIMARY KEY CHECK(id=1), last_attempt_ns INTEGER NOT NULL)''')
-            now = self.clock()
-            row = self.db.execute('SELECT last_attempt_ns FROM smtp_pacing WHERE id=1').fetchone()
-            if row is not None and now - row[0] < self.interval:
-                return False
-            self.db.execute('INSERT OR REPLACE INTO smtp_pacing VALUES (1,?)', (now,))
-            return True
+            self.db.execute(DDL['smtp_pacing'])
+            return self.reserve_in_transaction(None, None)

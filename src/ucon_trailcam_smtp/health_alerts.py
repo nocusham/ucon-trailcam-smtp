@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
+from ucon_trailcam_smtp.queue_schema import DDL
 from ucon_trailcam_smtp.smtp_retry import table_exists
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, definitely_rejected, smtp_failure_fields
 
@@ -92,11 +93,7 @@ def load_alerts(path):
 
 def init_health(db):
     with db:
-        db.execute('''CREATE TABLE IF NOT EXISTS health_incidents (
-            category TEXT NOT NULL, scope TEXT NOT NULL, first_failure INTEGER NOT NULL,
-            last_failure INTEGER NOT NULL, failures INTEGER NOT NULL, code INTEGER,
-            blocked INTEGER NOT NULL, recovered_at INTEGER, last_attempt INTEGER,
-            last_notice INTEGER, PRIMARY KEY(category,scope))''')
+        db.execute(DDL['health_incidents'])
 
 
 def observe(db, category, scope, *, healthy, now, code=None, blocked=False):
@@ -221,10 +218,7 @@ def dispatch_due(db, settings, now, cameras, send, *, emit=print, inactivity_sco
         message_id = str(message['Message-ID'])
         with db:
             db.execute('BEGIN IMMEDIATE')
-            db.execute('''CREATE TABLE IF NOT EXISTS alert_deliveries (
-            category TEXT NOT NULL, scope TEXT NOT NULL, first_failure INTEGER NOT NULL,
-            started_utc INTEGER NOT NULL, recovered_utc INTEGER, message_id TEXT NOT NULL,
-            outcome TEXT NOT NULL, PRIMARY KEY(category,scope,first_failure,started_utc,message_id))''')
+            db.execute(DDL['alert_deliveries'])
             db.execute('UPDATE health_incidents SET last_attempt=? WHERE category=? AND scope=?',
                        (now, n.category, n.scope))
             db.execute("INSERT INTO alert_deliveries VALUES (?,?,?,?,?,?,'uncertain')",

@@ -3,6 +3,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from tests.route_fixtures import camera
 from contextlib import closing, redirect_stdout
 from dataclasses import replace
 from email import policy
@@ -22,7 +23,6 @@ from ucon_trailcam_smtp.image_footer import FooterLine, delivery_copy
 from ucon_trailcam_smtp.mail_message import build_message, load_original
 from ucon_trailcam_smtp.queue_download import digest_file, record_download
 from ucon_trailcam_smtp.service_download import plan_download
-from ucon_trailcam_smtp.smtp_retry import table_exists
 from ucon_trailcam_smtp.smtp_size import effective_limit, message_bytes
 from ucon_trailcam_smtp.smtp_transport import SMTPSizeLimit
 
@@ -33,7 +33,8 @@ uid = "first"
 [cameras.download]
 reader = "native"
 camera_timezone = "Europe/Berlin"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "smtp.example.invalid"
 from = "sender@example.invalid"
 to = "recipient@example.invalid"
@@ -48,7 +49,7 @@ class FooterDeliveryTests(unittest.TestCase):
         self.config.write_text('timezone = "UTC"\n' + CAMERA + '[cameras.image_footer]\nenabled = true\n'
                                + CAMERA.replace('Wald_1', 'Wald_2').replace('first', 'second')
                                + '[cameras.image_footer]\nenabled = false\n')
-        self.first, self.second = load_profiles(self.config)
+        self.first, self.second = (p.routes[0] for p in load_profiles(self.config))
         self.db = self.enterContext(closing(open_queue(self.queue)))
         init_retry(self.db)
         self.sent = Mock()
@@ -56,7 +57,7 @@ class FooterDeliveryTests(unittest.TestCase):
 
     def add(self, ident, stamp, battery=None, *, uid='first', size=(640, 480), orientation=1):
         event = dict(uid=uid, itemid=ident, et_utc=stamp, battery=battery, type=1)
-        ingest_events(self.queue, uid, [event])
+        ingest_events(self.queue, uid, [event], routes=[self.first if uid == "first" else self.second])
         path = self.root / f'{ident}.jpg'
         path.write_bytes(original(size, orientation=orientation)[0])
         details = digest_file(path, validate_original)
@@ -64,7 +65,7 @@ class FooterDeliveryTests(unittest.TestCase):
         return path
 
     def route(self, *profiles, send=True, build=build_message, observations=None):
-        return route_batch(self.db, profiles or [self.first], 1, 1000, send_enabled=send,
+        return route_batch(self.db, [camera(p) for p in profiles or [self.first]], 1, 1000, send_enabled=send,
                            load_image=load_original, build_message=build, send_message=self.sent,
                            environ={}, emit=self.log.append, observations=observations)
 
@@ -82,12 +83,13 @@ class FooterDeliveryTests(unittest.TestCase):
         record_history(self.db, ['second'], [{'device_uid': 'second', 'dynamic_info': {'signal': 4}}], 950)
         before = (a.read_bytes(), b.read_bytes())
         args = ['camera_smtp.py', '--config', str(self.config), '--queue-db', str(self.queue),
-                '--day', '1970-01-01', '--tz', 'UTC', '--send']
+                '--day', '1970-01-01', '--tz', 'UTC', '--send', '--camera', 'Wald_1']
         with (patch('sys.argv', args), redirect_stdout(StringIO()),
               patch.object(camera_smtp, 'read_secret_values', return_value={}),
               patch('ucon_trailcam_smtp.mail_message.send_message', self.sent),
               patch('ucon_trailcam_smtp.smtp_pacing.time.time_ns', return_value=10**12) as clock):
             self.assertEqual(camera_smtp.main(), 0)
+            args[-1] = "Wald_2"
             clock.return_value += 60 * 10**9
             self.assertEqual(camera_smtp.main(), 0)
         self.assertEqual(self.sent.call_count, 2)
@@ -118,7 +120,7 @@ class FooterDeliveryTests(unittest.TestCase):
                 self.assertNotIn('Fußzeile', body)
                 self.assertIn('Empfang: UBIA-Signalwert 4', body)
                 self.assertEqual(hashlib.sha256(data).digest(), hashlib.sha256(before[1]).digest())
-                self.assertEqual(self.receipt('b'), self.second.route())
+                self.assertLessEqual(self.second.route().items(), self.receipt('b').items())
         self.assertEqual((a.read_bytes(), b.read_bytes()), before)
 
     def test_latest_observation_wins_without_reusing_an_older_code_or_another_camera(self):
@@ -233,5 +235,5 @@ class FooterDeliveryTests(unittest.TestCase):
         self.assertIn('category=footer_orientation', '\n'.join(self.log))
         self.sent.assert_not_called()
         self.assertEqual(self.states(), {'a': 'downloaded', 'b': 'downloaded'})
-        self.assertFalse(table_exists(self.db, 'deliveries'))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM deliveries').fetchone())
         self.assertIsNone(plan_download(self.db, 'first', 500, 3))

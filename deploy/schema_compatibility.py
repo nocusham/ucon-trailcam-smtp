@@ -1,10 +1,4 @@
-"""Conservative version-1 schema contract for the reviewed reference runtime.
-
-No runtime imports or migrations. Inspect only a verified standalone backup,
-never the active queue. Literal DDL from the audited runtime at cff4b87,
-with reviewed optional tables, including operator decisions. Existing tables are
-unchanged. Changes require explicit compatibility review.
-"""
+"""Exact target schema for offline maintenance, independent of runtime imports."""
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -12,9 +6,7 @@ import sqlite3
 from deploy.state_backup import BackupError, read_db, verify_backup
 
 
-SCHEMA_VERSION = 1
-REQUIRED = frozenset(('events', 'cloud_runtime', 'cloud_cursors',
-                      'health_incidents', 'camera_telemetry', 'download_retries'))
+SCHEMA_VERSION = 2
 DDL = {
     'alert_deliveries': """CREATE TABLE IF NOT EXISTS alert_deliveries (
             category TEXT NOT NULL, scope TEXT NOT NULL, first_failure INTEGER NOT NULL,
@@ -36,17 +28,26 @@ DDL = {
     'cloud_runtime': """CREATE TABLE IF NOT EXISTS cloud_runtime (
             id INTEGER PRIMARY KEY CHECK(id=1), failures INTEGER NOT NULL, next_due INTEGER NOT NULL)""",
     'deliveries': """CREATE TABLE IF NOT EXISTS deliveries (
-            camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
+            camera_uid TEXT NOT NULL, route_name TEXT NOT NULL, itemid TEXT NOT NULL,
             message_id TEXT NOT NULL, started_utc INTEGER NOT NULL,
-            accepted_utc INTEGER, PRIMARY KEY(camera_uid,itemid))""",
-    'delivery_routes': """CREATE TABLE IF NOT EXISTS delivery_routes (
-                camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
-                route_json TEXT NOT NULL, PRIMARY KEY(camera_uid,itemid))""",
+            accepted_utc INTEGER, PRIMARY KEY(camera_uid,itemid,route_name),
+            FOREIGN KEY(camera_uid,itemid,route_name) REFERENCES event_routes(camera_uid,itemid,route_name))""",
+    'delivery_marks': """CREATE TABLE IF NOT EXISTS delivery_marks (
+            camera_uid TEXT NOT NULL, itemid TEXT NOT NULL, recipient_key TEXT NOT NULL,
+            et_utc INTEGER NOT NULL, accepted_utc INTEGER NOT NULL CHECK(accepted_utc>0),
+            PRIMARY KEY(camera_uid,itemid,recipient_key))""",
     'delivery_resolutions': """CREATE TABLE IF NOT EXISTS delivery_resolutions (
-            kind TEXT NOT NULL, camera_uid TEXT NOT NULL, message_id TEXT NOT NULL,
+            kind TEXT NOT NULL, camera_uid TEXT NOT NULL, route_name TEXT NOT NULL, message_id TEXT NOT NULL,
             started_utc INTEGER NOT NULL, resolved_utc INTEGER NOT NULL,
             decision TEXT NOT NULL, route_json TEXT, items_json TEXT NOT NULL, evidence TEXT,
-            PRIMARY KEY(kind,camera_uid,message_id))""",
+            PRIMARY KEY(kind,camera_uid,route_name,message_id))""",
+    'delivery_routes': """CREATE TABLE IF NOT EXISTS delivery_routes (
+                camera_uid TEXT NOT NULL, route_name TEXT NOT NULL, itemid TEXT NOT NULL,
+                route_json TEXT NOT NULL, PRIMARY KEY(camera_uid,itemid,route_name),
+            FOREIGN KEY(camera_uid,itemid,route_name) REFERENCES event_routes(camera_uid,itemid,route_name))""",
+    'diagnostic_events': """CREATE TABLE IF NOT EXISTS diagnostic_events (
+            camera_uid TEXT NOT NULL, itemid TEXT NOT NULL, et_utc INTEGER NOT NULL,
+            metadata_json TEXT NOT NULL, PRIMARY KEY(camera_uid,itemid))""",
     'download_attempts': """CREATE TABLE IF NOT EXISTS download_attempts (
             path TEXT PRIMARY KEY, camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
             created_utc INTEGER NOT NULL)""",
@@ -61,25 +62,30 @@ DDL = {
             path TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
             width INTEGER NOT NULL, height INTEGER NOT NULL,
             PRIMARY KEY(camera_uid,itemid), UNIQUE(camera_uid,sd_time))""",
+    'event_routes': """CREATE TABLE IF NOT EXISTS event_routes (
+            camera_uid TEXT NOT NULL, itemid TEXT NOT NULL, route_name TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('open','accepted','expired','uncertain','smtp_oversize')),
+            accepted_utc INTEGER, prepare_due_utc INTEGER NOT NULL DEFAULT 0,
+            CHECK ((state='accepted' AND accepted_utc IS NOT NULL AND accepted_utc>0)
+                OR (state<>'accepted' AND accepted_utc IS NULL)),
+            PRIMARY KEY(camera_uid,itemid,route_name),
+            FOREIGN KEY(camera_uid,itemid) REFERENCES events(camera_uid,itemid),
+            FOREIGN KEY(camera_uid,route_name) REFERENCES smtp_route_bindings(camera_uid,route_name))""",
     'events': """CREATE TABLE IF NOT EXISTS events (
-                camera_uid TEXT NOT NULL,
-                itemid TEXT NOT NULL,
-                et_utc INTEGER NOT NULL,
-                metadata_json TEXT NOT NULL,
-                state TEXT NOT NULL DEFAULT 'pending',
-                PRIMARY KEY (camera_uid, itemid)
-            )""",
-    'historical_deliveries': """CREATE TABLE IF NOT EXISTS historical_deliveries (
-            camera_uid TEXT NOT NULL, itemid TEXT NOT NULL, message_id TEXT NOT NULL,
-            et_utc INTEGER NOT NULL, started_utc INTEGER NOT NULL, accepted_utc INTEGER,
-            metadata_json TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL,
-            size INTEGER NOT NULL, route_json TEXT NOT NULL,
-            PRIMARY KEY(camera_uid,itemid,message_id))""",
+            camera_uid TEXT NOT NULL, itemid TEXT NOT NULL, et_utc INTEGER NOT NULL,
+            metadata_json TEXT NOT NULL, state TEXT NOT NULL, plan_json TEXT NOT NULL,
+            PRIMARY KEY(camera_uid,itemid))""",
     'health_incidents': """CREATE TABLE IF NOT EXISTS health_incidents (
             category TEXT NOT NULL, scope TEXT NOT NULL, first_failure INTEGER NOT NULL,
             last_failure INTEGER NOT NULL, failures INTEGER NOT NULL, code INTEGER,
             blocked INTEGER NOT NULL, recovered_at INTEGER, last_attempt INTEGER,
             last_notice INTEGER, PRIMARY KEY(category,scope))""",
+    'historical_deliveries': """CREATE TABLE IF NOT EXISTS historical_deliveries (
+            camera_uid TEXT NOT NULL, route_name TEXT NOT NULL, itemid TEXT NOT NULL, message_id TEXT NOT NULL,
+            et_utc INTEGER NOT NULL, started_utc INTEGER NOT NULL, accepted_utc INTEGER,
+            metadata_json TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL,
+            size INTEGER NOT NULL, route_json TEXT NOT NULL,
+            PRIMARY KEY(camera_uid,itemid,route_name,message_id))""",
     'media_cleanup': """CREATE TABLE IF NOT EXISTS media_cleanup (
                 camera_uid TEXT NOT NULL,itemid TEXT NOT NULL,removed_utc INTEGER NOT NULL,
                 size INTEGER NOT NULL,PRIMARY KEY(camera_uid,itemid))""",
@@ -87,14 +93,21 @@ DDL = {
             path TEXT PRIMARY KEY, camera_uid TEXT NOT NULL, itemid TEXT NOT NULL,
             sha256 TEXT NOT NULL, size INTEGER NOT NULL, reason TEXT NOT NULL, repaired_utc INTEGER NOT NULL)""",
     'smtp_pacing': """CREATE TABLE IF NOT EXISTS smtp_pacing (
-                id INTEGER PRIMARY KEY CHECK(id=1), last_attempt_ns INTEGER NOT NULL)""",
+            id INTEGER PRIMARY KEY CHECK(id=1), last_attempt_ns INTEGER NOT NULL,
+            camera_uid TEXT, route_name TEXT)""",
     'smtp_retries': """CREATE TABLE IF NOT EXISTS smtp_retries (
-            camera_uid TEXT PRIMARY KEY, failures INTEGER NOT NULL,
-            last_failure INTEGER NOT NULL, next_due INTEGER NOT NULL)""",
+            camera_uid TEXT NOT NULL, route_name TEXT NOT NULL, failures INTEGER NOT NULL,
+            last_failure INTEGER NOT NULL, next_due INTEGER NOT NULL,
+            PRIMARY KEY(camera_uid,route_name))""",
+    'smtp_route_bindings': """CREATE TABLE IF NOT EXISTS smtp_route_bindings (
+            camera_uid TEXT NOT NULL, route_name TEXT NOT NULL, recipient_key TEXT NOT NULL,
+            PRIMARY KEY(camera_uid,route_name))""",
     'smtp_size_limits': """CREATE TABLE IF NOT EXISTS smtp_size_limits (
-            camera_uid TEXT PRIMARY KEY, route_key TEXT NOT NULL,
-            size_limit INTEGER NOT NULL, observed_utc INTEGER NOT NULL)""",
+            camera_uid TEXT NOT NULL, route_name TEXT NOT NULL, route_key TEXT NOT NULL,
+            size_limit INTEGER NOT NULL, observed_utc INTEGER NOT NULL,
+            PRIMARY KEY(camera_uid,route_name))""",
 }
+REQUIRED = frozenset(DDL)
 
 
 def schema_rows(db):
@@ -111,18 +124,13 @@ def expected_rows(tables):
 
 
 def check_schema(db):
-    """Read-only check of exact SQLite catalog, including autoindexes.
-
-    All six startup tables are required. Lazily created tables are optional,
-    but must have exactly the reviewed schema when present.
-    This deliberately rejects even benign unreviewed schema differences.
-    """
-    if (db.execute('PRAGMA user_version').fetchone() != (0,)
+    """Check all tables and autoindexes without executing untrusted SQL."""
+    if (db.execute('PRAGMA user_version').fetchone() != (SCHEMA_VERSION,)
             or db.execute('PRAGMA application_id').fetchone() != (0,)):
         raise BackupError('Unexpected SQLite schema version or application ID')
     rows = schema_rows(db)
     tables = {name for kind, name, _, _ in rows if kind == 'table'}
-    if not REQUIRED <= tables or not tables <= DDL.keys():
+    if tables != REQUIRED:
         raise BackupError('Unexpected or missing queue tables')
     if rows != expected_rows(tables):
         raise BackupError('Queue schema differs from reviewed contract')

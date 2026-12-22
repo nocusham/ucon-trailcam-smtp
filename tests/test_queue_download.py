@@ -5,6 +5,7 @@ import stat
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import initialize, seed_many
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -29,8 +30,8 @@ class StorageTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.db = self.root / 'events.sqlite3'
         with closing(sqlite3.connect(self.db)) as db, db:
-            db.execute('CREATE TABLE events(camera_uid TEXT,itemid TEXT,et_utc INTEGER,state TEXT,metadata_json TEXT)')
-            db.executemany('INSERT INTO events VALUES (?,?,?,?,?)', [
+            initialize(db)
+            seed_many(db, [
                 ('own', 'a', 100, 'pending', json.dumps({'type': 1})),
                 ('own', 'b', 200, 'pending', json.dumps({'type': 1})),
                 ('own', 'c', 300, 'pending', json.dumps({'type': 2})),
@@ -112,6 +113,6 @@ class StorageTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db:
             attempt, = db.execute('SELECT path FROM download_attempts').fetchone()
             self.assertTrue((Path(attempt) / 'original.jpg').is_file())
-            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='downloads'").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM downloads").fetchone())
         self.assertEqual(self.store(), self.expected)
         self.assertEqual(self.states(), ['downloaded', 'pending', 'pending'])

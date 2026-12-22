@@ -1,13 +1,12 @@
 """Offline terminal metadata and delivery receipt retention."""
 import hashlib
 import json
-import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import seed, ingest as ingest_events
 from pathlib import Path
-from contextlib import closing
 
-from ucon_trailcam_smtp.event_queue import ingest_events, open_queue
+from ucon_trailcam_smtp.event_queue import open_queue
 from ucon_trailcam_smtp.media_retention import cleanup, prune_metadata, parse_retention
 
 
@@ -24,21 +23,11 @@ class MetadataRetentionTests(unittest.TestCase):
         self.db = open_queue(self.path)
         self.addCleanup(self.db.close)
         self.now = 200 * DAY
-        with self.db:
-            self.db.executescript("""
-                CREATE TABLE downloads(camera_uid,itemid,path,sha256,size);
-                CREATE TABLE deliveries(camera_uid,itemid,accepted_utc);
-                CREATE TABLE delivery_routes(camera_uid,itemid,route_json);
-                CREATE TABLE download_retries(camera_uid,itemid,failures);
-            """)
 
     def add(self, ident, state, capture, accepted=None, *, original=False):
         raw = json.dumps({'itemid':ident,'et_utc':capture,'type':1,'battery':87,'ai_result':'fixture'})
         with self.db:
-            self.db.execute('INSERT INTO events VALUES (?,?,?,?,?)', ('cam',ident,capture,raw,state))
-            if state in ('sent','uncertain'):
-                self.db.execute('INSERT INTO deliveries VALUES (?,?,?)', ('cam',ident,accepted))
-                self.db.execute('INSERT INTO delivery_routes VALUES (?,?,?)', ('cam',ident,'{}'))
+            seed(self.db, 'cam', ident, capture, state, raw, accepted=accepted)
             if original:
                 key = hashlib.sha256(json.dumps(['cam',ident]).encode()).hexdigest()
                 folder = self.root / key / 'attempt-fixture'
@@ -46,8 +35,8 @@ class MetadataRetentionTests(unittest.TestCase):
                 folder.mkdir(mode=0o700)
                 path = folder / 'original.jpg'
                 path.write_bytes(b'original')
-                self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?)',
-                                ('cam',ident,str(path),hashlib.sha256(b'original').hexdigest(),8))
+                self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,1,1)',
+                                ('cam',ident,self.db.execute('SELECT count(*) FROM downloads').fetchone()[0],str(path),hashlib.sha256(b'original').hexdigest(),8))
                 return path
 
     def policy(self, **options):
@@ -92,6 +81,9 @@ class MetadataRetentionTests(unittest.TestCase):
         self.add('a','sent',stamp,self.now-31*DAY,original=True)
         policy = self.policy(metadata_days=7,delivery_receipt_days=30)
         self.clean(policy)
+        before = self.db.serialize()
+        self.assertEqual(self.prune(policy, apply=False), (1, 1, 0))
+        self.assertEqual(self.db.serialize(), before)
         self.assertEqual(self.prune(policy),(1,1,0))
         self.assertEqual(self.event('a')[0],'sent_history')
         for table in ('deliveries','delivery_routes','downloads','media_cleanup'):

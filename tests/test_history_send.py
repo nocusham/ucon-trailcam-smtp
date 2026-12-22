@@ -4,10 +4,11 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import seed, initialize
 from pathlib import Path
 from unittest.mock import Mock
 from PIL import Image
-from ucon_trailcam_smtp.camera_smtp import Camera
+from ucon_trailcam_smtp.camera_smtp import Destination
 from ucon_trailcam_smtp.camera_telemetry import record_history
 from ucon_trailcam_smtp.history_send import send_export,preflight,eligible
 from ucon_trailcam_smtp.history_receipts import camera_uncertain
@@ -23,12 +24,9 @@ class HistorySendTests(unittest.TestCase):
         self.root=Path(tmp.name)
         self.db=sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
-        self.db.executescript("""
-            CREATE TABLE events(camera_uid,itemid,et_utc,metadata_json,state);
-            CREATE TABLE deliveries(camera_uid,itemid,message_id,started_utc,accepted_utc);
-        """)
-        self.profile=Camera('fixture','a',True,'smtp.example.invalid',587,'starttls',
-                            's@example.invalid','r@example.invalid','user','PASS','single',3)
+        initialize(self.db)
+        self.profile=Destination('fixture','a',True,'smtp.example.invalid',587,'starttls',
+                            's@example.invalid','r@example.invalid','user','PASS','single',3,'primary')
         self.now=1000
         self.pacer=Pacer(self.db,30,clock=lambda:self.now*NANOSECONDS)
         self.send=Mock()
@@ -46,7 +44,7 @@ class HistorySendTests(unittest.TestCase):
         meta=dict(itemid=ident,et_utc=stamp,type=1)
         if state!='unknown_history':
             with self.db:
-                self.db.execute('INSERT INTO events VALUES (?,?,?,?,?)',('a',ident,stamp,json.dumps(meta),state))
+                seed(self.db, 'a', ident, stamp, state, json.dumps(meta))
         rec=dict(camera_uid='a',itemid=ident,et_utc=stamp,prior_state=state,metadata=meta,
                  sd_time=stamp,file=path.relative_to(self.root).as_posix(),
                  sha256=hashlib.sha256(data).hexdigest(),size=len(data),width=12,height=8)
@@ -100,7 +98,7 @@ class HistorySendTests(unittest.TestCase):
         self.assertEqual(self.run_send(),1)
         self.assertFalse(camera_uncertain(self.db,'a'))
         self.assertEqual(self.db.execute('SELECT count(*) FROM historical_deliveries').fetchone(),(0,))
-        self.assertFalse(retry_due(self.db,'a',self.now))
+        self.assertFalse(retry_due(self.db,'a','primary',self.now))
         self.assertFalse(self.pacer.due())
 
     def test_uncertain_blocks_later_mail_and_preflight(self):

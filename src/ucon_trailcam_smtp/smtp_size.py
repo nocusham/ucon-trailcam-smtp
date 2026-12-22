@@ -2,8 +2,6 @@
 import json
 import time
 
-from ucon_trailcam_smtp.smtp_retry import table_exists
-
 
 DEFAULT_MAX_MESSAGE_BYTES = 10 * 1024 * 1024
 SIZE_LIMIT_TTL = 24 * 60 * 60
@@ -18,11 +16,11 @@ def _route_key(route):
 
 
 def effective_limit(db, uid, route, configured):
-    if route is None or not table_exists(db, 'smtp_size_limits'):
+    if route is None:
         return configured
     now = int(time.time())
-    saved = db.execute('SELECT size_limit FROM smtp_size_limits WHERE camera_uid=? AND route_key=? '
-                       'AND observed_utc BETWEEN ? AND ?', (uid, _route_key(route), now - SIZE_LIMIT_TTL, now)).fetchone()
+    saved = db.execute('SELECT size_limit FROM smtp_size_limits WHERE camera_uid=? AND route_name=? AND route_key=? '
+                       'AND observed_utc BETWEEN ? AND ?', (uid, route['route_name'], _route_key(route), now - SIZE_LIMIT_TTL, now)).fetchone()
     return min(configured, saved[0]) if saved else configured
 
 
@@ -30,8 +28,7 @@ def remember_limit(db, uid, route, limit):
     if route is None:
         return
     with db:
-        db.execute('''CREATE TABLE IF NOT EXISTS smtp_size_limits (
-            camera_uid TEXT PRIMARY KEY, route_key TEXT NOT NULL,
-            size_limit INTEGER NOT NULL, observed_utc INTEGER NOT NULL)''')
-        db.execute('INSERT OR REPLACE INTO smtp_size_limits VALUES (?,?,?,?)',
-                   (uid, _route_key(route), limit, int(time.time())))
+        db.execute('''INSERT INTO smtp_size_limits VALUES (?,?,?,?,?)
+            ON CONFLICT(camera_uid,route_name) DO UPDATE SET route_key=excluded.route_key,
+            size_limit=excluded.size_limit, observed_utc=excluded.observed_utc''',
+                   (uid, route['route_name'], _route_key(route), limit, int(time.time())))

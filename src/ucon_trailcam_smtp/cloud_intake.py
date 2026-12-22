@@ -9,6 +9,7 @@ import tomllib
 from contextlib import closing, ExitStack
 from pathlib import Path
 
+from ucon_trailcam_smtp.queue_schema import DDL
 from ucon_trailcam_smtp.event_metadata import valid_event_timestamp
 from ucon_trailcam_smtp.health_alerts import init_health, observe
 from ucon_trailcam_smtp.safe_diagnostics import cloud_fields, error_fields
@@ -24,17 +25,17 @@ OVERLAP = 15 * 60
 
 
 def init_intake(db, uids, now):
+    if db.execute('SELECT 1 FROM diagnostic_events LIMIT 1').fetchone():
+        raise ValueError('Diagnostic queue cannot be used for managed intake')
     init_health(db)
     with db:
         db.execute('BEGIN IMMEDIATE')
-        db.execute('''CREATE TABLE IF NOT EXISTS cloud_runtime (
-            id INTEGER PRIMARY KEY CHECK(id=1), failures INTEGER NOT NULL, next_due INTEGER NOT NULL)''')
+        db.execute(DDL['cloud_runtime'])
         if db.execute('SELECT 1 FROM cloud_runtime').fetchone() is None:
             if db.execute('SELECT 1 FROM events LIMIT 1').fetchone():
                 raise ValueError('Use a new intake database, not a historical test queue')
             db.execute('INSERT INTO cloud_runtime VALUES (1,0,0)')
-        db.execute('''CREATE TABLE IF NOT EXISTS cloud_cursors (
-            camera_uid TEXT PRIMARY KEY, start_utc INTEGER NOT NULL, last_end INTEGER NOT NULL)''')
+        db.execute(DDL['cloud_cursors'])
         db.executemany('INSERT OR IGNORE INTO cloud_cursors VALUES (?,?,?)',
                        [(uid, now, now) for uid in uids])
 
@@ -219,7 +220,8 @@ async def run(args):
     from ucon_trailcam_smtp.event_queue import open_queue, ingest_events
     from ucon_trailcam_smtp.queue_download import batch_lock
     from ucon_trailcam_smtp.ucon_auth import read_credentials
-    profiles = [p for p in load_profiles(args.config) if p.enabled]
+    configured = load_profiles(args.config)
+    profiles = [p for p in configured if p.enabled]
     if not profiles:
         raise ValueError('No enabled cameras')
     record_evidence = getattr(args, 'evidence', False)
@@ -230,6 +232,9 @@ async def run(args):
     with batch_lock(args.queue_db, create=True), ExitStack() as stack:
         require_startable(args.config, args.queue_db)
         db = stack.enter_context(closing(open_queue(args.queue_db)))
+        from ucon_trailcam_smtp.route_state import check_bindings
+        check_bindings(db, configured)
+        routes = {p.uid: p.selected() for p in profiles}
         init_intake(db, [p.uid for p in profiles], int(time.time()))
         init_telemetry(db)
         if args.resume_login:
@@ -268,8 +273,8 @@ async def run(args):
 
             def store(uid, items):
                 if evidence is None:
-                    return ingest_events(args.queue_db, uid, items)
-                counts = ingest_events(args.queue_db, uid, items, observed_ids=observed_ids)
+                    return ingest_events(args.queue_db, uid, items, routes=routes[uid])
+                counts = ingest_events(args.queue_db, uid, items, routes=routes[uid], observed_ids=observed_ids)
                 new, known, rejected, pending = counts
                 evidence['counts'] = dict(new=new, known=known, rejected=rejected, pending=pending)
                 return counts

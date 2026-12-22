@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from ucon_trailcam_smtp import queue_schema, route_state
 from ucon_trailcam_smtp.event_metadata import event_metadata, valid_event_timestamp
 
 
@@ -18,33 +19,43 @@ def open_queue(path):
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
-        pass
+        fresh = False
     else:
         os.close(fd)
+        fresh = True
     db = sqlite3.connect(path, timeout=10)
     try:
-        with db:
-            db.execute('''CREATE TABLE IF NOT EXISTS events (
-                camera_uid TEXT NOT NULL,
-                itemid TEXT NOT NULL,
-                et_utc INTEGER NOT NULL,
-                metadata_json TEXT NOT NULL,
-                state TEXT NOT NULL DEFAULT 'pending',
-                PRIMARY KEY (camera_uid, itemid)
-            )''')
+        if fresh:
+            queue_schema.initialize(db)
+        else:
+            queue_schema.validate(db)
         return db
     except Exception:
         db.close()
         raise
 
 
-def ingest_events(path, uid, items, *, observed_ids=None):
+def ingest_events(path, uid, items, *, routes, observed_ids=None):
+    if not routes or any(route.uid != uid or not route.enabled for route in routes):
+        raise QueueError('Explicit active camera routes required')
+    return _ingest(path, uid, items, observed_ids, [(r.route_name, r.recipient) for r in routes])
+
+
+def _ingest(path, uid, items, observed_ids, targets):
     """Store matching events and optionally collect committed observations."""
     added = known = rejected = 0
     observed = [] if observed_ids is not None else None
     with closing(open_queue(path)) as db, db:
         # Serialize writers before checking identity.
         db.execute('BEGIN IMMEDIATE')
+        table = 'events' if targets else 'diagnostic_events'
+        other = 'diagnostic_events' if targets else 'events'
+        if db.execute(f'SELECT 1 FROM {other} LIMIT 1').fetchone():
+            raise QueueError('Use a detached diagnostic queue')
+        if not targets and db.execute('SELECT 1 FROM cloud_runtime').fetchone():
+            raise QueueError('Use a detached diagnostic queue')
+        for name, address in targets or ():
+            route_state.bind(db, uid, name, address)
         for item in items:
             if not isinstance(item, dict) or item.get('uid', item.get('device_uid')) != uid:
                 rejected += 1
@@ -62,15 +73,17 @@ def ingest_events(path, uid, items, *, observed_ids=None):
             if len(metadata.encode('utf-8')) > 1_048_576:
                 rejected += 1
                 continue
-            previous = db.execute('SELECT et_utc FROM events WHERE camera_uid=? AND itemid=?',
+            previous = db.execute(f'SELECT et_utc FROM {table} WHERE camera_uid=? AND itemid=?',
                                   (uid, ident)).fetchone()
             if previous is not None:
                 if previous[0] != stamp:
                     raise QueueError('Event ID reused with a different timestamp; batch rolled back')
                 known += 1
             else:
-                db.execute('INSERT INTO events (camera_uid,itemid,et_utc,metadata_json) VALUES (?,?,?,?)',
-                           (uid, ident, stamp, metadata))
+                if targets:
+                    route_state.create_event(db, uid, ident, stamp, metadata, targets)
+                else:
+                    db.execute('INSERT INTO diagnostic_events VALUES (?,?,?,?)', (uid, ident, stamp, metadata))
                 added += 1
             if observed is not None:
                 observed.append(ident)
@@ -82,11 +95,11 @@ def ingest_events(path, uid, items, *, observed_ids=None):
 
 
 def ingest_diagnostic_events(path, uid, items):
-    """Cooperate with runtime and maintenance even on a legacy test path."""
+    """Record observations in an isolated queue without automatic deliveries."""
     from ucon_trailcam_smtp.maintenance_guard import require_startable
     from ucon_trailcam_smtp.queue_download import batch_lock
 
     require_startable(None, path)
     with batch_lock(path, create=True):
         require_startable(None, path)
-        return ingest_events(path, uid, items)
+        return _ingest(path, uid, items, None, None)

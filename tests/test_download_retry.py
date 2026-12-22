@@ -2,6 +2,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import initialize, seed_many
 from pathlib import Path
 
 from ucon_trailcam_smtp.download_retry import (RetryPolicy, due_ids, init_retry, parse_retry, record_failure,
@@ -17,8 +18,8 @@ class DownloadRetryTests(unittest.TestCase):
         self.db = sqlite3.connect(self.path)
         self.addCleanup(lambda: self.db.close())
         with self.db:
-            self.db.execute('CREATE TABLE events(camera_uid TEXT,itemid TEXT,et_utc INTEGER,state TEXT,metadata_json TEXT,PRIMARY KEY(camera_uid,itemid))')
-            self.db.executemany('INSERT INTO events VALUES (?,?,?,?,?)', [
+            initialize(self.db)
+            seed_many(self.db, [
                 ('a', 'old', 100, 'pending', json.dumps({'type': 1})),
                 ('a', 'new', 200, 'pending', json.dumps({'type': 1})),
                 ('a', 'video', 300, 'pending', json.dumps({'type': 2})),
@@ -90,9 +91,11 @@ class DownloadRetryTests(unittest.TestCase):
         with self.db:
             self.db.execute("UPDATE health_incidents SET last_notice=86900")
             self.db.execute("UPDATE events SET state='downloaded' WHERE camera_uid='a' AND itemid='new'")
+            self.db.execute("INSERT INTO downloads VALUES ('a','new',0,'x','x',1,1,1)")
         self.assertEqual(self.notices(86901), [])
         with self.db:
             self.db.execute("UPDATE events SET state='downloaded' WHERE camera_uid='a' AND itemid='old'")
+            self.db.execute("INSERT INTO downloads VALUES ('a','old',1,'x','x',1,1,1)")
         notice, = self.notices(86902)
         self.assertEqual(notice.recovered_at, 86902)
         self.assertEqual(self.due(86902), [])

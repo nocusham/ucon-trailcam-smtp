@@ -4,6 +4,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import initialize, seed
 from pathlib import Path
 from ucon_trailcam_smtp.media_retention import Retention, parse_retention, cleanup, reconcile_originals
 
@@ -16,9 +17,7 @@ class RetentionTests(unittest.TestCase):
         self.root.mkdir(mode=0o700)
         self.db = sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
-        self.db.executescript('''CREATE TABLE events(camera_uid,itemid,state,et_utc);
-            CREATE TABLE downloads(camera_uid,itemid,path,sha256,size);
-            CREATE TABLE deliveries(camera_uid,itemid,accepted_utc);''')
+        initialize(self.db)
         self.now = 40*86400
         self.policy = Retention(True, 30)
 
@@ -30,9 +29,14 @@ class RetentionTests(unittest.TestCase):
         payload = b'original test bytes'
         path.write_bytes(payload)
         with self.db:
-            self.db.execute('INSERT INTO events VALUES (?,?,?,?)', (uid, ident, state, stamp))
-            self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?)', (uid, ident, str(path), hashlib.sha256(payload).hexdigest(), len(payload)))
-            self.db.execute('INSERT INTO deliveries VALUES (?,?,?)', (uid, ident, accepted))
+            seed(self.db, uid, ident, stamp, state, accepted=accepted)
+            self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,1,1)',
+                            (uid, ident, self.db.execute('SELECT count(*) FROM downloads').fetchone()[0],
+                             str(path), hashlib.sha256(payload).hexdigest(), len(payload)))
+            if state not in ('sent', 'uncertain'):
+                # Deliberately contradictory automatic receipt until a test removes it.
+                self.db.execute("INSERT INTO deliveries VALUES (?,'primary',?,?,1,?)",
+                                (uid, ident, ident, accepted))
         return path
 
     def run_cleanup(self, apply=False):
@@ -148,8 +152,8 @@ class RetentionTests(unittest.TestCase):
         conflict = self.add('conflict', 'downloaded', stamp=100)
         with self.db:
             self.db.execute("DELETE FROM deliveries WHERE itemid IN ('old','boundary')")
-            self.db.execute("INSERT INTO events VALUES ('a','pending-old','pending',100)")
-            self.db.execute("INSERT INTO events VALUES ('a','pending-new','pending',?)", (cutoff,))
+            seed(self.db, "a", "pending-old", 100)
+            seed(self.db, "a", "pending-new", cutoff)
         size = expired.stat().st_size
         self.assertEqual(self.run_cleanup(), (1,size,0))
         self.assertTrue(expired.exists())
@@ -185,10 +189,9 @@ class RetentionTests(unittest.TestCase):
         from ucon_trailcam_smtp.health_alerts import observe
         self.now = 100 * 86400
         # Retry helper requires actual event metadata.
-        self.db.execute("ALTER TABLE events ADD COLUMN metadata_json TEXT DEFAULT '{\"type\":1}'")
         init_retry(self.db)
         with self.db:
-            self.db.execute("INSERT INTO events(camera_uid,itemid,state,et_utc) VALUES ('a','old','pending',100)")
+            seed(self.db, "a", "old", 100)
         reserve(self.db, 'a', ['old'], 200, RetryPolicy())
         record_failure(self.db, 'a', 'old', 201, 'missing', RetryPolicy())
         observe(self.db, 'camera', 'a', healthy=False, now=201)
@@ -203,7 +206,7 @@ class RetentionTests(unittest.TestCase):
         path = self.add('old')
         self.assertEqual(self.run_cleanup(), (1, path.stat().st_size, 0))
         self.assertTrue(path.exists())
-        self.assertIsNone(self.db.execute("SELECT name FROM sqlite_master WHERE name='media_cleanup'").fetchone())
+        self.assertIsNone(self.db.execute("SELECT 1 FROM media_cleanup").fetchone())
 
     def test_only_old_accepted_sent_and_receipts_retained(self):
         old = self.add('old')

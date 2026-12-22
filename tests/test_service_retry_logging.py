@@ -5,6 +5,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import initialize, seed_many
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,14 +27,15 @@ class ServiceRetryLoggingTests(unittest.TestCase):
         self.uid = 'PRIVATE-UID'
         self.ids = ['PRIVATE-ITEM-1', 'PRIVATE-ITEM-2']
         with self.db:
-            self.db.execute('CREATE TABLE events(camera_uid TEXT,itemid TEXT,et_utc INTEGER,state TEXT,metadata_json TEXT,PRIMARY KEY(camera_uid,itemid))')
-            self.db.executemany('INSERT INTO events VALUES (?,?,?,?,?)', [
+            initialize(self.db)
+            seed_many(self.db, [
                 (self.uid, ident, self.now-60+i, 'pending', json.dumps({'type':1}))
                 for i,ident in enumerate(self.ids)])
         init_retry(self.db)
         self.args = SimpleNamespace(batch_limit=None, queue_db=root/'unused.sqlite3',
                                     output_dir=root/'unused-media')
-        self.profile = SimpleNamespace(uid=self.uid,name='fixture',download_batch_limit=3,reader='native')
+        self.profile = SimpleNamespace(selected=lambda: [SimpleNamespace(route_name='primary')],
+                                       uid=self.uid,name='fixture',download_batch_limit=3,reader='native')
         self.devices = [{'device_uid':self.uid,'device_pwd':'PRIVATE-PASSWORD'}]
         self.policy = RetryPolicy()
         self.settings = AlertSettings(enabled=True)

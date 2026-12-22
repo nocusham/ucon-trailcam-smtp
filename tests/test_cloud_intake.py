@@ -1,6 +1,8 @@
 import sqlite3
 import tempfile
 import unittest
+from tests.route_fixtures import initialize, ingest, seed
+from ucon_trailcam_smtp.event_queue import open_queue
 from pathlib import Path
 
 from ucon_trailcam_smtp.cloud_intake import Intake, init_intake, login_blocked, resume_login, window
@@ -19,10 +21,8 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / 'intake.db'
-        self.db = sqlite3.connect(self.path)
+        self.db = open_queue(self.path)
         self.addCleanup(lambda: self.db.close())
-        with self.db:
-            self.db.execute('CREATE TABLE events(camera_uid TEXT,itemid TEXT,PRIMARY KEY(camera_uid,itemid))')
         init_intake(self.db, ['a'], 1000)
         self.logins = 0
         self.calls = []
@@ -45,11 +45,7 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
             return {'items': self.items}
 
         def store(uid, items):
-            added = 0
-            with self.db:
-                for item in items:
-                    added += self.db.execute('INSERT OR IGNORE INTO events VALUES (?,?)', (uid, item['itemid'])).rowcount
-            return added, len(items)-added, 0, self.db.execute('SELECT count(*) FROM events').fetchone()[0]
+            return ingest(self.path, uid, items)
 
         return Intake(self.db, ['a'], discover=discover, query=query, store=store, api_error=ApiError, emit=lambda _: None)
 
@@ -227,8 +223,8 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)
         with db:
-            db.execute('CREATE TABLE events(itemid TEXT)')
-            db.execute("INSERT INTO events VALUES ('history')")
+            initialize(db)
+            seed(db, 'a', 'history', 123)
         with self.assertRaisesRegex(ValueError, 'historical'):
             init_intake(db, ['a'], 1000)
 

@@ -7,7 +7,6 @@ from dataclasses import asdict
 from ipaddress import IPv4Address
 from unittest.mock import patch
 
-from kcp.extension import KCP
 
 from ucon_trailcam_smtp.camera import CameraError, Device, ReadSession, Reason, Stage
 from ucon_trailcam_smtp.camera import _p4p as wire
@@ -93,6 +92,7 @@ class MemoryRelay:
                 body = bytes(4) + b'peer' + conv + bytes(8)
                 self.queue.append(wire.encode(0x00421406, body, tag=b'TG', route=b'RT'))
         elif kind == 0x00241405 and self.server is None:
+            from kcp.extension import KCP
             self.server = KCP(int.from_bytes(plain[24:28], 'little', signed=True),
                               no_congestion_control=True)
             self.server.include_outbound_handler(

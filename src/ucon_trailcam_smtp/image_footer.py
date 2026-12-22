@@ -209,7 +209,8 @@ class FooterBatch:
 
     def route(self, route, rows):
         if self.timezone is None:
-            return route
+            return {**route, 'attachments': [
+                dict(itemid=r[1], sha256=r[6], size=r[7], width=r[8], height=r[9]) for r in rows]}
         # Resolution requires the same route snapshot for every row of a group.
         return {**route, 'image_footer': {
             'timezone': self.timezone, 'attachments': [self.receipts[row[1]] for row in rows],

@@ -48,7 +48,8 @@ CONFIG = f'''timezone = "Asia/Tokyo"
 [[cameras]]
 name = "fixture"
 uid = "{UID}"
-[cameras.smtp]
+[[cameras.smtp_routes]]
+name = "primary"
 host = "example.invalid"
 from = "a@example.invalid"
 to = "b@example.invalid"
@@ -71,7 +72,7 @@ class SelectionTests(unittest.TestCase):
                 with self.subTest(legacy=legacy), self.assertRaisesRegex(ValueError, 'camera_timezone'):
                     load_profiles(path)
                 self.assertEqual(len(load_profiles(path, offline=True)), 2)
-                path.write_text(old.replace('[cameras.smtp]', 'enabled=false\n[cameras.smtp]') + active)
+                path.write_text(old.replace('[[cameras.smtp_routes]]', 'enabled=false\n[[cameras.smtp_routes]]') + active)
                 a, b = load_profiles(path)
                 self.assertFalse(a.enabled)
                 self.assertEqual((b.reader, b.camera_timezone, b.timezone), ('native', 'UTC', 'Asia/Tokyo'))
@@ -268,7 +269,7 @@ class ServiceTests(unittest.TestCase):
         self.now += 60
         self.invoke('--send', '--allow-unknown-history', history=True, expect=1)
         self.invoke('--send', expect=1)
-        self.assertEqual(set(self.states().values()), {'pending'})
+        self.assertEqual(set(self.states().values()), {'uncertain'})
         with batch_lock(self.queue), closing(open_queue(self.queue)) as db:
             group, = history_receipts.list_uncertain(db, UID)
             self.assertEqual(history_receipts.resolve_uncertain(db, group, 'accepted', self.now), 2)
@@ -285,14 +286,14 @@ class ServiceTests(unittest.TestCase):
         receipt, = self.sql('SELECT path,sha256,size,width,height FROM downloads')
         for target, category in (('ImageFont.load_default', 'footer_render'),
                                  ('validate_original', 'footer_validation')):
-            self.now += 60
+            self.now += 300
             with patch(PKG + 'image_footer.' + target, side_effect=ValueError('private-error')):
                 self.assertIn('category=' + category, self.invoke('--send', expect=1))
             self.assertFalse(self.sent)
             self.assertEqual(self.states(), {'first': 'downloaded'})
-            self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name IN "
-                                      "('deliveries','smtp_retries','smtp_pacing')"), [])
-        self.now += 60
+            for table in ('deliveries', 'smtp_retries', 'smtp_pacing'):
+                self.assertEqual(self.sql(f'SELECT 1 FROM {table}'), [])
+        self.now += 300
         self.result = SafeSMTPFailure('private-error')
         self.invoke('--send', expect=1)
         self.assertEqual(self.states(), {'first': 'downloaded'})
@@ -351,7 +352,7 @@ class ServiceTests(unittest.TestCase):
         self.peer()
         self.invoke()
         self.config.write_text(self.config.read_text().replace(
-            '[cameras.smtp]', '[cameras.smtp]\nmax_message_bytes=8192')
+            '[[cameras.smtp_routes]]', '[[cameras.smtp_routes]]\nmax_message_bytes=8192')
             + '[cameras.image_footer]\nenabled=true\n')
         self.assertIn('Historical SMTP size hold', self.invoke('--send', history=True, expect=1))
         self.assertFalse(self.sent)
@@ -368,7 +369,7 @@ class ServiceTests(unittest.TestCase):
             self.assertIn('category=footer_validation', self.invoke('--send', history=True, expect=1))
         self.assertFalse(self.sent)
         self.assertEqual(self.states(), {'first': 'downloaded'})
-        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='historical_deliveries'"), [])
+        self.assertEqual(self.sql("SELECT 1 FROM historical_deliveries"), [])
         manifest, = self.exports.glob('*/manifest.jsonl')
         self.assertEqual((manifest.parent / json.loads(manifest.read_text())['file']).read_bytes(), HD)
         self.lookup.assert_awaited_once()
@@ -400,9 +401,10 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.states(), {})
 
     def test_neighbor_outside_batch_including_same_second_and_other_state(self):
-        ingest_events(self.queue, UID, [item('other', STAMP)])
+        ingest_events(self.queue, UID, [item('other', STAMP)], routes=load_profiles(self.config)[0].selected())
         with closing(open_queue(self.queue)) as db, db:
             db.execute("UPDATE events SET state='expired'")
+            db.execute("UPDATE event_routes SET state='expired'")
         peer = self.peer()
         self.invoke(expect=1)
         self.assertNotIn(260, peer.operations)
@@ -535,8 +537,9 @@ class ServiceTests(unittest.TestCase):
         rec = {'camera_uid': UID, 'itemid': 'prior', 'et_utc': STAMP - 2, 'metadata': prior,
                    'path': 'private.jpg', 'sha256': 'a' * 64, 'size': 1}
         with batch_lock(self.queue), closing(open_queue(self.queue)) as db:
-            history_receipts.reserve(db, UID, [rec], 'prior-message', self.now, {}, allow_unknown=True)
-            history_receipts.finish(db, UID, 'prior-message', self.now, 1)
+            history_receipts.reserve(db, UID, [rec], 'prior-message', self.now,
+                                     load_profiles(self.config)[0].routes[0].route(), allow_unknown=True)
+            history_receipts.finish(db, UID, 'prior-message', self.now, 1, name='primary')
         self.items = [item('first', STAMP + 2)]
         peer = self.peer()
         self.invoke(expect=1)
@@ -611,7 +614,7 @@ class ServiceTests(unittest.TestCase):
         self.assertIn('ambiguous', self.invoke('--send'))
         self.assertEqual(self.states(), {'first': 'downloaded', 'late': 'pending'})
         self.assertFalse(self.sent)
-        self.assertFalse(self.sql("SELECT name FROM sqlite_master WHERE name='deliveries'"))
+        self.assertFalse(self.sql("SELECT 1 FROM deliveries"))
 
     def test_first_poll_after_download_must_succeed_before_smtp(self):
         self.peer()

@@ -36,9 +36,12 @@ from deploy.config_compatibility import check_config
 from deploy.schema_compatibility import check_schema
 from deploy.state_backup import read_db
 saved = Path(sys.argv[2])
-check_config(saved/'config/config.toml', saved/'config/.env')
 with closing(read_db(saved/'state/events.sqlite3')) as db:
     check_schema(db)
+    check_config(saved/'config/config.toml', saved/'config/.env')
+    from ucon_trailcam_smtp.camera_smtp import load_profiles
+    from ucon_trailcam_smtp.route_state import check_bindings
+    check_bindings(db, load_profiles(saved/'config/config.toml'))
 print('Candidate configuration and reviewed SQLite schema OK.')
 """
 

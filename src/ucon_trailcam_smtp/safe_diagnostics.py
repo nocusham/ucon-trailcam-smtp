@@ -32,6 +32,13 @@ class FooterValidationError(FooterRenderError):
     """The encoded copy or its MIME attachment failed verification."""
 
 
+class RecipientChanged(ValueError):
+    guidance = 'Changed SMTP recipient requires a new route name'
+
+    def __init__(self):
+        super().__init__(self.guidance)
+
+
 class DownloadMigrationError(ValueError):
     """Fixed operator guidance, safe to display without private configuration values."""
 
@@ -75,6 +82,8 @@ def error_kind(exc):
 
 
 def error_fields(exc):
+    if isinstance(exc, RecipientChanged):
+        return RecipientChanged.guidance
     if isinstance(exc, DownloadMigrationError):
         return DownloadMigrationError.guidance
     result = f'category={error_kind(exc)}'

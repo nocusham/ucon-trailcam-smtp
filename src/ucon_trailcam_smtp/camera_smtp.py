@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ucon_trailcam_smtp import queue_schema, route_state
 from ucon_trailcam_smtp.history_receipts import camera_uncertain
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE
@@ -20,7 +21,7 @@ from ucon_trailcam_smtp.queue_smtp import (
     validate_destination,
 )
 from ucon_trailcam_smtp.safe_diagnostics import DownloadMigrationError, error_fields
-from ucon_trailcam_smtp.service_download import DEFAULT_BATCH_LIMIT, parse_batch_limit
+from ucon_trailcam_smtp.service_download import parse_batch_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, parse_interval, validate_interval
 from ucon_trailcam_smtp.smtp_retry import retry_due
 from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES
@@ -37,8 +38,8 @@ class ImageFooter:
 
 
 @dataclass(frozen=True)
-class Camera:
-    name: str
+class Destination:
+    name: str  # Camera alias for subjects and footer text.
     uid: str
     enabled: bool
     host: str
@@ -50,13 +51,10 @@ class Camera:
     password_env: str
     mode: str
     limit: int
+    route_name: str
     password: str = field(default="", repr=False)
-    inactivity_warning: bool = False
-    inactivity_days: int = 7
-    download_batch_limit: int = DEFAULT_BATCH_LIMIT
     max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES
     timezone: str = DEFAULT_TIMEZONE
-    reader: str | None = None
     camera_timezone: str | None = None
     image_footer: ImageFooter = ImageFooter()
 
@@ -68,7 +66,29 @@ class Camera:
 
     def route(self):
         return {key: getattr(self, key) for key in
-                ('name', 'host', 'port', 'security', 'sender', 'recipient', 'mode')}
+                ('name', 'route_name', 'host', 'port', 'security', 'sender', 'recipient', 'mode')}
+
+
+@dataclass(frozen=True)
+class Camera:
+    name: str
+    uid: str
+    enabled: bool
+    routes: tuple[Destination, ...]
+    inactivity_warning: bool
+    inactivity_days: int
+    download_batch_limit: int
+    timezone: str
+    reader: str | None
+    camera_timezone: str | None
+    image_footer: ImageFooter
+
+    def selected(self, name=None):
+        routes = [r for r in self.routes if self.enabled and r.enabled
+                  and (name is None or r.route_name == name)]
+        if name is not None and not routes:
+            raise DeliveryError('Unknown or disabled SMTP route')
+        return routes
 
 
 def string(obj, key, *, optional=False):
@@ -150,7 +170,7 @@ def load_profiles(path, *, offline=False):
     profiles = []
     names, uids, rw = set(), set(), set()
     for entry in data['cameras']:
-        if not isinstance(entry, dict) or set(entry) - {'name', 'uid', 'enabled', 'smtp', 'inactivity_warning',
+        if not isinstance(entry, dict) or set(entry) - {'name', 'uid', 'enabled', 'smtp_routes', 'inactivity_warning',
                                                        'inactivity_days', 'download', 'image_footer'}:
             raise DeliveryError('Unknown camera option')
         name, uid = string(entry, 'name'), string(entry, 'uid')
@@ -167,108 +187,156 @@ def load_profiles(path, *, offline=False):
             raise DeliveryError('Duplicate camera name or UID')
         names.add(name)
         uids.add(uid)
-        smtp = entry.get('smtp')
-        if not isinstance(smtp, dict) or set(smtp) - {'host', 'port', 'security', 'from', 'to',
-                                                     'username', 'password_env', 'password', 'mode', 'limit',
-                                                     'max_message_bytes'}:
-            raise DeliveryError('Unknown or missing SMTP options')
-        host = string(smtp, 'host')
-        if not re.fullmatch(r'[A-Za-z0-9.:-]+', host):
-            raise DeliveryError('Invalid SMTP host')
-        security = smtp.get('security', 'starttls')
-        mode = smtp.get('mode', 'single')
-        if security not in ('none', 'starttls', 'tls') or mode not in ('single', 'grouped'):
-            raise DeliveryError('Invalid SMTP security or mode')
-        port = smtp.get('port', {'none': 25, 'starttls': 587, 'tls': 465}[security])
-        limit = smtp.get('limit', 3)
-        if type(port) is not int or not 1 <= port <= 65535 or type(limit) is not int or not 1 <= limit <= 10:
-            raise DeliveryError('Invalid SMTP port or batch limit')
-        max_message_bytes = smtp.get('max_message_bytes', DEFAULT_MAX_MESSAGE_BYTES)
-        if type(max_message_bytes) is not int or max_message_bytes <= 0:
-            raise DeliveryError('SMTP max_message_bytes must be a positive integer')
-        sender, recipient = mailbox(string(smtp, 'from')), mailbox(string(smtp, 'to'))
-        username, password_env = string(smtp, 'username', optional=True), string(smtp, 'password_env', optional=True)
-        password = string(smtp, 'password', optional=True)
-        if password and (password != 'mail' or host.lower().rstrip('.') != 'smtp.revierwelt.de'
-                         or not recipient.lower().endswith('@revierwelt.de')):
-            raise DeliveryError('Literal SMTP password allowed only for the public Revierwelt credential')
-        if (password and password_env or bool(username) != bool(password_env or password)
-                or (password_env and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', password_env))):
-            raise DeliveryError('SMTP username requires exactly one password source')
-        if security == 'none' and username and not public_revierwelt_route(host, username, [recipient]):
-            raise DeliveryError('Private SMTP credentials require certificate-verified TLS or STARTTLS')
-        validate_destination(mode, host, recipient)
-        if recipient.lower().endswith('@revierwelt.de'):
-            if recipient.lower() in rw:
-                raise DeliveryError('Duplicate Revierwelt recipient')
-            rw.add(recipient.lower())
-        profiles.append(Camera(name, uid, enabled, host, port, security, sender, recipient,
-                               username, password_env, mode, limit, password, inactivity_warning, inactivity_days,
-                               download_limit, max_message_bytes, timezone, reader, camera_zone,
-                               parse_image_footer(entry.get('image_footer', {}))))
+        footer = parse_image_footer(entry.get('image_footer', {}))
+        raw_routes = entry.get('smtp_routes')
+        if not isinstance(raw_routes, list) or not raw_routes:
+            raise DeliveryError('Expected a nonempty [[cameras.smtp_routes]] list')
+        routes, recipients, route_names = [], set(), set()
+        for smtp in raw_routes:
+            if not isinstance(smtp, dict) or set(smtp) - {
+                    'name', 'enabled', 'host', 'port', 'security', 'from', 'to', 'username',
+                    'password_env', 'password', 'mode', 'limit', 'max_message_bytes', 'image_footer'}:
+                raise DeliveryError('Unknown SMTP route option')
+            route_name = string(smtp, 'name')
+            active = smtp.get('enabled', True)
+            if (not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', route_name)
+                    or route_name in route_names or type(active) is not bool):
+                raise DeliveryError('Invalid or duplicate SMTP route name or enabled flag')
+            route_names.add(route_name)
+            override = smtp.get('image_footer', {})
+            parsed = parse_image_footer(override)
+            effective = ImageFooter(override.get('enabled', footer.enabled),
+                                    parsed.timezone or footer.timezone)
+            host = string(smtp, 'host')
+            if not re.fullmatch(r'[A-Za-z0-9.:-]+', host):
+                raise DeliveryError('Invalid SMTP host')
+            security = smtp.get('security', 'starttls')
+            mode = smtp.get('mode', 'single')
+            if security not in ('none', 'starttls', 'tls') or mode not in ('single', 'grouped'):
+                raise DeliveryError('Invalid SMTP security or mode')
+            port = smtp.get('port', {'none': 25, 'starttls': 587, 'tls': 465}[security])
+            limit = smtp.get('limit', 3)
+            if type(port) is not int or not 1 <= port <= 65535 or type(limit) is not int or not 1 <= limit <= 10:
+                raise DeliveryError('Invalid SMTP port or batch limit')
+            max_message_bytes = smtp.get('max_message_bytes', DEFAULT_MAX_MESSAGE_BYTES)
+            if type(max_message_bytes) is not int or max_message_bytes <= 0:
+                raise DeliveryError('SMTP max_message_bytes must be a positive integer')
+            sender, recipient = mailbox(string(smtp, 'from')), mailbox(string(smtp, 'to'))
+            username, password_env = string(smtp, 'username', optional=True), string(smtp, 'password_env', optional=True)
+            password = string(smtp, 'password', optional=True)
+            if password and (password != 'mail' or not public_revierwelt_route(host, username, [recipient])):
+                raise DeliveryError('Literal SMTP password allowed only for the public Revierwelt credential')
+            if (password and password_env or bool(username) != bool(password_env or password)
+                    or (password_env and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', password_env))):
+                raise DeliveryError('SMTP username requires exactly one password source')
+            if security == 'none' and username and not public_revierwelt_route(host, username, [recipient]):
+                raise DeliveryError('Private SMTP credentials require certificate-verified TLS or STARTTLS')
+            validate_destination(mode, host, recipient)
+            if recipient.lower().endswith('@revierwelt.de'):
+                if recipient.lower() in rw:
+                    raise DeliveryError('Duplicate Revierwelt recipient')
+                rw.add(recipient.lower())
+            if recipient.lower() in recipients:
+                raise DeliveryError('Duplicate SMTP recipient')
+            recipients.add(recipient.lower())
+            routes.append(Destination(name, uid, active, host, port, security, sender, recipient,
+                                      username, password_env, mode, limit, route_name, password,
+                                      max_message_bytes, timezone, camera_zone, effective))
+        if enabled and not any(r.enabled for r in routes):
+            raise DeliveryError('Enabled camera requires an enabled SMTP route')
+        profiles.append(Camera(name, uid, enabled, tuple(routes), inactivity_warning, inactivity_days,
+                               download_limit, timezone, reader, camera_zone, footer))
     return profiles
 
 
 def warn_plaintext(profiles, *, emit=print):
-    names = ', '.join(p.name for p in profiles if p.enabled and p.security == 'none')
+    names = ', '.join(f'{p.name}/{r.route_name}' for p in profiles for r in p.selected() if r.security == 'none')
     if names:
         emit(f'WARNING: Unencrypted SMTP configured for: {names}. '
              'Configure certificate-verified TLS or STARTTLS when available.')
 
 
+def warn_paused(db, profiles, days, now, *, emit=print):
+    active = {(p.uid, r.route_name) for p in profiles for r in p.selected()}
+    aliases = {p.uid: p.name for p in profiles}
+    present = {(p.uid, r.route_name) for p in profiles for r in p.routes}
+    rows = db.execute("""SELECT camera_uid,route_name,
+        SUM(r.state='open'), MIN(CASE WHEN r.state='open' THEN et_utc END),
+        SUM(r.state='uncertain'),SUM(r.state='smtp_oversize')
+        FROM (SELECT camera_uid,route_name,r.state,et_utc FROM event_routes r JOIN events USING(camera_uid,itemid)
+              WHERE r.state IN ('open','uncertain','smtp_oversize')
+              UNION ALL SELECT camera_uid,route_name,'uncertain',et_utc FROM historical_deliveries
+              WHERE accepted_utc IS NULL) r GROUP BY camera_uid,route_name""")
+    for uid, name, count, stamp, uncertain, holds in rows:
+        if (uid, name) in active:
+            continue
+        label = f"{aliases.get(uid, 'removed camera')}/{name}"
+        reason = 'disabled' if (uid, name) in present else 'removed or renamed'
+        remaining = max(0, stamp + days * 86400 + 1 - now) if count else 0
+        emit(f'WARNING: {label} {reason}; paused={count}; earliest expiry in {remaining}s; '
+             f'uncertain={uncertain}; size holds={holds}. Re-enable before expiry to resume. '
+             'Use resolve for uncertain messages.')
+
+
 def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=False,
                 load_image, build_message, send_message, environ=None, emit=print, pacer=None,
-                observations=None):
+                observations=None, route_name=None, wait=False, priority_due=None):
     if preview_sent and send_enabled:
         raise DeliveryError('Sent preview cannot send')
-    if send_enabled and pacer is not None and not pacer.due():
+    route_state.check_bindings(db, profiles)
+    selected = [r for p in profiles for r in p.selected(route_name)]
+    if send_enabled and pacer is not None and not wait and not pacer.due():
         emit('SMTP interval not elapsed; images deferred.')
         return 0
     if environ is None:
         environ = read_secret_values() if send_enabled else {}
     state = 'sent' if preview_sent else 'downloaded'
-    selected = [p for p in profiles if p.enabled]
-    known = {p.uid for p in selected}
-    rows = db.execute('SELECT DISTINCT camera_uid FROM events WHERE state=? AND et_utc>=? AND et_utc<?',
-                      (state, begin, end)).fetchall()
-    emit(f'Unselected or disabled cameras with eligible events: {sum(uid not in known for uid, in rows)}')
-    # Resolve all needed credentials before any transmission. Preview needs none.
     jobs = []
+    failed = False
     for p in selected:
-        held, = db.execute("SELECT count(*) FROM events WHERE camera_uid=? AND state='smtp_oversize'",
-                           (p.uid,)).fetchone()
+        label = f'{p.name}/{p.route_name}'
+        held, = db.execute("SELECT COUNT(*) FROM event_routes WHERE camera_uid=? AND route_name=? "
+                           "AND state='smtp_oversize'", (p.uid, p.route_name)).fetchone()
         if held:
-            emit(f'Camera {p.name}: SMTP size holds={held}; originals retained.')
-        if not preview_sent and camera_uncertain(db, p.uid):
-            emit(f'Camera {p.name}: blocked by uncertain delivery; no SMTP')
-            jobs.append((p, None, None))
+            emit(f'Camera {label}: SMTP size holds={held}; originals retained.')
+        if not preview_sent and camera_uncertain(db, p.uid, p.recipient):
+            emit(f'Camera {label}: blocked by uncertain delivery; no SMTP')
+            failed = True
             continue
-        if send_enabled and pacer is not None and not retry_due(db, p.uid, int(time.time())):
-            emit(f'Camera {p.name}: SMTP retry not due; deferred.')
+        if send_enabled and not retry_due(db, p.uid, p.route_name, int(time.time())):
+            emit(f'Camera {label}: SMTP retry not due; deferred.')
             continue
-        items = ready_rows(db, begin, end, p.limit, state, camera_uid=p.uid,
+        limit = 1 if send_enabled and pacer and p.mode == 'single' else p.limit
+        items = ready_rows(db, begin, end, limit, state, camera_uid=p.uid, route_name=p.route_name,
                            for_delivery=send_enabled, emit=emit)
-        if send_enabled and pacer is not None and p.mode == 'single':
-            items = items[:1]
+        if not items:
+            continue
         password = None
-        if send_enabled and items and p.username:
+        if send_enabled and p.username:
             password = p.password or environ.get(p.password_env)
             if not password:
                 raise DeliveryError('Missing configured SMTP password')
             require_secure_authentication(p.security, p.host, p.username, password, [p.recipient])
         jobs.append((p, items, password))
     if send_enabled and pacer is not None:
-        # Consider camera batches in order of oldest eligible original.
-        # Grouped batches can split into several messages, each paced separately.
-        jobs.sort(key=lambda job: (job[1][0][2], job[1][0][0], job[1][0][1]) if job[1] else (float('inf'), '', ''))
-    failed = any(items is None for _, items, _ in jobs)
+        last = pacer.last_target()
+        def order(job):
+            key = job[0].uid, job[0].route_name
+            return key <= last, key
+        jobs.sort(key=order)
     for p, items, password in jobs:
-        if items is None:
-            failed = True
-            continue
-        emit(f'Camera {p.name}: ready={len(items)}, mode={p.mode}, security={p.security}')
-        if not items:
-            continue
+        if send_enabled and pacer is not None:
+            if priority_due and priority_due():
+                emit('Image SMTP deferred; due alarm has priority.')
+                break
+            if wait:
+                while not pacer.due():
+                    time.sleep(1)
+            elif not pacer.due():
+                emit('SMTP interval not elapsed; remaining originals deferred.')
+                break
+        label = f'{p.name}/{p.route_name}'
+        emit(f'Camera {label}: ready={len(items)}, mode={p.mode}, security={p.security}')
         def send(msg):
             send_message(msg, p.host, p.port, p.security, p.username or None, password)
         try:
@@ -278,15 +346,13 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
                            max_message_bytes=p.max_message_bytes, timezone=p.timezone,
                            footer_timezone=p.footer_timezone,
                            observation=observations.get(p.uid) if observations else None)
+        except sqlite3.Error:
+            raise
         except Exception as exc:
-            emit(f'Camera {p.name}: failed; stage=delivery_prepare_or_commit {error_fields(exc)}')
+            emit(f'Camera {label}: failed; stage=delivery_prepare_or_commit {error_fields(exc)}')
             failed = True
         else:
-            # Stop the invocation on uncertain SMTP outcome (including Ctrl+C).
-            if code:
-                return code
-            if send_enabled and pacer is not None:
-                break
+            failed |= bool(code)
     return int(failed)
 
 
@@ -303,14 +369,17 @@ def main():
     parser.add_argument('--day', required=True, type=dt.date.fromisoformat)
     parser.add_argument('--tz', default='Europe/Berlin')
     parser.add_argument('--camera', help='Select one configured camera name')
+    parser.add_argument('--route', help='One enabled route on the selected camera')
     parser.add_argument('--preview-sent', action='store_true')
     parser.add_argument('--send', action='store_true')
     parser.add_argument('--smtp-interval', type=int, help='Explicit manual interval override (1–3600 seconds)')
     args = parser.parse_args()
+    if args.route is not None and not args.camera:
+        parser.error('--route requires --camera')
     if args.preview_sent and args.send:
         parser.error('--preview-sent cannot be combined with --send')
     try:
-        profiles = load_profiles(args.config, offline=not args.send)
+        configured = profiles = load_profiles(args.config, offline=not args.send)
         with args.config.open('rb') as source:
             interval = parse_interval(tomllib.load(source).get('smtp_pacing'))
         if args.smtp_interval is not None:
@@ -324,9 +393,11 @@ def main():
         begin = int(dt.datetime.combine(args.day, dt.time.min, tzinfo=tz).timestamp())
         end = int(dt.datetime.combine(args.day + dt.timedelta(days=1), dt.time.min, tzinfo=tz).timestamp())
         with batch_lock(args.queue_db), closing(sqlite3.connect(args.queue_db, timeout=10)) as db:
+            queue_schema.validate(db)
+            route_state.check_bindings(db, configured)
             if not args.send:
                 print('Validation only; no SMTP or state changes.')
-            return route_batch(db, profiles, begin, end, preview_sent=args.preview_sent,
+            return route_batch(db, profiles, begin, end, route_name=args.route, wait=True, preview_sent=args.preview_sent,
                                send_enabled=args.send, load_image=load_original,
                                build_message=build_message, send_message=send_message,
                                pacer=Pacer(db, interval) if args.send else None)

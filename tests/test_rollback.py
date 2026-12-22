@@ -29,6 +29,8 @@ class RollbackTests(unittest.TestCase):
         # A later SMTP acceptance and a subsequent config edit must survive.
         with closing(sqlite3.connect(self.queue)) as db, db:
             db.execute('UPDATE deliveries SET accepted_utc=789')
+            db.execute('UPDATE delivery_marks SET accepted_utc=789')
+            db.execute('UPDATE event_routes SET accepted_utc=789')
         (self.root/'config/config.toml').write_text('# later configuration')
         self.before = {p:p.read_bytes() for p in (self.queue,self.marker,self.current,
                        self.root/'config/config.toml',self.root/'config/.env',

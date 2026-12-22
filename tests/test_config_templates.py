@@ -24,14 +24,14 @@ class ConfigTemplateTests(unittest.TestCase):
         profile = profiles[0]
         self.assertEqual(profile.uid, 'REPLACE_WITH_CAMERA_UID')
         self.assertEqual(profile.name, 'testkamera')
-        self.assertEqual(profile.host, 'smtp.example.invalid')
-        self.assertEqual(profile.security, 'starttls')
-        self.assertEqual(profile.mode, 'single')
+        self.assertEqual(profile.routes[0].host, 'smtp.example.invalid')
+        self.assertEqual(profile.routes[0].security, 'starttls')
+        self.assertEqual(profile.routes[0].mode, 'single')
         self.assertEqual(profile.download_batch_limit, 3)
         self.assertEqual((profile.reader, profile.camera_timezone), ('native', 'Europe/Berlin'))
         self.assertEqual(profile.timezone, 'Europe/Berlin')
         self.assertFalse(profile.image_footer.enabled)
-        self.assertIsNone(profile.footer_timezone)
+        self.assertIsNone(profile.routes[0].footer_timezone)
         with path.open('rb') as source:
             raw = tomllib.load(source)
         self.assertEqual(raw['cameras'][0]['image_footer'], {'enabled': False})
@@ -52,21 +52,21 @@ class ConfigTemplateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'config.toml'
             path.write_text(base)
-            self.assertIsNone(load_profiles(path)[0].footer_timezone)
+            self.assertIsNone(load_profiles(path)[0].routes[0].footer_timezone)
             for options, expected in (('', None), ('timezone = "UTC"', None),
                                       ('enabled = true', 'Asia/Tokyo'),
                                       ('enabled = true\ntimezone = "UTC"', 'UTC')):
                 with self.subTest(options=options):
                     path.write_text(base + '\n[cameras.image_footer]\n' + options)
                     profile, = load_profiles(path)
-                    self.assertEqual(profile.footer_timezone, expected)
+                    self.assertEqual(profile.routes[0].footer_timezone, expected)
                     self.assertEqual((profile.timezone, profile.camera_timezone),
                                      ('Europe/Berlin', 'Asia/Tokyo'))
             # Legacy preview has no camera clock. Use the configured service zone.
             legacy = base.replace('reader = "native"\ncamera_timezone = "Asia/Tokyo"', '')
             legacy = legacy.replace('timezone = "Europe/Berlin"', 'timezone = "America/New_York"')
             path.write_text(legacy + '\n[cameras.image_footer]\nenabled = true\n')
-            self.assertEqual(load_profiles(path, offline=True)[0].footer_timezone, 'America/New_York')
+            self.assertEqual(load_profiles(path, offline=True)[0].routes[0].footer_timezone, 'America/New_York')
 
     def test_photo_email_timezone_defaults_and_validates_iana_name(self):
         template = (CONFIG / 'config.example.toml').read_text(encoding='utf-8')
@@ -86,7 +86,7 @@ class ConfigTemplateTests(unittest.TestCase):
 
     def test_shared_profile_parser_validates_logging_and_unknown_sections(self):
         entry = ('[[cameras]]\nname = "one"\nuid = "fixture"\n'
-                 '[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n[cameras.smtp]\nhost = "smtp.example.invalid"\n'
+                 '[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n[[cameras.smtp_routes]]\nname = "primary"\nhost = "smtp.example.invalid"\n'
                  'from = "sender@example.invalid"\nto = "recipient@example.invalid"\n')
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'config.toml'
@@ -110,7 +110,7 @@ class ConfigTemplateTests(unittest.TestCase):
     def test_global_and_per_camera_download_limits(self):
         entry = (
             '[[cameras]]\nname = "one"\nuid = "fixture1"\n'
-            '[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n[cameras.smtp]\nhost = "smtp.example.invalid"\n'
+            '[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n[[cameras.smtp_routes]]\nname = "primary"\nhost = "smtp.example.invalid"\n'
             'from = "sender@example.invalid"\nto = "recipient@example.invalid"\n'
         )
         second = entry.replace('"one"', '"two"').replace('"fixture1"', '"fixture2"')
@@ -122,7 +122,7 @@ class ConfigTemplateTests(unittest.TestCase):
                             second.replace('[cameras.download]', '[cameras.download]\nbatch_limit = 100'))
             profiles = load_profiles(path)
             self.assertEqual([p.download_batch_limit for p in profiles], [12, 100])
-            self.assertEqual([p.limit for p in profiles], [3, 3])
+            self.assertEqual([p.routes[0].limit for p in profiles], [3, 3])
             for suffix in ('[cameras.download]\nbatch_limit = 101\n',
                            '[cameras.download]\nbatch_limit = true\n',
                            '[cameras.download]\nunknown = 2\n'):

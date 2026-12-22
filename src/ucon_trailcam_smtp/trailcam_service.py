@@ -52,10 +52,11 @@ async def download_one(db, args, profile, devices, policy, settings, *, automati
 
     now = int(time.time())
     uid = profile.uid
+    active = [r.route_name for r in profile.selected()]
     threshold = settings.threshold('camera')
-    sync_download_health(db, uid, now, threshold)
+    sync_download_health(db, uid, now, threshold, active=active)
     # One binding and one reservation per camera and cycle, even with a larger export limit.
-    plan = plan_download(db, uid, now, 1, automatic_days=automatic_days)
+    plan = plan_download(db, uid, now, 1, automatic_days=automatic_days, active=active)
     if plan is None:
         print(f'Camera {profile.name}: no due originals; no relay.')
         return 0
@@ -63,7 +64,7 @@ async def download_one(db, args, profile, devices, policy, settings, *, automati
     device = select_device(devices, uid=uid)
     relay_credentials(device)  # Reject missing credentials before reserving a retry.
     started = time.monotonic()
-    reserve(db, uid, ids, int(time.time()), policy)
+    reserve(db, uid, ids, int(time.time()), policy, active=active)
     # Buffer only allowlisted reasons after a successful database commit.
     retry_reasons = []
     def failed(ident, reason):
@@ -81,7 +82,7 @@ async def download_one(db, args, profile, devices, policy, settings, *, automati
         # Never replay identifiers or exception text.
         for reason in retry_reasons:
             print(f'Camera {profile.name}: original retry scheduled; reason={reason}.')
-        sync_download_health(db, uid, int(time.time()), threshold)
+        sync_download_health(db, uid, int(time.time()), threshold, active=active)
         print(f'Camera {profile.name}: relay finished; elapsed={time.monotonic()-started:.1f}s.')
 
 
@@ -93,7 +94,7 @@ async def run(args, *, monitor=None):
     from ucon_trailcam_smtp.camera_smtp import (
         load_profiles,
         route_batch,
-        warn_plaintext,
+        warn_plaintext, warn_paused,
     )
     from ucon_trailcam_smtp.cloud_api import (
         ApiError,
@@ -109,7 +110,8 @@ async def run(args, *, monitor=None):
     )
     from ucon_trailcam_smtp.queue_download import batch_lock
     from ucon_trailcam_smtp.ucon_auth import read_credentials
-    profiles = [p for p in load_profiles(args.config) if p.enabled]
+    configured = load_profiles(args.config)
+    profiles = [p for p in configured if p.enabled]
     if not profiles:
         raise ValueError('No enabled cameras')
     warn_plaintext(profiles)
@@ -125,6 +127,10 @@ async def run(args, *, monitor=None):
     with batch_lock(args.queue_db, create=True), ExitStack() as stack:
         require_startable(args.config, args.queue_db)
         db = stack.enter_context(closing(open_queue(args.queue_db)))
+        from ucon_trailcam_smtp.route_state import check_bindings
+        check_bindings(db, configured)
+        warn_paused(db, configured, retention.automatic_days, int(time.time()))
+        routes = {p.uid: p.selected() for p in profiles}
         init_intake(db, [p.uid for p in profiles], int(time.time()))
         init_telemetry(db)
         init_retry(db)
@@ -148,6 +154,10 @@ async def run(args, *, monitor=None):
                 print(f'Camera {p.name}: cloud telemetry saved; inactivity={status}')
         pacer = Pacer(db, smtp_interval)
         priority_pending = False
+        scopes = set()
+        def priority_due():
+            return args.send_alerts and bool(due_notices(
+                db, settings, int(time.time()), cameras, inactivity_scopes=scopes))
         def deliver(selected):
             if priority_pending and args.send:
                 print('Image SMTP deferred; due alarm has priority.')
@@ -156,9 +166,9 @@ async def run(args, *, monitor=None):
             return route_batch(db, selected, capture_cutoff(now, retention.automatic_days), now + 1,
                                send_enabled=args.send,
                                load_image=load_original, build_message=build_message, send_message=send_message,
-                               pacer=pacer if args.send else None, observations=observations)
+                               pacer=pacer if args.send else None, observations=observations, priority_due=priority_due)
         def alarms(status):
-            nonlocal priority_pending
+            nonlocal priority_pending, scopes
             priority_pending = False
             now = int(time.time())
             # Photo fallback remains observation-only until completeness is verified.
@@ -185,7 +195,7 @@ async def run(args, *, monitor=None):
                 return await discover_devices(client, account, password)
             intake = Intake(db, list(cameras), discover=discover,
                             query=lambda h,u,b,e: list_cloud_events(client,h,u,b,e),
-                            store=lambda u,items: ingest_events(args.queue_db,u,items),
+                            store=lambda u,items: ingest_events(args.queue_db, u, items, routes=routes[u]),
                             api_error=ApiError, interval=args.interval,
                             refresh_devices=lambda h: list_devices(client,h), on_devices=on_devices,
                             automatic_days=retention.automatic_days)
@@ -205,7 +215,9 @@ async def run(args, *, monitor=None):
                 if cleanup_enabled and time.monotonic() >= next_cleanup:
                     try:
                         now = int(time.time())
-                        _, _, skipped = cleanup(db, args.output_dir, retention, now, apply=True)
+                        _, _, skipped = cleanup(
+                            db, args.output_dir, retention, now, apply=True,
+                            active={uid: [r.route_name for r in dest] for uid, dest in routes.items()})
                         failed += int(bool(skipped))
                         prune_metadata(db, args.output_dir, retention, now, apply=True)
                         _, skipped = cleanup_attempts(db, args.output_dir, now, retention.incomplete_days,

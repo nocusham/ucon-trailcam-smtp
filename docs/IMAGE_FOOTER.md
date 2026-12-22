@@ -1,6 +1,6 @@
 # Optional image footer
 
-The footer is disabled by default. [Issue #35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35) tracks the remaining operator review, private TLS inbox check and Revierwelt import. The [December 2 standalone import](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) used an ordinary JPEG.
+The footer is disabled by default. Offline verification and operator acceptance with synthetic JPEGs (visual review, private TLS inbox and Revierwelt port 5025 import) completed on 2026-12-21 in [completed issue #35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35). The [December 2 standalone import](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) used an ordinary JPEG. [Acceptance evidence](development/TEST_EVIDENCE.md#optional-image-footer-acceptance-2026-12-21)
 
 ## Configuration
 

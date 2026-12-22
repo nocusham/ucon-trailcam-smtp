@@ -172,6 +172,10 @@ def needs_download(active=None):
     """SQL for an event aliased e. Check each open target before applying LIMIT."""
     names = '' if active is None else ' AND r.route_name IN (SELECT value FROM json_each(?))'
     return ("""NOT EXISTS (SELECT 1 FROM downloads d WHERE d.camera_uid=e.camera_uid AND d.itemid=e.itemid)
+        AND NOT EXISTS (SELECT 1 FROM media_cleanup c WHERE c.camera_uid=e.camera_uid AND c.itemid=e.itemid)
+        AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.camera_uid=e.camera_uid AND d.itemid=e.itemid)
+        AND NOT EXISTS (SELECT 1 FROM event_routes h WHERE h.camera_uid=e.camera_uid AND h.itemid=e.itemid
+                        AND h.state IN ('uncertain','smtp_oversize'))
         AND EXISTS (SELECT 1 FROM event_routes r JOIN smtp_route_bindings b USING(camera_uid,route_name)
         WHERE r.camera_uid=e.camera_uid AND r.itemid=e.itemid AND r.state='open'""" + names + """
         AND NOT EXISTS (SELECT 1 FROM historical_deliveries h

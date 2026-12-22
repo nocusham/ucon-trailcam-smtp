@@ -211,6 +211,13 @@ class StateBackupTests(unittest.TestCase):
             self.create()
         self.assertFalse((self.backup/'manifest.json').exists())
 
+    def test_invalid_sd_timestamp_refused_even_without_media(self):
+        from deploy.state_backup import check_state
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute('UPDATE downloads SET sd_time=sd_time+3')
+        with self.assertRaisesRegex(BackupError, 'Invalid original receipt'):
+            check_state(self.db, None, self.media)
+
     def test_inconsistent_delivery_receipt_refused(self):
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute('UPDATE deliveries SET accepted_utc=NULL')

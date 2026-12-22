@@ -25,6 +25,7 @@ FIXTURE = INSTALL / '.s56-fixture'
 CLOCK = FIXTURE / 'clock'
 ORIGINAL = FIXTURE / 'original.jpg'
 OUTBOX = FIXTURE / 'message.eml'
+LABELLED = FIXTURE / 'labelled.eml'
 CONNECTIONS = FIXTURE / 'smtp-connections'
 READS = FIXTURE / 'native-reads'
 SECRET = INSTALL / 'config/.env'
@@ -51,8 +52,20 @@ from = "a@example.invalid"
 to = "b@example.invalid"
 username = "synthetic-smtp"
 password_env = "TEST_SMTP_PASSWORD"
+mode = "grouped"
+limit = 3
+[[cameras.smtp_routes]]
+name = "secondary"
+host = "second.example.invalid"
+port = 465
+security = "tls"
+from = "a@example.invalid"
+to = "c@example.invalid"
+username = "synthetic-smtp"
+password_env = "TEST_SMTP_PASSWORD"
 mode = "single"
 limit = 1
+image_footer = { enabled = true }
 '''
 
 
@@ -112,11 +125,15 @@ def install_offline_hook():
 
     class SMTP:
         def __init__(self, host, port, *, timeout, context):
-            assert (host, port, timeout) == ('test.example.invalid', 465, 30)
+            self.recipient, self.output = {
+                'test.example.invalid': ('b@example.invalid', OUTBOX),
+                'second.example.invalid': ('c@example.invalid', LABELLED),
+            }[host]
+            assert (port, timeout) == (465, 30)
             assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
             self.esmtp_features = {'size': '100000'}
             with CONNECTIONS.open('a') as stream:
-                stream.write('connected\n')
+                stream.write(host + '\n')
 
         def ehlo_or_helo_if_needed(self):
             pass
@@ -125,7 +142,8 @@ def install_offline_hook():
             assert (username, password) == ('synthetic-smtp', 'synthetic-smtp-key')
 
         def send_message(self, message):
-            with OUTBOX.open('xb') as stream:
+            assert message.get_all('To') == [self.recipient]
+            with self.output.open('xb') as stream:
                 stream.write(message.as_bytes(policy=policy.SMTP))
             return {}
 
@@ -155,7 +173,7 @@ def originals():
 def delivery_evidence():
     return read_queue('''
         SELECT message_id, accepted_utc, (SELECT last_attempt_ns FROM smtp_pacing WHERE id=1)
-        FROM deliveries
+        FROM deliveries ORDER BY route_name
     ''')
 
 
@@ -182,13 +200,13 @@ class InstalledSmokeTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_one_original_then_restart(self):
+    def test_one_original_two_destinations_then_restart(self):
         from PIL import Image
 
         CONFIG.write_text(SETTINGS)
         SECRET.write_text('UCON_ACCOUNT=synthetic-account\nUCON_PASSWORD=synthetic-ubia-key\n'
                           'TEST_SMTP_PASSWORD=synthetic-smtp-key\n')
-        Image.new('RGB', (32, 24), '#205040').save(ORIGINAL, 'JPEG')
+        Image.new('RGB', (640, 480), '#205040').save(ORIGINAL, 'JPEG')
         digest = hashlib.sha256(ORIGINAL.read_bytes()).hexdigest()
 
         self.worker(BASE)
@@ -203,16 +221,33 @@ class InstalledSmokeTest(unittest.TestCase):
         message = BytesParser(policy=policy.default).parsebytes(OUTBOX.read_bytes())
         attachment, = message.iter_attachments()
         self.assertEqual(hashlib.sha256(attachment.get_payload(decode=True)).hexdigest(), digest)
-        self.assertEqual(originals(), [(CAPTURED, 'sent', digest)])
-        sent = delivery_evidence()
-        self.assertEqual(sent, [(str(message['Message-ID']), CAPTURED + 20, (CAPTURED + 20) * 1_000_000_000)])
+        self.assertEqual(originals(), [(CAPTURED, 'downloaded', digest)])
+        self.assertEqual(delivery_evidence(), [
+            (str(message['Message-ID']), CAPTURED + 20, (CAPTURED + 20) * 1_000_000_000)])
+        self.assertFalse(LABELLED.exists())
 
         self.history(CAPTURED + 30, 'local')
         self.worker(CAPTURED + 60, '--download', '--send')
+        second = BytesParser(policy=policy.default).parsebytes(LABELLED.read_bytes())
+        labelled, = second.iter_attachments()
+        data = labelled.get_payload(decode=True)
+        self.assertNotEqual(data, ORIGINAL.read_bytes())
+        saved, = read_queue("SELECT route_json FROM delivery_routes WHERE route_name='secondary'")
+        receipt, = json.loads(saved[0])['image_footer']['attachments']
+        self.assertEqual(receipt['sha256'], hashlib.sha256(data).hexdigest())
+        self.assertGreater(receipt['height'], 480)
+        self.assertNotEqual(message['Message-ID'], second['Message-ID'])
+        sent = delivery_evidence()
+        last = (CAPTURED + 60) * 1_000_000_000
+        self.assertEqual(sent, [(str(message['Message-ID']), CAPTURED + 20, last),
+                                (str(second['Message-ID']), CAPTURED + 60, last)])
+
+        self.worker(CAPTURED + 100, '--download', '--send')
+        # One explicit SD history export and one automatic read in total.
         self.assertEqual(READS.read_text().splitlines(), ['open', 'open'])
         self.assertEqual(originals(), [(CAPTURED, 'sent', digest)])
         self.assertEqual(delivery_evidence(), sent)
-        self.assertEqual(CONNECTIONS.read_text().splitlines(), ['connected'])
+        self.assertEqual(CONNECTIONS.read_text().splitlines(), ['test.example.invalid', 'second.example.invalid'])
 
 
 if __name__ == '__main__':

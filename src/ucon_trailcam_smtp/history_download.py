@@ -43,7 +43,10 @@ def local_original(db, uid, ident, stamp, state):
     receipt = one(db,'downloads','sd_time,path,sha256,size,width,height',uid,ident)
     removed = one(db,'media_cleanup','removed_utc,size',uid,ident)
     if receipt is None:
-        if removed is not None or state in ('downloaded','sent','smtp_oversize'):
+        if (removed is not None or state in ('downloaded','sent','smtp_oversize')
+                or one(db, 'deliveries', 'itemid', uid, ident)
+                or db.execute("SELECT 1 FROM event_routes WHERE camera_uid=? AND itemid=? "
+                              "AND state IN ('uncertain','smtp_oversize')", (uid, ident)).fetchone()):
             raise ValueError('Missing original receipt')
         return None
     sd,raw,*details = receipt

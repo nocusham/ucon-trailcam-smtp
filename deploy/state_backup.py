@@ -286,10 +286,14 @@ def check_state(db_path, media, original_media):
             raise BackupError('Invalid route evidence') from exc
         counts = dict(db.execute('SELECT state,count(*) FROM events GROUP BY state'))
         cleaned = ('EXISTS (SELECT 1 FROM media_cleanup c WHERE c.camera_uid=d.camera_uid AND c.itemid=d.itemid)')
-        rows = db.execute('SELECT e.state,d.path,d.sha256,d.size,' + cleaned +
+        rows = db.execute('SELECT e.state,e.et_utc,d.sd_time,d.path,d.sha256,d.size,d.width,d.height,' + cleaned +
                           ' FROM downloads d LEFT JOIN events e USING(camera_uid,itemid)')
         seen = set()
-        for state, raw, digest, size, removed in rows:
+        for state, stamp, sd, raw, digest, size, width, height, removed in rows:
+            if (type(sd) is not int or type(stamp) is not int or abs(sd-stamp) > 2
+                    or any(type(v) is not int or v <= 0 for v in (size, width, height))
+                    or not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest)):
+                raise BackupError('Invalid original receipt')
             path = Path(raw)
             if not path.is_absolute() or '..' in path.parts or not path.is_relative_to(original_media):
                 raise BackupError('Original receipt outside source media directory')

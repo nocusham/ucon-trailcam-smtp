@@ -143,7 +143,7 @@ def snapshot(db, root, uid, count):
         if not mid or mid in images or accepted is None or accepted < start:
             raise ValueError
         images[mid] = dict(item=ident, cloud=stamp, sd=sd, sha256=details[0], started=start, accepted=accepted)
-    for table in ('downloads', 'deliveries', 'delivery_routes', 'download_retries'):
+    for table in ('downloads', 'event_routes', 'deliveries', 'delivery_routes', 'delivery_marks', 'download_retries'):
         if db.execute(f'SELECT count(*) FROM {table}').fetchone()[0] != count:
             raise ValueError
     if db.execute('SELECT 1 FROM download_retries WHERE failures<>0 LIMIT 1').fetchone():
@@ -159,7 +159,8 @@ def snapshot(db, root, uid, count):
             if not mid or mid in images or mid in alerts or status != 'accepted':
                 raise ValueError
             alerts.append(mid)
-    tables = ('events', 'downloads', 'deliveries', 'delivery_routes', 'download_retries', 'smtp_pacing', 'alert_deliveries')
+    tables = ('events', 'event_routes', 'smtp_route_bindings', 'downloads', 'deliveries', 'delivery_routes',
+              'delivery_marks', 'download_retries', 'smtp_pacing', 'alert_deliveries')
     contents = [db.execute(f'SELECT * FROM {t} ORDER BY rowid').fetchall() for t in tables if table_exists(db, t)]
     return dict(images=images, alerts=alerts, fingerprint=digest(json.dumps(contents).encode()))
 

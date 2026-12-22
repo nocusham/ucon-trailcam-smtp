@@ -339,11 +339,12 @@ class MultiRouteTests(unittest.TestCase):
               patch('ucon_trailcam_smtp.cloud_api.discover_devices', return_value=({}, [{'device_uid':UID}])),
               patch('ucon_trailcam_smtp.cloud_api.list_cloud_events', return_value={'items':[]}),
               patch('ucon_trailcam_smtp.mail_message.send_message', self.mail),
-              patch('ucon_trailcam_smtp.native_download.read_native', side_effect=AssertionError('unexpected read')),
+              patch('ucon_trailcam_smtp.native_download.read_native', side_effect=AssertionError('unexpected read')) as native,
               patch('time.time_ns', side_effect=lambda: (advance(31) or self.now*NANOSECONDS))):
             result = main(['history','--config',str(self.config),'--queue-db',str(self.queue),
                            '--camera','fixture','--from','2026-01-01','--to','2026-01-01','--tz','UTC',
                            '--download','--output-dir',str(self.root/'exports'),'--send', *args])
+        native.assert_not_awaited()
         self.logs.append(log.getvalue())
         return result, login.call_count
 
@@ -376,6 +377,18 @@ class MultiRouteTests(unittest.TestCase):
         self.assertEqual(self.mail.call_count, 3)
         self.assertEqual(self.mail.call_args.args[1], self.archive.host)
         self.assertEqual(self.state(), {'one': 'sent_manual'})
+
+    def test_missing_managed_receipt_cannot_trigger_a_second_download(self):
+        self.original()
+        self.mail.side_effect = TimeoutError()
+        self.assertEqual(self.send(route_name='archiv'), 1)
+        with self.db:
+            self.db.execute('DELETE FROM downloads')
+        self.assertIsNone(plan_download(self.db, UID, self.now, 1, active=['revierwelt']))
+        self.assertEqual(self.history('--route', 'revierwelt'), (1, 1))
+        self.assertEqual(self.mail.call_count, 1)
+        with self.assertRaises(BackupError):
+            check_state(self.queue, None, self.media)
 
     def test_partial_group_cannot_be_resolved_or_backed_up(self):
         self.original()

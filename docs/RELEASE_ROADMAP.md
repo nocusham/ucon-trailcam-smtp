@@ -24,9 +24,10 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 
 | Work | Tracking |
 | --- | --- |
-| XG-23 and WT08 still capture and event intake | [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32) |
+| Full Ucon and UBox multi-provider support across all CLI and service workflows (SDK-free internal camera library) | [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) |
+| XG-23 and WT08 still capture and event intake (both currently in UBox) | [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32) |
 | Revierwelt video-to-JPEG fallback | [#33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33) |
-| DL04 capture-mode readback | [#34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34) |
+| DL04 capture-mode readback in the internal camera library | [#34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34) |
 | Separate live acceptance of multiple SMTP routes per camera | [#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56) |
 | Repository restructuring and German/English user documentation | [#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58) |
 

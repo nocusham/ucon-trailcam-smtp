@@ -9,6 +9,7 @@ The normal worker polls UBIA and writes queue and telemetry state even if downlo
 ```sh
 INSTALL=/path/to/disposable-installation
 "$INSTALL/.venv/bin/ucon-trailcam-smtp" --help
+"$INSTALL/.venv/bin/ucon-trailcam-smtp" devices --help
 "$INSTALL/.venv/bin/ucon-trailcam-smtp" history --help
 "$INSTALL/.venv/bin/ucon-trailcam-smtp" resolve --help
 ```
@@ -27,6 +28,23 @@ INSTALL=/path/to/disposable-installation
 | `--log-file`, `--log-level` | Opt in to private local log mirroring. `DEBUG` requires a log file. |
 
 The unit renderer supports User systemd and a system service. Both use loop mode, explicit paths, an unprivileged runtime account and journal output. [Rendering and maintenance](../deploy/README.md#execution-and-systemd) · [LXC evidence](LXC.md)
+
+## Account camera discovery
+
+Use `devices` during initial setup to list the cameras and stable UIDs available under your Ucon account without needing `config.toml` or a SQLite queue. Stop any running worker and close the Ucon app first so strictly one client accesses the account.
+
+```sh
+"$INSTALL/.venv/bin/ucon-trailcam-smtp" devices --secrets-file "$INSTALL/config/.env"
+"$INSTALL/.venv/bin/ucon-trailcam-smtp" devices --secrets-file "$INSTALL/config/.env" --toml
+```
+
+| Option | Behavior |
+| --- | --- |
+| `--secrets-file PATH` | Private `KEY=value` credential file (`0400` or `0600`). Overrides `UCON_SECRETS_FILE`. Omit to use `UCON_SECRETS_FILE`, process environment, a source-checkout `.env`, or interactive `stderr` prompts. |
+| `--toml` | Write schema-2 `[[cameras]]` templates with sanitized aliases, quoted UIDs, `enabled = false` and placeholder routes to `stdout`, while sending reminders to `stderr`. |
+| `--tz ZONE` | Named IANA time zone for `last_active` timestamps in the table output (default `Europe/Berlin`). |
+
+The command calls only the Ucon cloud device list. It opens no P4P/UDP relay session, wakes no camera, sends no SMTP and creates or modifies no database. Output is strictly allowlisted (`name`, `uid`, `online`, `battery` with optional `charging`/`low_power` indicators, raw `signal`, `last_active`) and never prints passwords, `device_pwd`, tokens or raw API responses. Keep the output private and never publish device UIDs or camera names.
 
 ## DL04 downloads and rollback
 

@@ -87,6 +87,20 @@ Both network captures passed offline review after accounting for early network s
 
 This run verifies sustained SDK-free single-route DL04 operation, 24-hour retention cleanup, independent STARTTLS alert delivery, and User systemd restart and reboot recovery for `2a3ecbbbf744` on Debian 13 x86-64. Known boundaries remain: UBIA event completeness (A-005), unconfirmed remote relay release, packet loss and carrier billing, runtime dependency resolution without offline hash locking (A-013), and no recovery guarantee after hard power loss. The test LXC remains a test environment; private production host details stay outside repository documentation.
 
+## CLI camera discovery live smoke test (2026-12-23)
+
+**[PR #64](https://github.com/nocusham/ucon-trailcam-smtp/pull/64) · [Completed issue #60](https://github.com/nocusham/ucon-trailcam-smtp/issues/60).** Verified at [`85d8b77278c1`](https://github.com/nocusham/ucon-trailcam-smtp/commit/85d8b77278c16c767eb06949dbf8812d8c127694). Runtime dependency pins and SQLite schema 2 remained unchanged.
+
+| Check | Environment | Result and scope |
+| --- | --- | --- |
+| Offline package and regression | Linux x86-64, CPython 3.12.16 | `deploy/check-package.sh` passed with 974/974 application tests, 58-file wheel verification, development bundle verification, isolated imports, installed CLI `--help` checks and SDK absence. Mocked cloud tests covered allowlisting, redaction, error handling, interactive `stderr` prompts, credential guards and schema-2 `--toml` validation. |
+| Disposable private source install | Ubuntu 26.04.1 LTS x86-64, CPython 3.14.4 (`httpx` 0.28.1, `kcp` 0.1.6, `ucon-trailcam-smtp` 0.0.0.dev0, SDK absent) | Built and installed with `deploy/build-local.sh`, `install.sh` and `inspect-fresh` without configuring `config.toml` or initializing a queue database. |
+| Interactive credential prompt and live discovery | Same disposable installation against a private Ucon DL04 account (all other clients stopped) | `ucon-trailcam-smtp devices --secrets-file "$INSTALL/config/.env"` with an empty `config/.env` prompted for account and hidden password, returned 1 DL04 camera with matching name, matching stable UID and live telemetry (`online=2`, `battery=100%`, `signal=4`, `last_active` in `Europe/Berlin`), plus single-client and privacy reminders. |
+| File-backed `--secrets-file` and `--tz UTC` | Same installation after populating mode-`0600` `config/.env` | Returned the same allowlisted camera entry without prompting; `--tz UTC` converted `last_active` from `CET` to `UTC`. |
+| Schema-2 `--toml` validation and side-effect check | Same installation | `--toml` wrote reminders only to `stderr` and clean TOML to `stdout`, validated via both `tomllib.loads` and `camera_smtp.load_profiles` (`TOML_OK cameras=1 enabled=[False] routes=[1]`). `$INSTALL/data` remained empty (`0700`, no SQLite database created), and no credentials, `device_pwd`, tokens or raw API payloads appeared in output. |
+
+This smoke test verifies live Ucon account discovery and schema-2 template generation without relay sessions, camera wakes, SMTP or database writes. It covers the Ucon account endpoint only (not UBox) and leaves the approved Phase G production baseline (`2a3ecbbbf744`) and separate multi-route acceptance ([#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56)) unchanged. [Account camera discovery](../SERVICE.md#account-camera-discovery)
+
 ## Reference runs L1-L3
 
 | Historical checkpoint | Recorded evidence |

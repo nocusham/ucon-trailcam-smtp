@@ -22,6 +22,15 @@ def frame(kind, code, size):
     return struct.pack('<4I', kind, 0, size, code) + bytes(size)
 
 
+def access_body(mode=1, *, size=452, sentinel=b''):
+    body = bytearray(size)
+    if sentinel:
+        body[:len(sentinel)] = sentinel
+    if mode is not None and size > 397:
+        body[397] = mode
+    return bytes(body)
+
+
 MEDIA = frame(0x11, 0, 40)
 SETTINGS = frame(4, 961, 368)
 
@@ -44,6 +53,10 @@ class MemoryRelay:
         self.closed = 0
         self.respond_wake = True
         self.respond_alive = True
+        self.access_reply = access_body(1)
+        self.late_access_reply = None
+        self.settings_access_reply = None
+        self.extra_access_replies = ()
         self.before = [MEDIA[:9], MEDIA[9:]]
         self.after = [SETTINGS[:15], SETTINGS[15:]]
         self.delayed_old_reply = False
@@ -86,7 +99,10 @@ class MemoryRelay:
             self.queue.append(wire.encode(0x00421202, bytes(20) + plain[20:40] + bytes(12)))
         elif kind == 0x00241205:
             conv = plain[88:92]
-            self.queue.append(wire.encode(0x00421206, bytes(452)))
+            if self.access_reply is not None:
+                self.queue.append(wire.encode(0x00421206, self.access_reply))
+            for extra in self.extra_access_replies:
+                self.queue.append(wire.encode(0x00421206, extra))
             self.queue.append(wire.encode(0x00421406, bytes(8) + b'late' + bytes(8)))
             if self.respond_alive:
                 body = bytes(4) + b'peer' + conv + bytes(8)
@@ -97,6 +113,8 @@ class MemoryRelay:
                               no_congestion_control=True)
             self.server.include_outbound_handler(
                 lambda _, data: self.queue.append(wire.encode(0x0042140A, data)))
+            if self.late_access_reply is not None:
+                self.queue.append(wire.encode(0x00421206, self.late_access_reply))
             self.respond(self.before)
             if self.delayed_old_reply:
                 # Another datagram already on the way before the client sends 960.
@@ -105,6 +123,9 @@ class MemoryRelay:
             self.server.receive(plain[16:])
             while request := self.server.get_received():
                 self.controls.append(request)
+                if self.settings_access_reply is not None:
+                    self.queue.append(wire.encode(0x00421206, self.settings_access_reply))
+                    self.settings_access_reply = None
                 self.respond(self.after)
         elif kind == 0x00241207 and self.logout is not None:
             self.queue.append(wire.encode(0x00421208, self.logout))
@@ -401,3 +422,105 @@ class DL04RelayTests(unittest.TestCase):
                 with self.assertRaises(CameraError):
                     relay.DL04Reader(uid, password, relay=ADDRESS)
         self.udp.assert_not_called()
+
+    def test_parse_capture_mode_allowlist_and_fail_closed(self):
+        photo = wire.decode(wire.encode(wire.ACCESS_REPLY, access_body(1)))
+        video = wire.decode(wire.encode(wire.ACCESS_REPLY, access_body(0)))
+        self.assertEqual(relay.parse_capture_mode(photo), relay.CaptureMode.PHOTO)
+        self.assertEqual(relay.parse_capture_mode(video), relay.CaptureMode.VIDEO)
+        for invalid in (
+            b'',
+            None,
+            wire.decode(wire.encode(wire.ACCESS_REPLY, access_body(2))),
+            wire.decode(wire.encode(wire.ACCESS_REPLY, access_body(255))),
+            wire.decode(wire.encode(wire.ACCESS_REPLY, access_body(1, size=451))),
+            wire.decode(wire.encode(wire.ACCESS_REPLY, access_body(1, size=453))),
+            wire.decode(wire.encode(0x00421406, access_body(1))),
+            b'BAD!' + photo[4:],
+            photo[:4] + struct.pack('<H', 400) + photo[6:],
+        ):
+            with self.subTest(invalid=type(invalid).__name__):
+                self.assertEqual(relay.parse_capture_mode(invalid), relay.CaptureMode.UNKNOWN)
+
+    def test_capture_mode_photo_and_video_across_binding_media_and_settings_phases(self):
+        cases = (
+            ('binding_photo', access_body(1), None, None, relay.CaptureMode.PHOTO),
+            ('binding_video', access_body(0), None, None, relay.CaptureMode.VIDEO),
+            ('media_photo', None, access_body(1), None, relay.CaptureMode.PHOTO),
+            ('media_video', None, access_body(0), None, relay.CaptureMode.VIDEO),
+            ('settings_photo', None, None, access_body(1), relay.CaptureMode.PHOTO),
+            ('settings_video', None, None, access_body(0), relay.CaptureMode.VIDEO),
+        )
+        for name, binding_body, late_body, settings_body, expected in cases:
+            with self.subTest(case=name):
+                self.clock = Clock()
+                self.peer = MemoryRelay(self.clock)
+                self.peer.access_reply = binding_body
+                self.peer.late_access_reply = late_body
+                self.peer.settings_access_reply = settings_body
+                self.udp.return_value = self.peer
+                with patch.object(relay, 'monotonic', self.clock), patch.object(IPv4Address, 'is_global', True):
+                    self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS)
+                    self.device = Device(UID, lambda: self.reader)
+                    self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+                self.assertEqual(self.reader.capture_mode, expected)
+                self.assertEqual(self.reader.evidence.capture_mode, expected)
+
+    def test_capture_mode_missing_invalid_conflicting_and_redacted(self):
+        sentinel = b'RAW-DEVICE-INFO-SECRET'
+        cases = (
+            ('missing', None, (), None, relay.CaptureMode.UNKNOWN),
+            ('unknown_byte', access_body(2, sentinel=sentinel), (), None, relay.CaptureMode.UNKNOWN),
+            ('truncated', access_body(1, size=400, sentinel=sentinel), (), None, relay.CaptureMode.UNKNOWN),
+            ('duplicate_match', access_body(1, sentinel=sentinel), (access_body(1),), None, relay.CaptureMode.PHOTO),
+            ('conflict_latched', access_body(1, sentinel=sentinel), (access_body(0), access_body(1)),
+             None, relay.CaptureMode.UNKNOWN),
+            ('invalid_first_latched', access_body(2, sentinel=sentinel), (access_body(1),),
+             None, relay.CaptureMode.UNKNOWN),
+            ('binding_then_conflicting_media', access_body(1, sentinel=sentinel), (),
+             access_body(0), relay.CaptureMode.UNKNOWN),
+        )
+        for name, first, extras, late, expected in cases:
+            with self.subTest(case=name):
+                self.clock = Clock()
+                self.peer = MemoryRelay(self.clock)
+                self.peer.access_reply = first
+                self.peer.extra_access_replies = extras
+                self.peer.late_access_reply = late
+                self.udp.return_value = self.peer
+                with patch.object(relay, 'monotonic', self.clock), patch.object(IPv4Address, 'is_global', True):
+                    self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS)
+                    self.device = Device(UID, lambda: self.reader)
+                    error = self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+                self.assertEqual(self.reader.capture_mode, expected)
+                self.assertEqual(self.reader.evidence.capture_mode, expected)
+                shown = repr((error, self.reader, self.device)) + json.dumps(asdict(self.reader.evidence))
+                for secret in (UID, PASSWORD, ADDRESS, sentinel.decode('ascii'), sentinel.hex()):
+                    self.assertNotIn(secret, shown)
+
+    def test_capture_mode_ignores_access_reply_during_wake_or_close(self):
+        # Unsolicited access reply arriving before _bind() must not be trusted.
+        self.peer.queue.append(wire.encode(wire.ACCESS_REPLY, access_body(0)))
+        self.peer.access_reply = None
+        self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertEqual(self.reader.capture_mode, relay.CaptureMode.UNKNOWN)
+
+        # Access reply arriving during close must not alter an already observed photo mode.
+        self.clock = Clock()
+        self.peer = MemoryRelay(self.clock)
+        self.peer.access_reply = access_body(1)
+        original_send = self.peer.send
+
+        def send_with_close_access(packet):
+            plain = wire.decode(packet)
+            if wire.command(plain) == 0x00241207:
+                self.peer.queue.append(wire.encode(wire.ACCESS_REPLY, access_body(0)))
+            return original_send(packet)
+
+        self.peer.send = send_with_close_access
+        self.udp.return_value = self.peer
+        with patch.object(relay, 'monotonic', self.clock), patch.object(IPv4Address, 'is_global', True):
+            self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS)
+            self.device = Device(UID, lambda: self.reader)
+            self.attempt(Stage.CLOSE, Reason.UNCONFIRMED)
+        self.assertEqual(self.reader.capture_mode, relay.CaptureMode.PHOTO)

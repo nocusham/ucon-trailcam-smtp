@@ -3,7 +3,7 @@ import hashlib
 import unittest
 
 from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera import dl04_discovery, dl04_original, dl04_sd
+from ucon_trailcam_smtp.camera import dl04_discovery, dl04_original, dl04_relay, dl04_sd
 
 from .test_dl04_original import RECORD, metadata
 from .test_dl04_sd import T, page
@@ -47,3 +47,19 @@ class VectorTests(unittest.TestCase):
         blocks = dl04_original.OriginalBlocks(RECORD, metadata(bytes(12345)), dl04_original.DownloadEvidence())
         self.assertEqual(hashlib.sha256(blocks.request()[16:]).hexdigest(),
                          '81bb816b2e527488843c59adeeb32b319005637abf40fafefc9d56dd5e6c762e')
+
+    def test_access_reply_capture_mode_vectors(self):
+        self.assertEqual((wire.ACCESS_REPLY, wire.ACCESS_REPLY_SIZE, wire.ACCESS_CAPTURE_MODE_OFFSET),
+                         (0x00421206, 468, 413))
+        for raw_byte, expected in (
+            (1, dl04_relay.CaptureMode.PHOTO),
+            (0, dl04_relay.CaptureMode.VIDEO),
+            (2, dl04_relay.CaptureMode.UNKNOWN),
+        ):
+            body = bytearray(452)
+            body[397] = raw_byte  # 64-byte login prefix + DeviceInfo.uconmode byte 333
+            packet = wire.encode(wire.ACCESS_REPLY, bytes(body))
+            self.assertEqual(len(packet), 468)
+            plain = wire.decode(packet)
+            self.assertEqual(plain[413], raw_byte)
+            self.assertEqual(dl04_relay.parse_capture_mode(plain), expected)

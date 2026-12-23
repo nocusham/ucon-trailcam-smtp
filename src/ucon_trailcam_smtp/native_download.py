@@ -7,7 +7,7 @@ from .camera import CameraError, Device, Original, ReadSession, Reason, Stage
 from .camera.dl04 import TOLERANCE
 from .camera.dl04_discovery import DirectoryEvidence, discover_relays
 from .camera.dl04_metrics import Meter
-from .camera.dl04_relay import DL04Reader
+from .camera.dl04_relay import CaptureMode, DL04Reader
 from .camera_selection import relay_credentials
 from .cloud_image import validate_original
 from .queue_download import store_download
@@ -38,6 +38,9 @@ async def read_native(profile, device, stamp: int, others: list[int], claimed: s
     original = None
     try:
         with ReadSession(Device(uid, lambda: reader)) as session:
+            if reader.capture_mode == CaptureMode.VIDEO:
+                print(f'Camera {profile.name}: WARNING capture_mode=video; '
+                      'original photo delivery requires picture mode in Ucon.')
             session.list_events(max(0, stamp - TOLERANCE), stamp + TOLERANCE + 1)
             if meter:
                 meter.start('list_validated')

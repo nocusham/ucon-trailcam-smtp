@@ -141,6 +141,8 @@ class ProbeTests(unittest.TestCase):
 
     def test_single_session_reports_uncertain_close(self):
         result, = self.invoke(2, '--live')
+        self.assertEqual(result['capture_mode'], 'photo')
+        self.assertEqual(result['session']['capture_mode'], 'photo')
         self.assertEqual(result['session']['phase'], 'ready')
         self.assertEqual(result['session']['close'], 'reply')
         self.assertTrue(result['session']['local_closed'])
@@ -168,6 +170,7 @@ class ProbeTests(unittest.TestCase):
     def test_ambiguous_uid_never_reaches_relay(self):
         self.devices.append(self.camera)
         result, = self.invoke(1, '--live', '--reconnect-after', '30')
+        self.assertIsNone(result['capture_mode'])
         self.assertIsNone(result['session'])
         self.assertEqual(result['error_reason'], 'ambiguous')
         self.udp.assert_not_called()
@@ -197,3 +200,16 @@ class ProbeTests(unittest.TestCase):
                 probe.main(['--secrets-file', str(self.path), *args])
         self.assertFalse(self.requests)
         self.udp.assert_not_called()
+
+    def test_session_probe_reports_late_video_and_unknown_capture_modes(self):
+        from .test_dl04_relay import access_body
+
+        self.first.access_reply = None
+        self.first.late_access_reply = access_body(0, sentinel=b'PRIVATE-ACCESS-PAYLOAD')
+        self.second.access_reply = None
+        first, second = self.invoke(2, '--live', '--reconnect-after', '60')
+        self.assertEqual(first['capture_mode'], 'video')
+        self.assertEqual(first['session']['capture_mode'], 'video')
+        self.assertEqual(second['capture_mode'], 'unknown')
+        self.assertEqual(second['session']['capture_mode'], 'unknown')
+        self.assertNotIn('PRIVATE-ACCESS-PAYLOAD', json.dumps((first, second)))

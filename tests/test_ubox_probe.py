@@ -533,7 +533,7 @@ class UBoxProbeTests(unittest.TestCase):
                     'device_event': {
                         'device_uid': SECRET_UID,
                         'event_type': 1,
-                        'event_utc_sec': 1798031803,
+                        'event_utc_sec': 1700000123,
                         'pic_url': 'https://private.example/secret.jpg',
                     },
                 }] if push_calls == 1 else []
@@ -568,7 +568,8 @@ class UBoxProbeTests(unittest.TestCase):
         peers = []
 
         def make_session(uid, password, *, relay, alternatives=(), client_flag=0,
-                         device_user='admin', cloud_model_num=None, secrets_to_scrub=()):
+                         device_user='admin', cloud_model_num=None, wake_rounds=30,
+                         secrets_to_scrub=()):
             clock = _Clock()
             peer = _FakePeerSocket(
                 clock,
@@ -586,8 +587,9 @@ class UBoxProbeTests(unittest.TestCase):
             return ubox_probe.UBoxReadOnlySession(
                 uid, password, relay=relay, alternatives=alternatives,
                 client_flag=client_flag, device_user=device_user,
-                cloud_model_num=cloud_model_num, clock=clock,
-                socket_factory=lambda: peer, secrets_to_scrub=secrets_to_scrub,
+                cloud_model_num=cloud_model_num, wake_rounds=wake_rounds,
+                clock=clock, socket_factory=lambda: peer,
+                secrets_to_scrub=secrets_to_scrub,
             )
 
         def cloud_handler(request):
@@ -730,6 +732,16 @@ class UBoxProbeTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out.getvalue(), '')
         self.assertIn('UBOX_ACCOUNT and UBOX_PASSWORD are required', err.getvalue())
+
+    def test_wake_rounds_bounds_enforced(self):
+        parser = ubox_probe.build_parser()
+        for bad in ('0', '41'):
+            args = parser.parse_args(['--secrets-file', str(self.secrets), '--model-num', '2420', '--wake-rounds', bad])
+            with self.assertRaises(SystemExit) as ctx:
+                ubox_probe._validate_args(parser, args)
+            self.assertEqual(ctx.exception.code, 2)
+        ok_args = parser.parse_args(['--secrets-file', str(self.secrets), '--model-num', '2420', '--wake-rounds', '30'])
+        self.assertEqual(ubox_probe._validate_args(parser, ok_args).key, 'Europe/Berlin')
 
 
 if __name__ == '__main__':

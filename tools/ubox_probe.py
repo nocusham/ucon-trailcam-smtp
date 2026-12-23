@@ -61,7 +61,7 @@ from ucon_trailcam_smtp.ucon_auth import read_credentials
 _MAX_FRAME = 2 * 1024 * 1024
 _FILE_BLOCK_SIZE = 1200
 _WAKE_INTERVAL_S = 0.5
-_WAKE_ROUNDS = 20
+_WAKE_ROUNDS = 30
 _BIND_TIMEOUT_S = 16.0
 _BIND_INTERVAL_S = 1.0
 _SOF_MARKERS = frozenset((
@@ -1295,6 +1295,7 @@ async def run_p4p_probe(args, account: str, password: str, *, zone: ZoneInfo,
             client_flag=args.client_flag,
             device_user=device_user,
             cloud_model_num=cloud_model_num,
+            wake_rounds=args.wake_rounds,
             secrets_to_scrub=scrub,
         )
         try:
@@ -1385,6 +1386,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Optional independent SD card file to compare against --download-at')
     parser.add_argument('--reconnect-gap', type=int, metavar='SECONDS',
                         help='Opt-in second P4P session after this many seconds from local socket closure (5-600)')
+    parser.add_argument('--wake-rounds', type=int, default=_WAKE_ROUNDS, metavar='ROUNDS',
+                        help='Maximum 500 ms multi-relay wake rounds waiting for status 2 (1-40, default: 30 = 15s)')
     parser.add_argument('--client-flag', type=int, choices=(0, 1, 2), default=0,
                         help='P4P 0x00241205 byte-82 local session slot (default: 0)')
     return parser
@@ -1408,6 +1411,8 @@ def _validate_args(parser: argparse.ArgumentParser, args) -> ZoneInfo:
         return zone
     if args.uid is None and args.model_num is None:
         parser.error('Select a camera with --model-num or --uid (or use --watch-activity / --check-push-notifications)')
+    if not 1 <= args.wake_rounds <= 40:
+        parser.error('--wake-rounds must be between 1 and 40')
     if args.list_day is not None:
         try:
             dt.date.fromisoformat(args.list_day)

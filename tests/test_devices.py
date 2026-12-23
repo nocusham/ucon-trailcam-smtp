@@ -66,12 +66,12 @@ def login_ok():
     )
 
 
-def ubox_login_ok(api_dn='portal-uni-acc.ubiam.com'):
+def ubox_login_ok(api_dn='https://portal-uni-acc.ubiam.com'):
     data = {
         'Token': SECRET_TOKEN,
         'Token_secret': SECRET_TOKEN_SECRET,
         'uuid': SECRET_UUID,
-        'login_node': 'eu',
+        'login_node': 'us',
         'extra_login_secret': SECRET_EXTRA,
     }
     if api_dn is not None:
@@ -800,10 +800,10 @@ class DevicesCliTests(unittest.TestCase):
             row = next(line for line in stdout.splitlines() if uid in line)
             self.assertEqual(row.split()[-4:], ['-', '-', '-', '-'])
 
-        # Explicit --tz UTC works for UBox too.
+        # Explicit --tz UTC works for UBox too (also verify bare hostname api_dn).
         code_utc, out_utc, err_utc = self.run_cli(
             ['--provider', 'ubox', '--secrets-file', str(secrets), '--tz', 'UTC'],
-            transport=mock_ucon_transport([ubox_login_ok(), devices_ok(infos[:1])]),
+            transport=mock_ucon_transport([ubox_login_ok(api_dn='portal-uni-acc.ubiam.com'), devices_ok(infos[:1])]),
             now=1797960000,
         )
         self.assertEqual(code_utc, 0)
@@ -815,17 +815,26 @@ class DevicesCliTests(unittest.TestCase):
         secrets = self.write_ubox_secrets()
         bad_hosts = (
             'evil.example',
+            'https://evil.example',
             'portal-other.ubiam.com',
+            'https://portal-other.ubiam.com',
             'm1.ubianet.com',
             'http://portal-uni-acc.ubiam.com',
-            'https://portal-uni-acc.ubiam.com',
+            'HTTPS://portal-uni-acc.ubiam.com',
+            'https://https://portal-uni-acc.ubiam.com',
+            'https://',
             'portal-uni-acc.ubiam.com:8443',
+            'https://portal-uni-acc.ubiam.com:8443',
             'portal-uni-acc.ubiam.com/x',
+            'https://portal-uni-acc.ubiam.com/',
+            'https://portal-uni-acc.ubiam.com/x',
             'a@portal-uni-acc.ubiam.com',
+            'https://a@portal-uni-acc.ubiam.com',
             '127.0.0.1',
+            'https://127.0.0.1',
             '',
             '   ',
-            'portal-uni-acc.ubiam.com\r\nX-Inject: 1',
+            'https://portal-uni-acc.ubiam.com\r\nX-Inject: 1',
         )
         for bad_host in bad_hosts:
             for extra in ([], ['--toml']):

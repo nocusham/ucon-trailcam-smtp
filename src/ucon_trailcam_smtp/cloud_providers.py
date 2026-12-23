@@ -142,6 +142,21 @@ def validate_api_host(host: object, allowed_hosts: frozenset[str]) -> str:
     return normalized
 
 
+def validate_api_origin(value: object, allowed_hosts: frozenset[str]) -> str:
+    """Validate an assigned HTTPS origin or bare ASCII hostname against a fixed allowlist.
+
+    Live UBox logins return `svcloc.api_dn` with an `https://` prefix (for example
+    `https://portal-uni-acc.ubiam.com`). Only exact `https://<host>` or bare `<host>`
+    values with no port, path, query, fragment, userinfo, whitespace or IP literal are
+    accepted; plaintext `http://` and all other origins fail closed.
+    """
+    if type(value) is not str or not value or value != value.strip():
+        raise DisallowedApiHostError()
+    candidate = value[len('https://'):] if value.startswith('https://') else value
+    host = validate_api_host(candidate, allowed_hosts)
+    return f'https://{host}'
+
+
 def resolve_api_origin(provider: CloudProvider, login_data: Mapping[str, object]) -> str:
     """Return a validated HTTPS API origin for post-login calls without cross-portal fallback."""
     if not provider.allows_assigned_host:
@@ -153,5 +168,4 @@ def resolve_api_origin(provider: CloudProvider, login_data: Mapping[str, object]
         raise DisallowedApiHostError()
     if 'api_dn' not in svcloc:
         return provider.login_origin
-    host = validate_api_host(svcloc['api_dn'], provider.allowed_api_hosts)
-    return f'https://{host}'
+    return validate_api_origin(svcloc['api_dn'], provider.allowed_api_hosts)

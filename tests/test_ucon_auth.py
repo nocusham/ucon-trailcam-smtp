@@ -75,3 +75,38 @@ class CredentialTests(unittest.TestCase):
         self.assertTrue(creds == ('typed@example.invalid', 'typed-secret'))
         mock_input.assert_called_once_with('')
         self.assertEqual(stream.getvalue(), 'Ucon account: ')
+
+    def test_ubox_credentials_are_isolated_from_ucon_and_use_ubox_prompts(self):
+        import io
+        # Ucon credentials must never satisfy provider='ubox'.
+        with patch.dict('os.environ', {'UCON_ACCOUNT': 'ucon@example.invalid',
+                                       'UCON_PASSWORD': 'ucon-secret'}, clear=True), \
+             patch('builtins.input', side_effect=AssertionError('unexpected prompt')), \
+             patch('getpass.getpass', side_effect=AssertionError('unexpected prompt')):
+            with self.assertRaises(ValueError):
+                read_credentials(interactive=False, provider='ubox')
+
+        # UBox credentials must never satisfy provider='ucon'.
+        with patch.dict('os.environ', {'UBOX_ACCOUNT': 'ubox@example.invalid',
+                                       'UBOX_PASSWORD': 'ubox-secret'}, clear=True), \
+             patch('builtins.input', side_effect=AssertionError('unexpected prompt')), \
+             patch('getpass.getpass', side_effect=AssertionError('unexpected prompt')):
+            with self.assertRaises(ValueError):
+                read_credentials(interactive=False, provider='ucon')
+            creds = read_credentials(interactive=False, provider='ubox')
+        self.assertTrue(creds == ('ubox@example.invalid', 'ubox-secret'))
+
+        # Interactive UBox prompts write UBox-specific labels to prompt_stream.
+        stream = io.StringIO()
+        with patch.dict('os.environ', {}, clear=True), \
+             patch('builtins.input', return_value=' ubox-user@example.invalid ') as mock_input, \
+             patch('getpass.getpass', return_value='ubox-typed-secret') as mock_getpass:
+            creds = read_credentials(prompt_stream=stream, provider='ubox')
+        self.assertTrue(creds == ('ubox-user@example.invalid', 'ubox-typed-secret'))
+        mock_input.assert_called_once_with('')
+        self.assertEqual(stream.getvalue(), 'UBox account: ')
+        self.assertEqual(mock_getpass.call_args.args, ('UBox password: ',))
+        self.assertEqual(mock_getpass.call_args.kwargs['stream'], stream)
+
+        with self.assertRaises(ValueError):
+            read_credentials(interactive=False, provider='unknown')

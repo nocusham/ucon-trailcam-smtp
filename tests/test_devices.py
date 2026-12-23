@@ -20,7 +20,10 @@ from ucon_trailcam_smtp.camera_smtp import load_profiles
 
 SECRET_ACCOUNT = 'private-account@example.invalid'
 SECRET_PASSWORD = 'PrivateUconPassword!987'
+SECRET_UBOX_ACCOUNT = 'private-ubox@example.invalid'
+SECRET_UBOX_PASSWORD = 'PrivateUboxPassword!654'
 SECRET_TOKEN = 'SECRET-AUTH-TOKEN-XYZ999'
+SECRET_TOKEN_SECRET = 'SECRET-TOKEN-SECRET-ABC321'
 SECRET_UUID = 'secret-session-uuid-1234'
 SECRET_DEVICE_PWD = 'SECRET-RELAY-PWD-555'
 SECRET_HEADER_VALUE = 'SECRET-HEADER-VALUE-777'
@@ -28,7 +31,7 @@ SECRET_EXTRA = 'TOP-SECRET-EXTRA-FIELD-42'
 
 
 def mock_ucon_transport(replies, seen=None):
-    """Build an offline httpx.MockTransport returning scripted Ucon JSON replies."""
+    """Build an offline httpx.MockTransport returning scripted Ucon/UBox JSON replies."""
     queue = list(replies)
 
     def handler(request):
@@ -59,6 +62,23 @@ def login_ok():
                 'extra_login_secret': SECRET_EXTRA,
             },
         },
+        {'X-Secret-Echo': SECRET_HEADER_VALUE},
+    )
+
+
+def ubox_login_ok(api_dn='portal-uni-acc.ubiam.com'):
+    data = {
+        'Token': SECRET_TOKEN,
+        'Token_secret': SECRET_TOKEN_SECRET,
+        'uuid': SECRET_UUID,
+        'login_node': 'eu',
+        'extra_login_secret': SECRET_EXTRA,
+    }
+    if api_dn is not None:
+        data['svcloc'] = {'api_dn': api_dn}
+    return (
+        200,
+        {'code': 0, 'data': data},
         {'X-Secret-Echo': SECRET_HEADER_VALUE},
     )
 
@@ -98,12 +118,21 @@ class DevicesCliTests(unittest.TestCase):
         path.chmod(mode)
         return path
 
+    def write_ubox_secrets(self, name='ubox.env', mode=0o600):
+        return self.write_secrets(
+            name=name,
+            content=f'UBOX_ACCOUNT={SECRET_UBOX_ACCOUNT}\nUBOX_PASSWORD={SECRET_UBOX_PASSWORD}\n',
+            mode=mode,
+        )
+
     def run_cli(self, argv, *, transport=None, env=None, now=1797960000, interactive=False):
         args = devices_mod.build_parser().parse_args(argv)
         out, err = io.StringIO(), io.StringIO()
 
         async def discover(account, password):
-            return await devices_mod.fetch_devices(account, password, transport=transport)
+            return await devices_mod.fetch_devices(
+                account, password, provider=args.provider, transport=transport,
+            )
 
         env_map = {} if env is None else env
         with patch.dict(os.environ, env_map, clear=True):
@@ -124,7 +153,10 @@ class DevicesCliTests(unittest.TestCase):
         for forbidden in (
             SECRET_ACCOUNT,
             SECRET_PASSWORD,
+            SECRET_UBOX_ACCOUNT,
+            SECRET_UBOX_PASSWORD,
             SECRET_TOKEN,
+            SECRET_TOKEN_SECRET,
             SECRET_UUID,
             SECRET_DEVICE_PWD,
             SECRET_HEADER_VALUE,
@@ -667,6 +699,392 @@ class DevicesCliTests(unittest.TestCase):
         self.assertIn('SYNTHETICUID0077', out.getvalue())
         self.assertIn('strictly one active client', err.getvalue())
         self.assert_no_secrets(out.getvalue(), err.getvalue())
+
+    def test_ubox_discovery_numeric_online_state_control_chars_and_tz(self):
+        seen = []
+        infos = [
+            {
+                'device_uid': 'SYNTHETICUBOX001',
+                'device_name': '\x1b[32mXG-23\r\nWest\x00\x1b[0m',
+                'device_pwd': SECRET_DEVICE_PWD,
+                'secret_extra': SECRET_EXTRA,
+                'dynamic_info': {
+                    'device_uid': 'SYNTHETICUBOX001',
+                    'online_state': 2,  # numeric UBox online_state
+                    'battery': 98,
+                    'signal': 2,
+                    'is_battery_charging': False,
+                    'is_low_power': False,
+                    'latest_active_utc': 1797951000,
+                    'extra_nested': SECRET_EXTRA,
+                },
+            },
+            {
+                'device_uid': 'SYNTHETICUBOX002',
+                'device_name': '   ',
+                'device_pwd': SECRET_DEVICE_PWD,
+                'dynamic_info': {
+                    'device_uid': 'SYNTHETICUBOX002',
+                    'online_state': 0,
+                    'battery': 42,
+                    'signal': 4,
+                    'is_battery_charging': True,
+                    'is_low_power': False,
+                    'latest_active_utc': 1784118005,
+                },
+            },
+            {
+                'device_uid': 'SYNTHETICUBOX003',
+                'device_name': 'Invalid State Cam',
+                'dynamic_info': {
+                    'device_uid': 'SYNTHETICUBOX003',
+                    'online_state': True,  # bool must never be treated as int 1
+                    'battery': 101,
+                    'signal': -5,
+                    'latest_active_utc': 1797969999,
+                },
+            },
+            {
+                'device_uid': 'SYNTHETICUBOX004',
+                'device_name': 'Out Of Range Online',
+                'dynamic_info': {
+                    'device_uid': 'SYNTHETICUBOX004',
+                    'online_state': 1000,
+                },
+            },
+            {
+                'device_uid': 'SYNTHETICUBOX005',
+                'device_name': 'Negative Online',
+                'dynamic_info': {
+                    'device_uid': 'SYNTHETICUBOX005',
+                    'online_state': -1,
+                },
+            },
+        ]
+        secrets = self.write_ubox_secrets()
+        transport = mock_ucon_transport([ubox_login_ok(), devices_ok(infos)], seen=seen)
+        code, stdout, stderr = self.run_cli(
+            ['--provider', 'ubox', '--secrets-file', str(secrets)],
+            transport=transport,
+            now=1797960000,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, '')
+        self.assert_no_secrets(stdout, stderr)
+        self.assertEqual(
+            [str(req.url) for req in seen],
+            [
+                'https://portal-uni.ubianet.com/api/pub/account/login/v3',
+                'https://portal-uni-acc.ubiam.com/api/user/qry/device/list/v2',
+            ],
+        )
+        self.assertIn('app=ubox', seen[0].headers['X-UbiaAPI-CallContext'])
+        self.assertIn('os=android', seen[0].headers['X-UbiaAPI-CallContext'])
+        self.assertEqual(seen[1].headers['X-Ubia-Auth-UserToken'], SECRET_TOKEN)
+        self.assertIn('UBox account cameras (5 found; tz=Europe/Berlin):', stdout)
+        self.assertIn('close the UBox app', stdout)
+        self.assertIn('strictly one active client per UBox account', stdout)
+        self.assertIn('Keep this output private', stdout)
+        self.assertNotIn('\x1b', stdout)
+        self.assertNotIn('\x00', stdout)
+        row0 = next(line for line in stdout.splitlines() if 'SYNTHETICUBOX001' in line)
+        self.assertIn('XG-23 West', row0)
+        self.assertIn('  2  ', row0)
+        self.assertIn('98%', row0)
+        self.assertIn('2026-12-22 15:50:00 CET', row0)
+        row1 = next(line for line in stdout.splitlines() if 'SYNTHETICUBOX002' in line)
+        self.assertIn('(unnamed)', row1)
+        self.assertIn('  0  ', row1)
+        self.assertIn('42% (charging)', row1)
+        for uid in ('SYNTHETICUBOX003', 'SYNTHETICUBOX004', 'SYNTHETICUBOX005'):
+            row = next(line for line in stdout.splitlines() if uid in line)
+            self.assertEqual(row.split()[-4:], ['-', '-', '-', '-'])
+
+        # Explicit --tz UTC works for UBox too.
+        code_utc, out_utc, err_utc = self.run_cli(
+            ['--provider', 'ubox', '--secrets-file', str(secrets), '--tz', 'UTC'],
+            transport=mock_ucon_transport([ubox_login_ok(), devices_ok(infos[:1])]),
+            now=1797960000,
+        )
+        self.assertEqual(code_utc, 0)
+        self.assertEqual(err_utc, '')
+        self.assertIn('UBox account cameras (1 found; tz=UTC):', out_utc)
+        self.assertIn('2026-12-22 14:50:00 UTC', out_utc)
+
+    def test_ubox_disallowed_svcloc_hosts_rejected_before_second_request(self):
+        secrets = self.write_ubox_secrets()
+        bad_hosts = (
+            'evil.example',
+            'portal-other.ubiam.com',
+            'm1.ubianet.com',
+            'http://portal-uni-acc.ubiam.com',
+            'https://portal-uni-acc.ubiam.com',
+            'portal-uni-acc.ubiam.com:8443',
+            'portal-uni-acc.ubiam.com/x',
+            'a@portal-uni-acc.ubiam.com',
+            '127.0.0.1',
+            '',
+            '   ',
+            'portal-uni-acc.ubiam.com\r\nX-Inject: 1',
+        )
+        for bad_host in bad_hosts:
+            for extra in ([], ['--toml']):
+                with self.subTest(bad_host=bad_host, extra=extra):
+                    seen = []
+                    code, stdout, stderr = self.run_cli(
+                        ['--provider', 'ubox', '--secrets-file', str(secrets), *extra],
+                        transport=mock_ucon_transport([ubox_login_ok(api_dn=bad_host)], seen=seen),
+                    )
+                    self.assertEqual(code, 1)
+                    self.assertEqual(stdout, '')
+                    self.assertEqual(len(seen), 1)
+                    self.assertIn('stage=login category=disallowed_host', stderr)
+                    if bad_host.strip():
+                        self.assertNotIn(bad_host, stderr)
+                        self.assertNotIn(bad_host, stdout)
+                    self.assert_no_secrets(stdout, stderr)
+
+    def test_cross_provider_credentials_never_leak_or_fallback(self):
+        # Only UCON_* present -> --provider ubox must fail without any HTTP request.
+        ucon_only = self.write_secrets('ucon_only.env')
+        seen = []
+        code, stdout, stderr = self.run_cli(
+            ['--provider', 'ubox', '--secrets-file', str(ucon_only)],
+            transport=mock_ucon_transport([], seen=seen),
+            env={'UCON_ACCOUNT': SECRET_ACCOUNT, 'UCON_PASSWORD': SECRET_PASSWORD},
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, '')
+        self.assertEqual(seen, [])
+        self.assertIn('UBOX_ACCOUNT and UBOX_PASSWORD are required', stderr)
+        self.assert_no_secrets(stdout, stderr)
+
+        # Only UBOX_* present -> --provider ucon (and default) must fail without any HTTP request.
+        ubox_only = self.write_ubox_secrets('ubox_only.env')
+        for argv in ([], ['--provider', 'ucon']):
+            seen = []
+            code, stdout, stderr = self.run_cli(
+                [*argv, '--secrets-file', str(ubox_only)],
+                transport=mock_ucon_transport([], seen=seen),
+                env={'UBOX_ACCOUNT': SECRET_UBOX_ACCOUNT, 'UBOX_PASSWORD': SECRET_UBOX_PASSWORD},
+            )
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, '')
+            self.assertEqual(seen, [])
+            self.assertIn('UCON_ACCOUNT and UCON_PASSWORD are required', stderr)
+            self.assert_no_secrets(stdout, stderr)
+
+        # Combined file: each provider sends ONLY its own credentials to its own portal.
+        both = self.write_secrets(
+            'both.env',
+            content=(
+                f'UCON_ACCOUNT={SECRET_ACCOUNT}\nUCON_PASSWORD={SECRET_PASSWORD}\n'
+                f'UBOX_ACCOUNT={SECRET_UBOX_ACCOUNT}\nUBOX_PASSWORD={SECRET_UBOX_PASSWORD}\n'
+            ),
+        )
+        seen_ubox = []
+        code_ubox, _, _ = self.run_cli(
+            ['--provider', 'ubox', '--secrets-file', str(both)],
+            transport=mock_ucon_transport([ubox_login_ok(), devices_ok([])], seen=seen_ubox),
+        )
+        self.assertEqual(code_ubox, 0)
+        self.assertEqual(str(seen_ubox[0].url), 'https://portal-uni.ubianet.com/api/pub/account/login/v3')
+        ubox_login_payload = json.loads(seen_ubox[0].content)
+        self.assertEqual(ubox_login_payload['account'], SECRET_UBOX_ACCOUNT)
+        self.assertEqual(ubox_login_payload['password'], protocol.encode_password(SECRET_UBOX_PASSWORD))
+        self.assertNotIn(SECRET_ACCOUNT, seen_ubox[0].content.decode('utf-8'))
+
+        seen_ucon = []
+        code_ucon, _, _ = self.run_cli(
+            ['--provider', 'ucon', '--secrets-file', str(both)],
+            transport=mock_ucon_transport([login_ok(), devices_ok([])], seen=seen_ucon),
+        )
+        self.assertEqual(code_ucon, 0)
+        self.assertEqual(str(seen_ucon[0].url), 'https://portal-uni-acc.ubiam.com/api/v3/login')
+        ucon_login_payload = json.loads(seen_ucon[0].content)
+        self.assertEqual(ucon_login_payload['account'], SECRET_ACCOUNT)
+        self.assertEqual(ucon_login_payload['password'], protocol.encode_password(SECRET_PASSWORD))
+        self.assertNotIn(SECRET_UBOX_ACCOUNT, seen_ucon[0].content.decode('utf-8'))
+
+    def test_ubox_toml_output_loads_with_tomllib_and_load_profiles(self):
+        secrets = self.write_ubox_secrets()
+        infos = [
+            {'device_uid': 'UBOX-UID-XG23', 'device_name': 'XEGA Wald', 'device_pwd': SECRET_DEVICE_PWD},
+            {'device_uid': 'UBOX-UID-WT08', 'device_name': 'WOLFANG Süd', 'device_pwd': SECRET_DEVICE_PWD},
+        ]
+        code, stdout, stderr = self.run_cli(
+            ['--provider', 'ubox', '--secrets-file', str(secrets), '--toml'],
+            transport=mock_ucon_transport([ubox_login_ok(), devices_ok(infos)]),
+        )
+        self.assertEqual(code, 0)
+        self.assert_no_secrets(stdout, stderr)
+        self.assertIn('close the UBox app', stderr)
+        self.assertIn('Keep this output private', stderr)
+        self.assertIn('#65 Phase 2 / #32', stderr)
+        self.assertIn('# UBox device name: XEGA Wald', stdout)
+        self.assertIn('# Keep enabled = false: UBox worker support is pending #65 Phase 2 / #32.', stdout)
+        self.assertNotIn('Reminder:', stdout)
+
+        parsed = tomllib.loads(stdout)
+        self.assertEqual([c['uid'] for c in parsed['cameras']], ['UBOX-UID-XG23', 'UBOX-UID-WT08'])
+        self.assertEqual([c['enabled'] for c in parsed['cameras']], [False, False])
+
+        cfg_path = self.root / 'ubox_generated.toml'
+        cfg_path.write_text(stdout, encoding='utf-8')
+        profiles = load_profiles(cfg_path)
+        self.assertEqual(len(profiles), 2)
+        self.assertTrue(all(not profile.enabled for profile in profiles))
+
+        # Empty UBox list emits empty stdout and UBox notice on stderr.
+        code_e, out_e, err_e = self.run_cli(
+            ['--provider', 'ubox', '--secrets-file', str(secrets), '--toml'],
+            transport=mock_ucon_transport([ubox_login_ok(), devices_ok([])]),
+        )
+        self.assertEqual(code_e, 0)
+        self.assertEqual(out_e, '')
+        self.assertIn('No cameras found in this UBox account.', err_e)
+        self.assertIn('close the UBox app', err_e)
+
+    def test_ubox_errors_redirects_prompts_secrets_and_no_side_effects(self):
+        secrets = self.write_ubox_secrets()
+        cases = (
+            ('http_401', [(401, {'msg': SECRET_EXTRA}, {'X-Secret': SECRET_HEADER_VALUE})], 'http_status=401'),
+            ('http_500', [ubox_login_ok(), (500, {'msg': SECRET_EXTRA}, {'X-Secret': SECRET_HEADER_VALUE})], 'http_status=500'),
+            ('http_302', [(302, b'', {'Location': f'https://evil.example/?tok={SECRET_TOKEN}'})], 'http_status=302'),
+            ('api_20005', [(200, {'code': 20005, 'msg': SECRET_EXTRA}, {'X-Secret': SECRET_HEADER_VALUE})], 'api_code=20005'),
+            ('invalid_json', [(200, b'not-json ' + SECRET_EXTRA.encode(), {})], 'category=invalid_json'),
+            ('transport_exc', [httpx.ConnectError(f'failed {SECRET_UBOX_PASSWORD} {SECRET_TOKEN_SECRET}')], 'category=connect_error'),
+        )
+        for label, replies, expected in cases:
+            with self.subTest(label=label):
+                seen = []
+                code, stdout, stderr = self.run_cli(
+                    ['--provider', 'ubox', '--secrets-file', str(secrets)],
+                    transport=mock_ucon_transport(replies, seen=seen),
+                )
+                self.assertEqual(code, 1)
+                self.assertEqual(stdout, '')
+                self.assertIn(expected, stderr)
+                if label == 'http_302':
+                    self.assertEqual(len(seen), 1)
+                    self.assertNotIn('evil.example', stderr)
+                self.assert_no_secrets(stdout, stderr)
+
+        # Unexpected exception must never leak secrets.
+        args = devices_mod.build_parser().parse_args(['--provider', 'ubox', '--secrets-file', str(secrets)])
+        out, err = io.StringIO(), io.StringIO()
+
+        async def boom(account, password):
+            raise RuntimeError(f'boom {SECRET_UBOX_ACCOUNT} {SECRET_UBOX_PASSWORD} {SECRET_TOKEN_SECRET}')
+
+        with patch.dict(os.environ, {}, clear=True):
+            code = devices_mod.asyncio.run(
+                devices_mod.run(args, out=out, err=err, discover=boom, interactive=False)
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(out.getvalue(), '')
+        self.assertIn('category=unexpected', err.getvalue())
+        self.assert_no_secrets(out.getvalue(), err.getvalue())
+
+        # Mode 0400 works; 0644, symlink and missing fail closed without prompts or HTTP.
+        ro = self.write_ubox_secrets('ubox_ro.env', mode=0o400)
+        code_ro, out_ro, err_ro = self.run_cli(
+            ['--provider', 'ubox', '--secrets-file', str(ro)],
+            transport=mock_ucon_transport([ubox_login_ok(), devices_ok([])]),
+        )
+        self.assertEqual(code_ro, 0)
+        self.assertEqual(err_ro, '')
+        self.assertIn('UBox account cameras (0 found', out_ro)
+
+        bad_mode = self.write_ubox_secrets('ubox_bad.env', mode=0o644)
+        code_bm, out_bm, err_bm = self.run_cli(
+            ['--provider', 'ubox', '--secrets-file', str(bad_mode)],
+            transport=mock_ucon_transport([]),
+            interactive=True,
+        )
+        self.assertEqual(code_bm, 1)
+        self.assertEqual(out_bm, '')
+        self.assertIn('mode 400 or 600', err_bm)
+
+        link = self.root / 'ubox_link.env'
+        link.symlink_to(ro)
+        code_ln, _, err_ln = self.run_cli(
+            ['--provider', 'ubox', '--secrets-file', str(link)],
+            transport=mock_ucon_transport([]),
+            interactive=True,
+        )
+        self.assertEqual(code_ln, 1)
+        self.assertIn('Cannot safely open credential file', err_ln)
+
+        # Interactive UBox prompts write to stderr and leave --toml stdout pure.
+        infos = [{'device_uid': 'UBOX-PROMPT-01', 'device_name': 'Prompted UBox'}]
+        with patch('builtins.input', return_value=f' {SECRET_UBOX_ACCOUNT} ') as mock_input, \
+             patch('getpass.getpass', return_value=SECRET_UBOX_PASSWORD) as mock_getpass:
+            code_i, out_i, err_i = self.run_cli(
+                ['--provider', 'ubox', '--toml'],
+                transport=mock_ucon_transport([ubox_login_ok(), devices_ok(infos)]),
+                interactive=True,
+            )
+        self.assertEqual(code_i, 0)
+        mock_input.assert_called_once_with('')
+        self.assertEqual(mock_getpass.call_args.args, ('UBox password: ',))
+        self.assertIn('UBox account: ', err_i)
+        self.assert_no_secrets(out_i, err_i)
+        self.assertEqual(tomllib.loads(out_i)['cameras'][0]['uid'], 'UBOX-PROMPT-01')
+
+        # No files, SQLite DBs, network sockets or SMTP during UBox run.
+        import smtplib
+        import socket
+        real_socket = socket.socket
+
+        def guard_socket(family=socket.AF_INET, *args, **kwargs):
+            if family in (socket.AF_INET, socket.AF_INET6):
+                raise AssertionError('No network/relay UDP or TCP socket may be opened')
+            return real_socket(family, *args, **kwargs)
+
+        work = self.root / 'empty-ubox-cwd'
+        work.mkdir()
+        previous_cwd = os.getcwd()
+        try:
+            os.chdir(work)
+            with patch.object(sqlite3, 'connect', side_effect=AssertionError('SQLite must not be opened')), \
+                 patch.object(smtplib, 'SMTP', side_effect=AssertionError('SMTP must not be used')), \
+                 patch.object(smtplib, 'SMTP_SSL', side_effect=AssertionError('SMTP_SSL must not be used')), \
+                 patch.object(socket, 'create_connection', side_effect=AssertionError('No TCP connection allowed')), \
+                 patch.object(socket, 'socket', side_effect=guard_socket):
+                code_c, out_c, err_c = self.run_cli(
+                    ['--provider', 'ubox', '--secrets-file', str(secrets)],
+                    transport=mock_ucon_transport([ubox_login_ok(), devices_ok(infos)]),
+                )
+        finally:
+            os.chdir(previous_cwd)
+        self.assertEqual(code_c, 0)
+        self.assertEqual(err_c, '')
+        self.assertEqual(list(work.iterdir()), [])
+        self.assertIn('UBOX-PROMPT-01', out_c)
+
+        # Invalid --provider rejected by argparse before credentials or network.
+        from contextlib import redirect_stderr
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            with self.assertRaises(SystemExit) as caught:
+                devices_mod.main(['--provider', 'invalid'])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn('--provider', buf.getvalue())
+
+        # Dispatch through trailcam_service.main with --provider ubox.
+        from contextlib import redirect_stdout
+        from unittest.mock import AsyncMock
+        out_s, err_s = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, {}, clear=True), \
+             patch('ucon_trailcam_smtp.devices.fetch_devices', new=AsyncMock(return_value=infos)) as mock_fetch, \
+             redirect_stdout(out_s), redirect_stderr(err_s):
+            code_s = trailcam_service.main(['devices', '--provider', 'ubox', '--secrets-file', str(secrets), '--toml'])
+        self.assertEqual(code_s, 0)
+        mock_fetch.assert_awaited_once_with(SECRET_UBOX_ACCOUNT, SECRET_UBOX_PASSWORD, provider='ubox')
+        self.assertIn('UBOX-PROMPT-01', out_s.getvalue())
+        self.assertIn('#65 Phase 2 / #32', err_s.getvalue())
+        self.assert_no_secrets(out_s.getvalue(), err_s.getvalue())
 
 
 if __name__ == '__main__':

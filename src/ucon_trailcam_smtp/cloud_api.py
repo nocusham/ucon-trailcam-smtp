@@ -1,8 +1,15 @@
-"""Ucon account-scoped REST API, shared by intake and diagnostic tools."""
+"""Account-scoped UBIA REST API (Ucon and UBox), shared by intake and CLI tools."""
+import re
 from uuid import uuid4
 
 import httpx
 from ucon_trailcam_smtp.camera import ucon_protocol as protocol
+from ucon_trailcam_smtp.cloud_providers import (
+    DEFAULT_PROVIDER,
+    DisallowedApiHostError,
+    get_provider,
+    resolve_api_origin,
+)
 from ucon_trailcam_smtp.safe_diagnostics import error_kind
 from ucon_trailcam_smtp.camera_selection import SelectionError, select_device
 
@@ -16,9 +23,10 @@ class ApiError(Exception):
         self.diagnostic_kind = diagnostic_kind
 
 
-async def post_json(client, path, headers, body, stage):
+async def post_json(client, path, headers, body, stage, *, origin=None):
+    base = protocol.ORIGIN if origin is None else origin
     try:
-        response = await client.post(protocol.ORIGIN + path, headers=headers, json=body)
+        response = await client.post(base + path, headers=headers, json=body)
     except httpx.HTTPError as exc:
         raise ApiError(f'{stage}: transport failure ({error_kind(exc)})', stage=stage,
                        diagnostic_kind=error_kind(exc)) from None
@@ -41,20 +49,55 @@ async def post_json(client, path, headers, body, stage):
     return data
 
 
-async def discover_devices(client, account, password):
-    app_uuid = str(uuid4())
-    login = await post_json(client, protocol.LOGIN, protocol.headers(app_uuid),
-                            protocol.login_body(account, protocol.encode_password(password)), 'login')
-    token = login.get('Token') or login.get('token')
-    if not isinstance(token, str) or not token:
+def _post_provider(client, path, headers, body, stage, *, origin):
+    if origin == protocol.ORIGIN:
+        return post_json(client, path, headers, body, stage)
+    return post_json(client, path, headers, body, stage, origin=origin)
+
+
+def _extract_session(login, fallback_uuid):
+    if 'Token' in login and 'token' in login and login['Token'] != login['token']:
+        raise ApiError('login: conflicting token fields', stage='login', diagnostic_kind='invalid_schema')
+    token = login.get('Token', login.get('token'))
+    if not isinstance(token, str) or not re.fullmatch(r'[!-~]+', token):
         raise ApiError('login: missing token', stage='login', diagnostic_kind='invalid_schema')
-    headers = protocol.headers(login.get('uuid', app_uuid), token)
-    return headers, await list_devices(client, headers)
+    raw_uuid = login.get('uuid')
+    session_uuid = fallback_uuid if raw_uuid is None else raw_uuid
+    if not isinstance(session_uuid, str) or not re.fullmatch(r'[a-zA-Z0-9._-]+', session_uuid):
+        raise ApiError('login: invalid session uuid', stage='login', diagnostic_kind='invalid_schema')
+    return token, session_uuid
 
 
-async def list_devices(client, headers):
-    return (await post_json(client, protocol.DEVICES, headers, {},
-                            'device discovery')).get('infos')
+async def discover_devices(client, account, password, *, provider=DEFAULT_PROVIDER):
+    spec = get_provider(provider)
+    app_uuid = str(uuid4())
+    login = await _post_provider(
+        client,
+        spec.login_path,
+        spec.headers(app_uuid),
+        spec.login_body(account, protocol.encode_password(password)),
+        'login',
+        origin=spec.login_origin,
+    )
+    token, session_uuid = _extract_session(login, app_uuid)
+    try:
+        api_origin = resolve_api_origin(spec, login)
+    except DisallowedApiHostError:
+        raise ApiError('login: disallowed API host', stage='login', diagnostic_kind='disallowed_host') from None
+    headers = spec.headers(session_uuid, token)
+    if spec.name == DEFAULT_PROVIDER:
+        return headers, await list_devices(client, headers)
+    return headers, await list_devices(client, headers, provider=spec.name, origin=api_origin)
+
+
+async def list_devices(client, headers, *, provider=DEFAULT_PROVIDER, origin=None):
+    spec = get_provider(provider)
+    target_origin = spec.login_origin if origin is None else origin
+    if target_origin not in spec.allowed_origins:
+        raise ApiError('device discovery: disallowed API host', stage='device discovery',
+                       diagnostic_kind='disallowed_host')
+    return (await _post_provider(client, spec.devices_path, headers, {},
+                                 'device discovery', origin=target_origin)).get('infos')
 
 
 async def authenticate(client, account, password, index, *, camera_uid=None):

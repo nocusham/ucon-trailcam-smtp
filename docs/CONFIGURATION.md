@@ -17,7 +17,7 @@ timezone = "Europe/Berlin"
 | Table and key | Type | Default or requirement | Values and effect |
 | --- | --- | --- | --- |
 | `[[cameras]].name` | String | Required | Unique local alias, 1–64 ASCII letters, digits, `_` or `-`. Used for CLI selection and subjects. |
-| `[[cameras]].uid` | String | Required | Unique stable Ucon device UID. Use `ucon-trailcam-smtp devices` (or `--toml`) to discover account UIDs and generate disabled starter blocks. Array indices are legacy diagnostic selectors. |
+| `[[cameras]].uid` | String | Required | Unique stable account device UID. Use `ucon-trailcam-smtp devices` (or `--provider ubox`, plus `--toml`) to discover account UIDs and generate disabled starter blocks. Array indices are legacy diagnostic selectors. |
 | `[[cameras]].enabled` | Boolean | `true` | Includes the camera in configured service and configured selection. Historical resolution can inspect disabled profiles. |
 | `[[cameras]].inactivity_warning` | Boolean | `false` | Allows inactivity monitoring for this camera. Mail requires current cloud-reported activity evidence. [Alarm rules](ALERTS.md#camera-activity) |
 | `[[cameras]].inactivity_days` | Integer | `7` | 1–365 days since activity. |
@@ -26,7 +26,7 @@ timezone = "Europe/Berlin"
 | `[cameras.download].reader` | String | Required for enabled cameras | Set to `"native"` for the DEATTI DL04 in photo mode. |
 | `[cameras.download].camera_timezone` | String | Required for the native reader | IANA zone the camera used to name SD photos at capture. |
 
-During initial setup, run `ucon-trailcam-smtp devices --secrets-file "$INSTALL/config/.env" --toml` (with workers stopped and the Ucon app closed) to generate schema-2 `[[cameras]]` templates with `enabled = false`, then review aliases, `camera_timezone` and `[[cameras.smtp_routes]]` before enabling a camera. [Account camera discovery](SERVICE.md#account-camera-discovery)
+During initial setup, run `ucon-trailcam-smtp devices --secrets-file "$INSTALL/config/.env" --toml` (or add `--provider ubox` for a UBox account, with workers stopped and the matching provider app closed) to generate schema-2 `[[cameras]]` templates with `enabled = false`, then review aliases, `camera_timezone` and `[[cameras.smtp_routes]]` before enabling a Ucon camera. Keep `enabled = false` for UBox cameras until multi-provider worker support lands in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 2 / [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32). [Account camera discovery](SERVICE.md#account-camera-discovery)
 
 ### DL04 reader selection
 

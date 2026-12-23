@@ -680,3 +680,32 @@ class ServiceTests(unittest.TestCase):
             with batch_lock(self.queue):
                 self.invoke(history=history, expect=1)
         self.assertFalse(self.calls)
+
+    def test_worker_warns_on_video_capture_mode_without_breaking_download(self):
+        from .test_dl04_relay import access_body
+
+        # Photo mode emits no capture-mode warning.
+        self.peer()
+        photo_out = self.invoke()
+        self.assertNotIn('capture_mode=video', photo_out)
+        self.assertEqual(self.states(), {'first': 'downloaded'})
+
+        # Video mode delivered during media phase logs a redacted warning and preserves download behavior.
+        self.items.append(item('second', STAMP + 10))
+        self.now += 60
+        video_peer = self.peer(STAMP + 10, SECOND)
+        video_peer.access_reply = None
+        video_peer.late_access_reply = access_body(0, sentinel=b'PRIVATE-VIDEO-ACCESS')
+        video_out = self.invoke()
+        self.assertIn('Camera fixture: WARNING capture_mode=video;', video_out)
+        self.assertNotIn('PRIVATE-VIDEO-ACCESS', video_out)
+        self.assertEqual(self.states(), {'first': 'downloaded', 'second': 'downloaded'})
+
+        # Missing/unknown access reply emits no warning and preserves download behavior.
+        self.items.append(item('third', STAMP + 20))
+        self.now += 60
+        unknown_peer = self.peer(STAMP + 20, HD)
+        unknown_peer.access_reply = None
+        unknown_out = self.invoke()
+        self.assertNotIn('capture_mode=video', unknown_out)
+        self.assertEqual(self.states(), {'first': 'downloaded', 'second': 'downloaded', 'third': 'downloaded'})

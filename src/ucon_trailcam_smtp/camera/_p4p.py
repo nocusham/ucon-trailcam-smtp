@@ -43,6 +43,11 @@ MAGIC = b'\x07\x18\x10\x00'
 MAX_PACKET = 1516
 DIRECTORY_REPLY = 0x00821052
 WAKE_REPLY = 0x00421202
+ACCESS_REPLY = 0x00421206
+ACCESS_REPLY_SIZE = 468
+# Decoded 0x00421206 layout: 16-byte P4P header + 64-byte login prefix + 388-byte DeviceInfo buffer.
+# Ucon reads DeviceInfo.uconmode at zero-based byte 333 of that buffer (body offset 397, packet offset 413).
+ACCESS_CAPTURE_MODE_OFFSET = 413
 RELAY_DATA = 0x0042140A
 CLOSE_REPLY = 0x00421208
 _KEY = int.from_bytes(b'I believe 1 ^ill', 'little')

@@ -3,6 +3,7 @@ import secrets
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass
+from enum import StrEnum
 from socket import AF_INET, SOCK_DGRAM, socket
 from time import monotonic
 from zoneinfo import ZoneInfo
@@ -16,6 +17,33 @@ from .dl04_metrics import MeasuredSocket, Meter
 
 _MAX_FRAME = 2 * 1024 * 1024
 _READ_SETTINGS = dl04_sd.SETTINGS
+
+
+class CaptureMode(StrEnum):
+    """Allowlisted read-only DL04 capture mode from the P4P login access reply."""
+    PHOTO = 'photo'
+    VIDEO = 'video'
+    UNKNOWN = 'unknown'
+
+
+def parse_capture_mode(plain: bytes) -> CaptureMode:
+    """Parse read-only DL04 capture mode from a decoded 468-byte 0x00421206 access reply.
+
+    Fails closed to CaptureMode.UNKNOWN on any unexpected command, length, header,
+    or byte value. Never exposes raw packet contents.
+    """
+    if (not isinstance(plain, (bytes, bytearray))
+            or len(plain) != wire.ACCESS_REPLY_SIZE
+            or plain[:4] != wire.MAGIC
+            or int.from_bytes(plain[4:6], 'little') != wire.ACCESS_REPLY_SIZE - 16
+            or wire.command(plain) != wire.ACCESS_REPLY):
+        return CaptureMode.UNKNOWN
+    value = plain[wire.ACCESS_CAPTURE_MODE_OFFSET]
+    if value == 1:
+        return CaptureMode.PHOTO
+    if value == 0:
+        return CaptureMode.VIDEO
+    return CaptureMode.UNKNOWN
 
 
 @dataclass
@@ -33,6 +61,7 @@ class SessionEvidence:
     wake_ack_ms: int | None = None
     bound_ms: int | None = None
     first_media_ms: int | None = None
+    capture_mode: CaptureMode = CaptureMode.UNKNOWN
     settings_acked: bool = False
     listing: dl04_sd.ListEvidence | None = None
     list_acked: bool = False
@@ -101,8 +130,31 @@ class DL04Reader:
         self._buffer = bytearray()
         self.inventory: tuple[Recording, ...] = ()
         self._predates_ack = False
+        self._capture_mode_seen = False
+        self._capture_mode_conflict = False
         self._clock_start = self._next_bind = 0.0
         self.evidence = SessionEvidence()
+
+    @property
+    def capture_mode(self) -> CaptureMode:
+        """Observed read-only capture mode from the login access reply."""
+        return self.evidence.capture_mode
+
+    def _observe_access_reply(self, reply: bytes) -> None:
+        if (wire.command(reply) != wire.ACCESS_REPLY
+                or self.evidence.phase not in ('binding', 'media', 'settings')):
+            return
+        if self._capture_mode_conflict:
+            return
+        parsed = parse_capture_mode(reply)
+        if not self._capture_mode_seen:
+            self._capture_mode_seen = True
+            self.evidence.capture_mode = parsed
+            if parsed == CaptureMode.UNKNOWN:
+                self._capture_mode_conflict = True
+        elif parsed != self.evidence.capture_mode:
+            self._capture_mode_conflict = True
+            self.evidence.capture_mode = CaptureMode.UNKNOWN
 
     def _send(self, packet: bytes) -> None:
         assert self._udp is not None
@@ -170,6 +222,8 @@ class DL04Reader:
             until = min(deadline, monotonic() + 1)
             while monotonic() < until:
                 reply = self._receive(deadline, poll_until=until)
+                if reply is not None:
+                    self._observe_access_reply(reply)
                 if reply and matches_requested_conv(reply, conv):
                     self.evidence.bound_ms = round((monotonic() - self._start) * 1000)
                     self.meter.start('bound')
@@ -200,7 +254,13 @@ class DL04Reader:
         self._kcp.update(int((now - self._clock_start) * 1000))
         self._flush()
         reply = self._receive(deadline, poll_until=now + 0.02)
-        if not reply or wire.command(reply) != wire.RELAY_DATA:
+        if not reply:
+            return []
+        command = wire.command(reply)
+        if command == wire.ACCESS_REPLY:
+            self._observe_access_reply(reply)
+            return []
+        if command != wire.RELAY_DATA:
             return []
         if not wire.valid_segments(reply[16:], int.from_bytes(self._alive[24:28], 'little')):
             self.evidence.rejected_kcp += 1

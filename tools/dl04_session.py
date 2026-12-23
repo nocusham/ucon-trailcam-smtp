@@ -22,7 +22,11 @@ from ucon_trailcam_smtp.camera.dl04_discovery import (
     relay_address,
 )
 from ucon_trailcam_smtp.camera.dl04_metrics import Measurements, Meter
-from ucon_trailcam_smtp.camera.dl04_relay import DL04Reader, SessionEvidence
+from ucon_trailcam_smtp.camera.dl04_relay import (
+    CaptureMode,
+    DL04Reader,
+    SessionEvidence,
+)
 from ucon_trailcam_smtp.camera.ucon import UconAccount
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 
@@ -34,6 +38,7 @@ class Attempt:
     measurements: Measurements | None = None
     battery: int | None = None
     signal: int | None = None
+    capture_mode: CaptureMode | None = None
     session: SessionEvidence | None = None
     directory: DirectoryEvidence | None = None
     idle_ms: int | None = None
@@ -131,6 +136,8 @@ class SessionProbe:
         finally:
             self._targets = ()
             self.meter = None
+            if attempt.session is not None:
+                attempt.capture_mode = attempt.session.capture_mode
             if start is not None:
                 self.previous_end = monotonic()
                 attempt.elapsed_ms = round((self.previous_end - start) * 1000)

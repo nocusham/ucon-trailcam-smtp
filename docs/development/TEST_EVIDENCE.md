@@ -101,6 +101,23 @@ This run verifies sustained SDK-free single-route DL04 operation, 24-hour retent
 
 This smoke test verifies live Ucon account discovery and schema-2 template generation without relay sessions, camera wakes, SMTP or database writes. It covers the Ucon account endpoint only (not UBox) and leaves the approved Phase G production baseline (`2a3ecbbbf744`) and separate multi-route acceptance ([#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56)) unchanged. [Account camera discovery](../SERVICE.md#account-camera-discovery)
 
+## DL04 capture-mode readback (2026-12-23)
+
+**[Issue #34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34).** Strictly read-only three-way live comparison on the reference DEATTI DL04 (H4) running firmware `2167.0.13.46`, followed by native readback implementation and offline verification. No write command (no IOCTRL `74`) was sent from code; capture mode was toggled manually in Ucon Android between three fresh authenticated read-only sessions with all other account clients stopped. Runtime dependency pins and SQLite schema 2 remained unchanged.
+
+| Run | Ucon mode confirmed before session | Observed UDP/RDT responses | `0x00421206` body offset `397` / packet offset `413` | `961` (368 B) byte `333` | Close and local socket |
+| --- | --- | --- | ---: | ---: | --- |
+| A | Picture (photo) | `0x00421406` (36 B, `binding`), `0x00421206` (468 B / 452 B body, `media`), `961` (368 B, `settings`, ACKed) | `1` | `0` | 52 B reply (`status_zero=true`), `local_closed=true` |
+| B | Video | Same sequence (`0x00421406` in `binding`, `0x00421206` in `media`, `961` in `settings`) | `0` | `0` | 52 B reply (`status_zero=true`), `local_closed=true` |
+| C | Picture (restored) | Same sequence (`0x00421406` in `binding`, `0x00421206` in `media`, `961` in `settings`) | `1` | `0` | 52 B reply (`status_zero=true`), `local_closed=true` |
+
+- **Three-way sanitized offline diff (`A == C != B`):** Exactly **one** byte across all observed UDP replies (`0x00421206` 452-byte body, `0x00421406` 20-byte body), RDT control frames (`961` 368-byte body) and 31 non-sensitive cloud `device_list` scalar fields correlated deterministically with capture mode: decoded `0x00421206` body offset `397` (decoded packet offset `413` = 16-byte P4P envelope header + 64-byte login prefix + zero-based byte `333` of the 388-byte `DeviceInfo` buffer, reconciling [the Ucon 2.0.13 APK analysis](UBOX_UCON_APP_ANALYSIS.md#dl04-capture-mode-readback)).
+- **Other observed sources:** `0x00421206` also had 14 per-session unstable bytes (`A != C`); `0x00421406` had 8 unstable bytes and 0 mode-correlated bytes; `961` had 1 unstable byte and 0 mode-correlated bytes; no RDT reply to `8474` (`COMPANION`) appeared during `settings` or a 1-second read-only settle window; all 31 inspected cloud scalar fields showed 0 mode-correlated fields (with `dynamic_info.latest_active_utc` varying between runs).
+- **Packet ordering and restoration:** In all three live runs, the 468-byte `0x00421206` access reply arrived during `media` (after the 36-byte compact alive reply `0x00421406` completed `_bind()`). Picture mode was restored and verified (`val_C = 1`, matching `val_A = 1`) before closing the diagnostic window, and the temporary Stage-1 comparison probe was removed before opening the PR.
+- **Native implementation and offline verification (Linux x86-64, CPython 3.12.16):** [`dl04_relay.py`](../../src/ucon_trailcam_smtp/camera/dl04_relay.py) observes `0x00421206` during `binding`, `media` and `settings`, parses `CaptureMode` (`photo | video | unknown`) fail-closed via `parse_capture_mode()` (latching `unknown` on malformed, unknown or conflicting replies without exposing raw bytes), records it on `SessionEvidence` / `DL04Reader.capture_mode`, exposes it in `tools.dl04_session`, and logs a redacted worker warning in [`native_download.py`](../../src/ucon_trailcam_smtp/native_download.py) when `capture_mode=video` is detected without altering the download flow. `deploy/check-package.sh` passed with 981/981 application tests, wheel/bundle verification and `SDK_ABSENT=OK`, alongside 25/25 separate XG-23 offline tests.
+
+This verification establishes read-only DL04 capture-mode readback on firmware `2167.0.13.46`. Applicability to other firmwares or camera models remains separate, remote relay release remains unconfirmed, and the approved Phase G production baseline (`2a3ecbbbf744`) stays unchanged. [Internal camera library](../INTERNAL_CAMERA_LIBRARY.md#dl04-read-only-session)
+
 ## Reference runs L1-L3
 
 | Historical checkpoint | Recorded evidence |

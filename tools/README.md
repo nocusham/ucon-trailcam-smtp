@@ -15,6 +15,7 @@ python -m tools.dl04_acks --help
 python -m tools.dl04_service --help
 python -m tools.dl04_worker --help
 python -m tools.dl04_endurance --help
+python -m tools.ubox_probe --help
 python -m tools.smtp_probe --help
 ```
 

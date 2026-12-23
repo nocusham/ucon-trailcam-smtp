@@ -1,10 +1,9 @@
-"""Offline tests for tools.ubox_probe (cloud watch, P4P/KCP read-only session, redaction)."""
+"""Offline tests for tools.ubox_probe (cloud watch, push check, UBox multi-relay wake/P4P/KCP, redaction)."""
 import asyncio
 import base64
 import hashlib
 import io
 import json
-import os
 import struct
 import tempfile
 import unittest
@@ -18,7 +17,7 @@ from kcp.extension import KCP
 
 from tools import ubox_probe
 from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera.contracts import CameraError, Recording
+from ucon_trailcam_smtp.camera.contracts import CameraError, Reason, Recording, Stage
 
 
 SECRET_ACCOUNT = 'ubox-private@example.invalid'
@@ -51,24 +50,61 @@ class _Clock:
         self.now += delta
 
 
-class _FakePeerSocket:
-    """In-memory P4P + native KCP + RDT responder simulating a UBox camera."""
+def _wake_reply_packet(uid_bytes: bytes, *, count: int = 1, status: int = 2) -> bytes:
+    body = bytearray(52)
+    body[0] = count
+    body[20:40] = uid_bytes
+    body[40] = status
+    return wire.encode(wire.WAKE_REPLY, bytes(body))
 
-    def __init__(self, clock, *, uid=SECRET_UID, manufacturer=b'WOLFANG\x00',
+
+def _directory_packet(slots: list[tuple[str, int, int]], uid_bytes: bytes,
+                      *, command: int = wire.DIRECTORY_REPLY) -> bytes:
+    """Build a 152-byte 0x00821052 reply with (ip, port, flags) entries."""
+    body = bytearray(136)
+    body[4:24] = uid_bytes
+    for i, (ip, port, flags) in enumerate(slots):
+        body[36 + i] = flags
+        struct.pack_into('>H', body, 40 + 2 * i, port)
+        body[56 + 4 * i:60 + 4 * i] = IPv4Address(ip).packed
+    return wire.encode(command, bytes(body))
+
+
+class _FakePeerSocket:
+    """In-memory multi-relay P4P + native KCP + RDT responder simulating a UBox camera."""
+
+    def __init__(self, clock, *, uid=SECRET_UID, device_mode=b'WT08-EU4G\x00',
+                 manufacturer=b'WOLFANG\x00', version_bytes=(29, 19, 0, 1),
                  firmware=b'2420.0.19.29\x00', capture_byte=0,
-                 recordings=(), media_files=None, close_status=0):
+                 raw_device_type=13, model_num_u16=2420, hw_pkg_u16=23,
+                 recordings=(), media_files=None, close_status=0,
+                 wake_script=None, delayed_wake_on_bind=False):
         self.clock = clock
+        self.uid_str = uid
         self.uid = wire.field(uid, 20)
+        self.device_mode = device_mode
         self.manufacturer = manufacturer
+        self.version_bytes = bytes(version_bytes)
         self.firmware = firmware
         self.capture_byte = capture_byte
+        self.raw_device_type = raw_device_type
+        self.model_num_u16 = model_num_u16
+        self.hw_pkg_u16 = hw_pkg_u16
         self.recordings = tuple(recordings)
         self.media_files = media_files or {}
         self.close_status = close_status
+        # wake_script: callable(peer, call_index) -> list[tuple[bytes, tuple[str, int]]]
+        self.wake_script = wake_script
+        self.delayed_wake_on_bind = delayed_wake_on_bind
+        self.wake_inbox: list[tuple[bytes, tuple[str, int]]] = []
         self.inbox: list[bytes] = []
         self.closed = False
+        self.connected_peer: tuple[str, int] | None = None
+        self.wake_targets: list[tuple[str, int]] = []
         self.seen_client_flags: list[int] = []
-        self.seen_rdt_commands: list[int] = []
+        self.seen_device_users: list[str] = []
+        self.seen_session_seconds: list[int] = []
+        self.seen_rdt_commands: list[tuple[int, int]] = []
         self._kcp = None
         self._kcp_out: list[bytes] = []
         self._route = b'RT'
@@ -76,12 +112,13 @@ class _FakePeerSocket:
         self._conv = b''
         self._rdt_buf = bytearray()
         self._clock_start = clock()
+        self._wake_count_per_peer: dict[tuple[str, int], int] = {}
 
     def settimeout(self, _value):
         pass
 
-    def connect(self, _peer):
-        pass
+    def connect(self, peer):
+        self.connected_peer = peer
 
     def getsockname(self):
         return ('192.0.2.10', 45000)
@@ -102,21 +139,52 @@ class _FakePeerSocket:
         self._kcp_out.clear()
 
     def _make_961_body(self):
+        hdr = bytearray(16)
+        hdr[:len(self.device_mode)] = self.device_mode
         payload = bytearray(352)
         payload[:len(self.manufacturer)] = self.manufacturer
+        payload[16:20] = self.version_bytes
         struct.pack_into('<II', payload, 24, 30528, 29000)
+        payload[32] = 0x7E
+        payload[36] = 2
+        payload[37] = 1
+        payload[38] = 2
+        payload[39] = 1
+        payload[40] = 1
         payload[42] = 5
         payload[43] = 7
         payload[64:64 + len(self.firmware)] = self.firmware
-        # Embed a secret that must be scrubbed from ascii_labels.
-        secret_bytes = SECRET_UID.encode('ascii')
+        struct.pack_into('<I', payload, 100, 0x00010203)
+        payload[196] = 1
+        payload[197] = 1
+        payload[247] = 0
+        payload[256] = 0
+        # Embed full UID and UID-prefix AP SSID that MUST be scrubbed.
+        secret_bytes = self.uid_str.encode('ascii')
         payload[120:120 + len(secret_bytes)] = secret_bytes
-        return bytes(16) + bytes(payload)
+        ap_ssid = f'UBox_{self.uid_str[:4]}'.encode('ascii')
+        payload[150:150 + len(ap_ssid)] = ap_ssid
+        other_ssid = b'UBox_ABCD'
+        payload[170:170 + len(other_ssid)] = other_ssid
+        return bytes(hdr) + bytes(payload)
 
     def _make_access_reply(self):
         body = bytearray(452)
-        body[397] = self.capture_byte
-        body[100:100 + len(self.firmware)] = self.firmware
+        struct.pack_into('<h', body, 24, 0)  # P+40 login_status = 0
+        struct.pack_into('<H', body, 68, self.model_num_u16)  # P+84
+        struct.pack_into('<H', body, 70, self.hw_pkg_u16)     # P+86
+        body[89] = self.raw_device_type                       # P+105
+        struct.pack_into('<I', body, 152, 0x00200002)         # P+168 ex_mask_1
+        struct.pack_into('<I', body, 156, 0)                  # P+172 ex_mask_2
+        struct.pack_into('<I', body, 160, 0x00303A25)         # P+176 main_mask
+        body[372:376] = self.version_bytes                    # P+388 fullFwVer
+        struct.pack_into('<I', body, 376, 0x00010203)         # P+392 fwVer4G
+        body[395] = 0                                         # P+411 vrexttype
+        body[397] = self.capture_byte                         # P+413 uconmode
+        body[398] = 2                                         # P+414 recmode
+        body[399] = 10                                        # P+415 recduration
+        body[404] = 1                                         # P+420 picSize
+        body[200:200 + len(self.firmware)] = self.firmware
         return wire.encode(wire.ACCESS_REPLY, bytes(body))
 
     def _handle_rdt_request(self, kind, code, body):
@@ -155,17 +223,40 @@ class _FakePeerSocket:
                 padded = chunk.ljust(1200, b'\x00')
                 self._queue_rdt(0x1000004, 263, bytes(blk_hdr) + padded)
 
+    def sendto(self, data: bytes, peer: tuple[str, int]) -> int:
+        plain = wire.decode(data)
+        assert plain is not None
+        assert wire.command(plain) == 0x00241201
+        self.wake_targets.append(peer)
+        idx = self._wake_count_per_peer.get(peer, 0) + 1
+        self._wake_count_per_peer[peer] = idx
+        if self.wake_script is not None:
+            for item in self.wake_script(peer, idx, self.uid):
+                self.wake_inbox.append(item)
+        else:
+            self.wake_inbox.append((_wake_reply_packet(self.uid, count=1, status=2), peer))
+        return len(data)
+
+    def recvfrom(self, _bufsize: int) -> tuple[bytes, tuple[str, int]]:
+        self.clock.step(0.05)
+        if self.wake_inbox:
+            return self.wake_inbox.pop(0)
+        self.clock.step(0.5)
+        raise TimeoutError
+
     def send(self, data: bytes) -> int:
+        assert self.connected_peer is not None
         plain = wire.decode(data)
         assert plain is not None
         cmd = wire.command(plain)
-        if cmd == 0x00241201:  # wake
-            body = bytearray(52)
-            body[20:40] = self.uid
-            self.inbox.append(wire.encode(wire.WAKE_REPLY, bytes(body)))
-        elif cmd == 0x00241205:  # access request
+        if cmd == 0x00241205:  # access request
             self.seen_client_flags.append(plain[82])
+            self.seen_device_users.append(plain[92:108].split(b'\x00', 1)[0].decode('ascii'))
+            self.seen_session_seconds.append(struct.unpack_from('<I', plain, 116)[0])
             self._conv = plain[88:92]
+            if self.delayed_wake_on_bind:
+                self.delayed_wake_on_bind = False
+                self.inbox.append(_wake_reply_packet(self.uid, count=1, status=2))
             alive_body = bytes(4) + b'BIND' + self._conv + bytes(8)
             self.inbox.append(wire.encode(0x00421406, alive_body, tag=self._tag, route=self._route))
             self.inbox.append(self._make_access_reply())
@@ -176,7 +267,6 @@ class _FakePeerSocket:
                 send_window_size=128, receive_window_size=256,
             )
             self._kcp.include_outbound_handler(lambda _, seg: self._kcp_out.append(seg))
-            # Queue one initial preview video frame.
             self._queue_rdt(0x11, 0, b'\x00' * 32)
         elif cmd == 0x00241409:  # client KCP data
             self._kcp.receive(plain[16:])
@@ -217,23 +307,133 @@ class UBoxProbeTests(unittest.TestCase):
         self.secrets.chmod(0o600)
 
     def assert_no_secrets(self, text: str):
-        for forbidden in (SECRET_ACCOUNT, SECRET_PASSWORD, SECRET_TOKEN, SECRET_UID, SECRET_PWD, SECRET_NAME):
+        for forbidden in (
+            SECRET_ACCOUNT, SECRET_PASSWORD, SECRET_TOKEN, SECRET_UID,
+            SECRET_PWD, SECRET_NAME, SECRET_UID[:4], 'UBox_SYNT', 'UBox_ABCD',
+        ):
             self.assertNotIn(forbidden, text)
 
     def test_preflight_without_live_makes_no_network_calls(self):
-        out, err = io.StringIO(), io.StringIO()
-        with patch('httpx.AsyncClient', side_effect=AssertionError('network forbidden in preflight')):
-            code = ubox_probe.main(
-                ['--secrets-file', str(self.secrets), '--model-num', '2420'],
-                out=out, err=err,
+        for argv, expected_mode in (
+            (['--secrets-file', str(self.secrets), '--model-num', '2420'], 'p4p_readonly'),
+            (['--secrets-file', str(self.secrets), '--watch-activity', '30'], 'watch_activity'),
+            (['--secrets-file', str(self.secrets), '--check-push-notifications'], 'push_notifications'),
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            with patch('httpx.AsyncClient', side_effect=AssertionError('network forbidden in preflight')):
+                code = ubox_probe.main(argv, out=out, err=err)
+            self.assertEqual(code, 0)
+            self.assertEqual(err.getvalue(), '')
+            parsed = json.loads(out.getvalue())
+            self.assertEqual(parsed['preflight'], 'ok')
+            self.assertFalse(parsed['network'])
+            self.assertEqual(parsed['mode'], expected_mode)
+            self.assert_no_secrets(out.getvalue())
+
+    def test_ubox_directory_endpoints_parses_slot_flags_and_ports_fail_closed(self):
+        uid_b = wire.field(SECRET_UID, 20)
+        with patch.object(IPv4Address, 'is_global', True):
+            pkt = _directory_packet([
+                ('198.51.100.1', 20001, 0x01),
+                ('198.51.100.2', 20005, 0x03),  # bit 0 set (IPv4) + bit 1 (IPv6)
+                ('198.51.100.3', 20001, 0x02),  # bit 0 NOT set -> skipped
+                ('198.51.100.4', 20009, 0x01),
+            ], uid_b)
+            self.assertEqual(
+                ubox_probe.ubox_directory_endpoints(pkt, uid_b),
+                (('198.51.100.1', 20001), ('198.51.100.2', 20005), ('198.51.100.4', 20009)),
             )
-        self.assertEqual(code, 0)
-        self.assertEqual(err.getvalue(), '')
-        parsed = json.loads(out.getvalue())
-        self.assertEqual(parsed['preflight'], 'ok')
-        self.assertFalse(parsed['network'])
-        self.assertEqual(parsed['mode'], 'p4p_readonly')
-        self.assert_no_secrets(out.getvalue())
+            # Port 0 on enabled IPv4 slot -> reject whole packet.
+            bad_port = _directory_packet([('198.51.100.1', 0, 0x01)], uid_b)
+            self.assertEqual(ubox_probe.ubox_directory_endpoints(bad_port, uid_b), ())
+        # Private IP even in disabled slot -> fail closed.
+        bad_ip = _directory_packet([('10.0.0.1', 20001, 0x00)], uid_b)
+        self.assertEqual(ubox_probe.ubox_directory_endpoints(bad_ip, uid_b), ())
+
+    def test_wake_state_machine_transitions_0_to_1_to_2_and_handles_late_duplicate(self):
+        relay1 = ('198.51.100.1', 20001)
+        relay2 = ('198.51.100.2', 20002)
+        untrusted = ('198.51.100.99', 20001)
+
+        def script(peer, call_idx, uid_b):
+            if peer == relay1:
+                if call_idx == 1:
+                    return [
+                        # Forged ready packet from unauthorized sender MUST be ignored.
+                        (_wake_reply_packet(uid_b, count=1, status=2), untrusted),
+                        # Zero-count reply MUST NOT trigger binding even with status=2.
+                        (_wake_reply_packet(uid_b, count=0, status=2), relay1),
+                        (_wake_reply_packet(uid_b, count=1, status=0), relay1),
+                    ]
+                return [(_wake_reply_packet(uid_b, count=1, status=1), relay1)]
+            if peer == relay2:
+                if call_idx < 3:
+                    return [(_wake_reply_packet(uid_b, count=1, status=call_idx - 1), relay2)]
+                # Round 3: relay2 becomes ready (status=2) first!
+                return [(_wake_reply_packet(uid_b, count=1, status=2), relay2)]
+            return []
+
+        clock = _Clock(500.0)
+        sock = _FakePeerSocket(clock, wake_script=script, delayed_wake_on_bind=True)
+        with patch.object(IPv4Address, 'is_global', True):
+            with ubox_probe.UBoxReadOnlySession(
+                SECRET_UID, SECRET_PWD,
+                relay=relay1, alternatives=(relay2,),
+                cloud_model_num='2420',
+                clock=clock, socket_factory=lambda: sock,
+            ) as sess:
+                info = sess.open()
+
+        self.assertEqual(sock.connected_peer, relay2)
+        self.assertEqual(sess.evidence['relay_rank'], 2)
+        self.assertEqual(sess.evidence['wake_rounds'], 3)
+        self.assertEqual(sess.evidence['ignored_wake_senders'], 1)
+        self.assertEqual(sess.evidence['wake_status_counts']['zero_count:2'], 1)
+        self.assertGreaterEqual(sess.evidence['wake_status_counts']['0'], 2)
+        self.assertGreaterEqual(sess.evidence['wake_status_counts']['1'], 2)
+        self.assertEqual(sess.evidence['wake_status_counts']['2'], 1)
+        self.assertEqual(sess.evidence['bind_reply_cmds'].get('0x00421202'), 1)
+        self.assertTrue(sess.evidence['access_reply_seen'])
+        self.assertTrue(sess.evidence['alive_seen'])
+        self.assertEqual(sock.seen_session_seconds, [500])
+        self.assertEqual(sock.seen_device_users, ['admin'])
+        self.assertEqual(info['device_mode'], 'WT08-EU4G')
+        self.assertEqual(info['local_version_suffix'], '0.19.29')
+        self.assertEqual(info['local_version_full'], '2420.0.19.29')
+        self.assertTrue(info['marker_0x7e'])
+        self.assertEqual(sess.access_reply['raw_device_type'], 13)
+        self.assertEqual(sess.access_reply['model_num_u16'], 2420)
+        self.assertEqual(sess.access_reply['full_fw_ver_decoded'], '2420.0.19.29')
+        self.assert_no_secrets(json.dumps({'info': info, 'access': sess.access_reply, 'ev': sess.evidence}))
+
+    def test_wake_never_reaches_status_2_fails_in_wake_phase_without_sending_access_request(self):
+        relay1 = ('198.51.100.1', 20001)
+        relay2 = ('198.51.100.2', 20001)
+
+        def script(peer, call_idx, uid_b):
+            return [(_wake_reply_packet(uid_b, count=1, status=1 if call_idx > 1 else 0), peer)]
+
+        clock = _Clock(100.0)
+        sock = _FakePeerSocket(clock, wake_script=script)
+        with patch.object(IPv4Address, 'is_global', True):
+            with ubox_probe.UBoxReadOnlySession(
+                SECRET_UID, SECRET_PWD,
+                relay=relay1, alternatives=(relay2,),
+                wake_rounds=3,
+                clock=clock, socket_factory=lambda: sock,
+            ) as sess:
+                with self.assertRaises(CameraError) as ctx:
+                    sess.open()
+        self.assertEqual(ctx.exception.stage, Stage.OPEN)
+        self.assertEqual(ctx.exception.reason, Reason.TIMEOUT)
+        self.assertEqual(sess.evidence['phase'], 'wake')
+        self.assertEqual(sess.evidence['wake_rounds'], 3)
+        self.assertEqual(sess.evidence['wakes'], 6)
+        self.assertEqual(sess.evidence['requests'], 0)
+        self.assertIsNone(sock.connected_peer)
+        self.assertIsNone(sess.evidence['relay_rank'])
+        self.assertEqual(sess.evidence['close'], 'not_bound')
+        self.assertTrue(sess.evidence['local_closed'])
 
     def test_watch_activity_tracks_passive_latest_active_delta_with_one_login(self):
         calls = []
@@ -287,7 +487,6 @@ class UBoxProbeTests(unittest.TestCase):
             out=out, sleep=noop_sleep, now_fn=lambda: 1797950100,
         ))
         self.assertEqual(code, 0)
-        # Exactly 1 login + 3 passive device/list/v2 polls.
         self.assertEqual(calls, [
             'https://portal-uni.ubianet.com/api/pub/account/login/v3',
             'https://portal-uni-acc.ubiam.com/api/user/qry/device/list/v2',
@@ -302,12 +501,74 @@ class UBoxProbeTests(unittest.TestCase):
         self.assertEqual(lines[3]['cameras']['cam[0]']['delta_s'], 45)
         self.assert_no_secrets(out.getvalue())
 
+    def test_check_push_notifications_runs_two_passes_and_redacts(self):
+        push_calls = 0
+
+        def handler(request):
+            nonlocal push_calls
+            if request.url.path == '/api/pub/account/login/v3':
+                return httpx.Response(200, json={
+                    'code': 0,
+                    'data': {
+                        'Token': SECRET_TOKEN,
+                        'uuid': 'ubox-push-uuid',
+                        'svcloc': {'api_dn': 'https://portal-uni-acc.ubiam.com'},
+                    },
+                })
+            if request.url.path == '/api/user/qry/device/list/v2':
+                return httpx.Response(200, json={
+                    'code': 0,
+                    'data': {
+                        'infos': [{
+                            'device_uid': SECRET_UID,
+                            'device_name': SECRET_NAME,
+                            'model_num': '2420',
+                        }],
+                    },
+                })
+            if request.url.path == '/api/user/qry/push/get_notifications':
+                push_calls += 1
+                items = [{
+                    'title': SECRET_NAME,
+                    'device_event': {
+                        'device_uid': SECRET_UID,
+                        'event_type': 1,
+                        'event_utc_sec': 1798031803,
+                        'pic_url': 'https://private.example/secret.jpg',
+                    },
+                }] if push_calls == 1 else []
+                return httpx.Response(200, json={
+                    'code': 0,
+                    'data': {'items': items},
+                })
+            raise AssertionError(f'Unexpected URL: {request.url}')
+
+        out = io.StringIO()
+        code = asyncio.run(ubox_probe.check_push_notifications(
+            SECRET_ACCOUNT, SECRET_PASSWORD,
+            zone=ZoneInfo('Europe/Berlin'),
+            transport=httpx.MockTransport(handler),
+            out=out,
+        ))
+        self.assertEqual(code, 0)
+        raw = out.getvalue()
+        self.assert_no_secrets(raw)
+        self.assertNotIn('private.example', raw)
+        parsed = json.loads(raw)
+        self.assertEqual(len(parsed['passes']), 2)
+        self.assertEqual(parsed['passes'][0]['item_count'], 1)
+        self.assertEqual(parsed['passes'][0]['items'][0]['cam_index'], 0)
+        self.assertEqual(parsed['passes'][0]['items'][0]['model_num'], '2420')
+        self.assertEqual(parsed['passes'][0]['items'][0]['event_type'], 1)
+        self.assertEqual(parsed['passes'][1]['item_count'], 0)
+
     def test_p4p_readonly_session_device_info_list_download_reference_and_reconnect(self):
         rec_epoch = 1797940800  # 2026-12-22 12:00:00 UTC -> 13:00:00 CET
         rec = Recording(rec_epoch, 10, 4, 4, 1)
         peers = []
 
-        def make_session(uid, password, *, relay, alternatives=(), client_flag=0, secrets_to_scrub=()):
+        def make_session(uid, password, *, relay, alternatives=(), client_flag=0,
+                         device_user='admin', cloud_model_num=None, secrets_to_scrub=()):
             clock = _Clock()
             peer = _FakePeerSocket(
                 clock,
@@ -324,7 +585,8 @@ class UBoxProbeTests(unittest.TestCase):
             peers.append(peer)
             return ubox_probe.UBoxReadOnlySession(
                 uid, password, relay=relay, alternatives=alternatives,
-                client_flag=client_flag, clock=clock,
+                client_flag=client_flag, device_user=device_user,
+                cloud_model_num=cloud_model_num, clock=clock,
                 socket_factory=lambda: peer, secrets_to_scrub=secrets_to_scrub,
             )
 
@@ -344,6 +606,7 @@ class UBoxProbeTests(unittest.TestCase):
                     'infos': [{
                         'device_uid': SECRET_UID,
                         'device_name': SECRET_NAME,
+                        'device_user': 'admin',
                         'device_pwd': SECRET_PWD,
                         'model_num': '2420',
                         'model_dev_type': 1,
@@ -400,7 +663,6 @@ class UBoxProbeTests(unittest.TestCase):
         self.assertEqual(peers[1].seen_rdt_commands, [(3, 960), (1, 0), (3, 256), (3, 960)])
         self.assertTrue(all(p.closed for p in peers))
 
-        # Parse the two JSON reports emitted by the two attempts.
         decoder = json.JSONDecoder()
         raw = out.getvalue()
         self.assert_no_secrets(raw)
@@ -409,11 +671,13 @@ class UBoxProbeTests(unittest.TestCase):
 
         self.assertEqual(first['attempt'], 1)
         self.assertEqual(first['device_info']['manufacturer'], 'WOLFANG')
+        self.assertEqual(first['device_info']['local_version_full'], '2420.0.19.29')
         self.assertEqual(first['device_info']['sd_total_mib'], 30528)
         self.assertEqual(first['device_info']['sd_free_mib'], 29000)
         self.assertIn('2420.0.19.29', first['device_info']['firmware_versions'])
         self.assertEqual(first['access_reply']['capture_mode'], 'video')
         self.assertEqual(first['access_reply']['byte_413'], 0)
+        self.assertEqual(first['access_reply']['raw_device_type'], 13)
         self.assertEqual(first['sd_list']['in_window'], 1)
         self.assertEqual(first['sd_list']['entries'][0]['duration_s'], 10)
         self.assertEqual(first['download']['width'], 16)
@@ -449,6 +713,13 @@ class UBoxProbeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ubox_probe.select_ubox_device([{'device_uid': 'U1', 'model_num': '2420'},
                                            {'device_uid': 'U2', 'model_num': '2420'}], model_num='2420')
+
+    def test_save_verified_private_refuses_overwrite(self):
+        existing = self.root / 'existing.jpg'
+        existing.write_bytes(b'old')
+        with self.assertRaises(ValueError):
+            ubox_probe.save_verified_private(b'new', existing)
+        self.assertEqual(existing.read_bytes(), b'old')
 
     def test_ucon_credentials_cannot_satisfy_ubox_probe(self):
         ucon_only = self.root / 'ucon_only.env'

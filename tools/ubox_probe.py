@@ -1,15 +1,22 @@
 """Checkout-only read-only UBox diagnostic for Issue #32 (XG-23 / WT08).
 
-Supports two strictly read-only modes when --live is passed:
+Supports three strictly read-only modes when --live is passed:
 1. --watch-activity SECONDS: passive cloud-only polling of device/list/v2
    (zero P4P/UDP traffic, zero camera wakes) to verify whether controlled motion
    advances dynamic_info.latest_active_utc.
-2. Bounded P4P/KCP/RDT read-only session (device_info 0x03c0/0x03c1, login
-   access reply 0x00421206, optional SD listing 0x0100/0x0101, optional
-   verified file download 0x0104..0x0107, and optional measured reconnect gap).
+2. --check-push-notifications: opt-in cloud-only check of
+   POST /api/user/qry/push/get_notifications (two consecutive reads to detect
+   any server-side drain behavior; zero P4P/UDP traffic, zero camera wakes).
+3. Bounded P4P/KCP/RDT read-only session matching UBox 1.1.372 wake/relay
+   semantics (quorum directory with per-slot IPv4 flags/ports, multi-relay wake
+   waiting for 0x00421202 byte-56 status == 2, 16 s binding to the single ready
+   endpoint, 0x00421206 login info, 0x03c0/0x03c1 advanced settings, optional SD
+   listing 0x0100/0x0101, optional verified file download 0x0104..0x0107, and
+   optional measured reconnect gap).
 
 Never sends write IOCTRLs, never accesses Ucon credentials or portals, and
-redacts accounts, passwords, tokens, UIDs, camera names and relay IPs.
+redacts accounts, passwords, tokens, UIDs (including 4-char prefixes), camera
+names and relay IPs.
 """
 import argparse
 import asyncio
@@ -25,7 +32,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from ipaddress import IPv4Address
 from pathlib import Path
 from socket import AF_INET, SOCK_DGRAM, socket
@@ -34,11 +41,11 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from ucon_trailcam_smtp.camera import _p4p as wire
-from ucon_trailcam_smtp.camera import dl04_sd
+from ucon_trailcam_smtp.camera import dl04_discovery, dl04_sd
 from ucon_trailcam_smtp.camera.contracts import CameraError, Reason, Recording, Stage
-from ucon_trailcam_smtp.camera.dl04_discovery import DirectoryEvidence, discover_relays, relay_address
-from ucon_trailcam_smtp.camera.dl04_metrics import MeasuredSocket, Meter
-from ucon_trailcam_smtp.camera.dl04_relay import CaptureMode, parse_capture_mode
+from ucon_trailcam_smtp.camera.dl04_discovery import DirectoryEvidence, relay_address
+from ucon_trailcam_smtp.camera.dl04_metrics import Meter
+from ucon_trailcam_smtp.camera.dl04_relay import parse_capture_mode
 from ucon_trailcam_smtp.camera_smtp import named_zone
 from ucon_trailcam_smtp.camera_telemetry import device_info as cloud_device_info
 from ucon_trailcam_smtp.camera_telemetry import flag, integer
@@ -53,6 +60,10 @@ from ucon_trailcam_smtp.ucon_auth import read_credentials
 
 _MAX_FRAME = 2 * 1024 * 1024
 _FILE_BLOCK_SIZE = 1200
+_WAKE_INTERVAL_S = 0.5
+_WAKE_ROUNDS = 20
+_BIND_TIMEOUT_S = 16.0
+_BIND_INTERVAL_S = 1.0
 _SOF_MARKERS = frozenset((
     0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
     0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
@@ -67,6 +78,7 @@ _ASCII_RUN_RE = re.compile(rb'[ -~]{3,48}')
 _IPV4_RE = re.compile(r'^\d{1,3}(?:\.\d{1,3}){3}$')
 _MAC_RE = re.compile(r'^[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}$')
 _LONG_DIGITS_RE = re.compile(r'\d{10,}')
+_AP_SSID_RE = re.compile(r'^(?:ubox|ucon)_', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -84,16 +96,38 @@ def _local_iso(epoch: int, zone: ZoneInfo) -> str:
     return dt.datetime.fromtimestamp(epoch, zone).isoformat()
 
 
-def _extract_safe_ascii(raw: bytes, *, secrets_to_scrub: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
+def _forbidden_tokens(secrets_to_scrub: tuple[str, ...], uid: str = '') -> tuple[str, ...]:
+    tokens: list[str] = []
+    for item in secrets_to_scrub:
+        if isinstance(item, str) and len(item) >= 4:
+            low = item.lower()
+            if low not in tokens:
+                tokens.append(low)
+    if isinstance(uid, str) and len(uid) >= 4:
+        for part in (uid.lower(), uid[:4].lower(), uid[-4:].lower()):
+            if len(part) >= 4 and part not in tokens:
+                tokens.append(part)
+    return tuple(tokens)
+
+
+def _is_scrubbed_text(text: str, forbidden: tuple[str, ...]) -> bool:
+    low = text.lower()
+    if _AP_SSID_RE.match(text):
+        return True
+    return any(secret in low for secret in forbidden)
+
+
+def _extract_safe_ascii(raw: bytes, *, secrets_to_scrub: tuple[str, ...] = (),
+                        uid: str = '') -> tuple[list[str], list[str]]:
     """Extract only safe firmware version tokens and short non-sensitive ASCII labels."""
-    forbidden = tuple(s for s in secrets_to_scrub if isinstance(s, str) and len(s) >= 4)
+    forbidden = _forbidden_tokens(secrets_to_scrub, uid)
     firmwares: list[str] = []
     labels: list[str] = []
     for match in _ASCII_RUN_RE.finditer(raw):
         text = match.group(0).decode('ascii').strip()
         if not text:
             continue
-        if any(secret in text for secret in forbidden):
+        if _is_scrubbed_text(text, forbidden):
             continue
         for fw in _FW_RE.findall(text):
             if fw not in firmwares:
@@ -106,9 +140,11 @@ def _extract_safe_ascii(raw: bytes, *, secrets_to_scrub: tuple[str, ...] = ()) -
     return firmwares[:8], labels[:12]
 
 
-def parse_device_info_961(body: bytes, *, secrets_to_scrub: tuple[str, ...] = ()) -> dict[str, object]:
-    """Parse allowlisted non-sensitive fields from a 0x03C1 (961) device-info reply."""
-    firmwares, labels = _extract_safe_ascii(body, secrets_to_scrub=secrets_to_scrub)
+def parse_device_info_961(body: bytes, *, secrets_to_scrub: tuple[str, ...] = (),
+                          uid: str = '', cloud_model_num: str | None = None) -> dict[str, object]:
+    """Parse allowlisted non-sensitive fields from a 0x03C1 (961) advanced-settings reply."""
+    forbidden = _forbidden_tokens(secrets_to_scrub, uid)
+    firmwares, labels = _extract_safe_ascii(body, secrets_to_scrub=secrets_to_scrub, uid=uid)
     result: dict[str, object] = {
         'body_bytes': len(body),
         'payload_bytes': max(0, len(body) - 16),
@@ -118,42 +154,190 @@ def parse_device_info_961(body: bytes, *, secrets_to_scrub: tuple[str, ...] = ()
     if len(body) != 368:
         result['unexpected_size'] = True
         return result
+    raw_mode = body[:16].split(b'\x00', 1)[0].decode('ascii', errors='ignore').strip()
+    if raw_mode and _is_scrubbed_text(raw_mode, forbidden):
+        raw_mode = ''
     payload = body[16:]
-    raw_mfg = payload[:16].split(b'\x00', 1)[0]
-    mfg = raw_mfg.decode('ascii', errors='ignore').strip()
-    if any(secret and secret in mfg for secret in secrets_to_scrub if len(secret) >= 4):
-        mfg = ''
+    raw_mfg = payload[:16].split(b'\x00', 1)[0].decode('ascii', errors='ignore').strip()
+    if raw_mfg and _is_scrubbed_text(raw_mfg, forbidden):
+        raw_mfg = ''
     sd_total, sd_free = struct.unpack_from('<II', payload, 24)
     ver_u32 = struct.unpack_from('<I', payload, 16)[0]
+    ver_suffix = f'{payload[18]}.{payload[17]}.{payload[16]}'
+    if isinstance(cloud_model_num, str) and cloud_model_num.isdigit():
+        ver_full = f'{cloud_model_num}.{ver_suffix}'
+    else:
+        ver_full = f'{payload[19]}.{ver_suffix}'
     result.update(
-        manufacturer=mfg or None,
+        device_mode=raw_mode or None,
+        manufacturer=raw_mfg or None,
         version_raw_u32=ver_u32,
         version_raw_bytes=list(payload[16:24]),
+        local_version_suffix=ver_suffix,
+        local_version_full=ver_full,
         sd_total_mib=sd_total,
         sd_free_mib=sd_free,
         sd_space_valid=sd_free <= sd_total,
+        marker_0x7e=payload[32] == 0x7E,
+        motion_sensitivity=payload[36],
+        alarm=payload[37],
+        rec_rule=payload[38],
+        audio_codec=payload[39],
+        pir=payload[40],
         audio_candidates=[payload[42], payload[43]],
+        local_version_4g_u32=struct.unpack_from('<I', payload, 100)[0],
+        pir_alarm=payload[196],
+        video_to_sd=payload[197],
+        human_det=payload[247],
+        mic_mute=payload[256],
     )
     return result
 
 
-def inspect_access_reply(plain: bytes, *, secrets_to_scrub: tuple[str, ...] = ()) -> dict[str, object]:
-    """Extract allowlisted capture-mode and version metadata from a decoded 0x00421206 packet."""
-    firmwares, _ = _extract_safe_ascii(plain, secrets_to_scrub=secrets_to_scrub)
+def inspect_access_reply(plain: bytes, *, secrets_to_scrub: tuple[str, ...] = (),
+                         uid: str = '') -> dict[str, object]:
+    """Extract allowlisted login-status, device-type and capture-mode fields from 0x00421206."""
+    firmwares, _ = _extract_safe_ascii(plain, secrets_to_scrub=secrets_to_scrub, uid=uid)
     mode = parse_capture_mode(plain)
-    return {
+    info: dict[str, object] = {
         'reply_bytes': len(plain),
+        'login_status': struct.unpack_from('<h', plain, 40)[0] if len(plain) >= 42 else None,
         'capture_mode': str(mode),
         'byte_413': plain[wire.ACCESS_CAPTURE_MODE_OFFSET] if len(plain) == wire.ACCESS_REPLY_SIZE else None,
         'firmware_versions': firmwares,
     }
+    if len(plain) == wire.ACCESS_REPLY_SIZE:
+        main_mask = struct.unpack_from('<I', plain, 176)[0]
+        info['main_mask'] = main_mask
+        if main_mask != 255:
+            model_num_u16 = struct.unpack_from('<H', plain, 84)[0]
+            hw_pkg_u16 = struct.unpack_from('<H', plain, 86)[0]
+            full_fw_u32 = struct.unpack_from('<I', plain, 388)[0]
+            fw_suffix = f'{plain[390]}.{plain[389]}.{plain[388]}'
+            info.update(
+                model_num_u16=model_num_u16,
+                hw_pkg_u16=hw_pkg_u16,
+                raw_device_type=plain[105],
+                ex_mask_1=struct.unpack_from('<I', plain, 168)[0],
+                ex_mask_2=struct.unpack_from('<I', plain, 172)[0],
+                full_fw_ver_u32=full_fw_u32,
+                full_fw_ver_decoded=(f'{model_num_u16}.{fw_suffix}' if model_num_u16 else fw_suffix),
+                fw_ver_4g_u32=struct.unpack_from('<I', plain, 392)[0],
+                vrexttype=plain[411],
+                uconmode=plain[413],
+                recmode=plain[414],
+                recduration=plain[415],
+                pic_size=plain[420],
+            )
+    return info
+
+
+def ubox_directory_endpoints(packet: bytes, uid: bytes) -> tuple[tuple[str, int], ...]:
+    """Parse UBox 0x00821052 directory IPv4 slots using per-slot flags (Q[52+i]) and ports (Q[56+2i])."""
+    if len(packet) != dl04_discovery._REPLY_SIZE:
+        return ()
+    plain = packet if packet.startswith(wire.MAGIC) else wire.decode(packet)
+    if (plain is None or int.from_bytes(plain[4:6], 'little') != dl04_discovery._REPLY_SIZE - 16
+            or wire.command(plain) != wire.DIRECTORY_REPLY or plain[20:40] != uid):
+        return ()
+    endpoints: dict[tuple[str, int], None] = {}
+    for i in range(4):
+        slot = plain[72 + 4 * i:76 + 4 * i]
+        if slot == bytes(4):
+            continue
+        try:
+            ip = str(relay_address(str(IPv4Address(slot))))
+        except CameraError:
+            return ()
+        if not (plain[52 + i] & 1):
+            continue
+        port = struct.unpack_from('>H', plain, 56 + 2 * i)[0]
+        if not 1 <= port <= 65535:
+            return ()
+        endpoints[(ip, port)] = None
+    return tuple(endpoints)
+
+
+def _agree_endpoints(rows: list[tuple[tuple[str, int], ...]],
+                     report: DirectoryEvidence) -> tuple[tuple[str, int], ...]:
+    valid = [row for row in rows if row]
+    report.replies = len(valid)
+    if not valid:
+        return ()
+    counts = Counter(valid)
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], valid.index(item[0])))
+    selected, top = ranked[0]
+    if top < dl04_discovery._QUORUM or (len(ranked) > 1 and ranked[1][1] == top):
+        return ()
+    report.agreeing = top
+    report.candidates = len(selected)
+    report.eligible = len(selected)
+    return selected
+
+
+async def _query_ubox_master(master: str, request: bytes, uid: bytes,
+                             report: DirectoryEvidence) -> tuple[tuple[str, int], ...]:
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.timeout(2):
+            with socket(AF_INET, SOCK_DGRAM) as sock:
+                sock.setblocking(False)
+                await loop.sock_connect(sock, (master, dl04_discovery._PORT))
+                await loop.sock_sendall(sock, request)
+                report.udp.send(len(request))
+                for _ in range(4):
+                    packet = await loop.sock_recv(sock, dl04_discovery._REPLY_SIZE + 1)
+                    report.udp.receive(len(packet), dl04_discovery._REPLY_SIZE + 1)
+                    if endpoints := ubox_directory_endpoints(packet, uid):
+                        return endpoints
+                    report.rejected += 1
+    except TimeoutError:
+        report.query_timeouts += 1
+    except OSError:
+        pass
+    return ()
+
+
+async def discover_ubox_relays(uid: str, report: DirectoryEvidence) -> tuple[tuple[str, int], ...]:
+    """Return quorum-corroborated public-unicast (ip, port) relay endpoints via pinned UBIA masters."""
+    started = time.monotonic()
+    try:
+        request = wire.directory_query(uid)
+        uid_field = wire.field(uid, 20)
+        addresses = await asyncio.gather(
+            *(dl04_discovery._resolve(i, pin, report)
+              for i, pin in enumerate(dl04_discovery._MASTER_PINS, 1))
+        )
+        report.dns_ms = round((time.monotonic() - started) * 1000)
+        masters = dict.fromkeys(ip for ip in addresses if ip)
+        report.masters = len(masters)
+        if len(masters) < dl04_discovery._QUORUM:
+            return ()
+        sent = time.monotonic()
+
+        async def timed(master: str) -> tuple[tuple[tuple[str, int], ...], int]:
+            row = await _query_ubox_master(master, request, uid_field, report)
+            return row, round((time.monotonic() - sent) * 1000)
+
+        observations = await asyncio.gather(*(timed(master) for master in masters))
+        report.queries_ms = round((time.monotonic() - sent) * 1000)
+        report.first_valid_ms = min((ms for row, ms in observations if row), default=None)
+        selected = _agree_endpoints([row for row, _ in observations], report)
+        if selected:
+            times = sorted(ms for row, ms in observations if row == selected)
+            report.third_agreeing_ms = times[dl04_discovery._QUORUM - 1]
+        return selected
+    finally:
+        report.elapsed_ms = round((time.monotonic() - started) * 1000)
 
 
 def ubox_request_packet(uid: bytes, password: bytes, conv: bytes, local: tuple[str, int], *,
-                        client_flag: int = 0) -> bytes:
-    """Build 0x00241205 P4P access request (body[66] defaults to 0 for UBox, 2 matches Ucon)."""
+                        client_flag: int = 0, device_user: str = 'admin',
+                        session_seconds: int = 0x9C2D) -> bytes:
+    """Build 0x00241205 P4P access request matching UBox 1.1.372 field layout."""
     if type(client_flag) is not int or not 0 <= client_flag <= 255:
         raise CameraError(Stage.OPEN, Reason.INVALID)
+    user_field = wire.field(device_user, 16)
     body = bytearray(108)
     body[0] = 1
     struct.pack_into('>4sH', body, 12, IPv4Address(local[0]).packed, local[1])
@@ -161,9 +345,9 @@ def ubox_request_packet(uid: bytes, password: bytes, conv: bytes, local: tuple[s
     body[44:60] = password
     body[66] = client_flag
     body[72:76] = conv
-    body[76:81] = b'admin'
+    body[76:92] = user_field
     body[92:96] = b'\x09\x00\x00\x01'
-    body[100:102] = b'\x2d\x9c'
+    struct.pack_into('<I', body, 100, session_seconds & 0xFFFFFFFF)
     return wire.encode(0x00241205, bytes(body))
 
 
@@ -312,22 +496,93 @@ def _drain_frames(buffer: bytearray, message: bytes) -> list[tuple[int, int, int
     return frames
 
 
-class UBoxReadOnlySession:
-    """Single-use strictly read-only P4P/KCP/RDT session for UBox camera diagnostics."""
+class _ProbeSocket:
+    """Metered UDP socket supporting multi-peer wake (sendto/recvfrom) and connected session I/O."""
 
-    def __init__(self, uid: str, password: str, *, relay: str, alternatives: tuple[str, ...] = (),
-                 client_flag: int = 0, clock=time.monotonic, socket_factory=None,
+    def __init__(self, udp, meter: Meter):
+        self.udp = udp
+        self.meter = meter
+
+    def settimeout(self, seconds: float) -> None:
+        self.udp.settimeout(seconds)
+
+    def connect(self, address: tuple[str, int]) -> None:
+        self.udp.connect(address)
+
+    def getsockname(self) -> tuple[str, int]:
+        return self.udp.getsockname()
+
+    def close(self) -> None:
+        self.udp.close()
+
+    def _record_sent(self, size: int) -> int:
+        for counters in self.meter.counters():
+            counters.send(size)
+        return size
+
+    def _record_received(self, packet: bytes, limit: int) -> bytes:
+        for counters in self.meter.counters():
+            counters.receive(len(packet), limit)
+        self.meter.oversized += int(len(packet) > wire.MAX_PACKET)
+        return packet
+
+    def sendto(self, packet: bytes, address: tuple[str, int]) -> int:
+        return self._record_sent(self.udp.sendto(packet, address))
+
+    def recvfrom(self, limit: int) -> tuple[bytes, tuple[str, int]]:
+        packet, sender = self.udp.recvfrom(limit)
+        return self._record_received(packet, limit), sender
+
+    def send(self, packet: bytes) -> int:
+        return self._record_sent(self.udp.send(packet))
+
+    def recv(self, limit: int) -> bytes:
+        return self._record_received(self.udp.recv(limit), limit)
+
+
+def _normalize_endpoint(endpoint: str | tuple[str, int]) -> tuple[str, int]:
+    if isinstance(endpoint, str):
+        return (str(relay_address(endpoint)), 20001)
+    if (isinstance(endpoint, tuple) and len(endpoint) == 2
+            and isinstance(endpoint[0], str) and type(endpoint[1]) is int
+            and 1 <= endpoint[1] <= 65535):
+        return (str(relay_address(endpoint[0])), endpoint[1])
+    raise CameraError(Stage.OPEN, Reason.INVALID)
+
+
+class UBoxReadOnlySession:
+    """Single-use strictly read-only P4P/KCP/RDT session matching UBox 1.1.372 wake semantics."""
+
+    def __init__(self, uid: str, password: str, *,
+                 relay: str | tuple[str, int],
+                 alternatives: tuple[str | tuple[str, int], ...] = (),
+                 client_flag: int = 0,
+                 device_user: str = 'admin',
+                 cloud_model_num: str | None = None,
+                 wake_rounds: int = _WAKE_ROUNDS,
+                 bind_timeout_s: float = _BIND_TIMEOUT_S,
+                 clock=time.monotonic,
+                 socket_factory=None,
                  secrets_to_scrub: tuple[str, ...] = ()):
+        self._uid_str = uid
         self._uid = wire.field(uid, 20)
         self._password = wire.field(password, 16)
-        self._peer = (str(relay_address(relay)), 20001)
-        self._alternatives = tuple((str(relay_address(ip)), 20001) for ip in alternatives)
+        self._device_user = device_user or 'admin'
+        wire.field(self._device_user, 16)
+        self._cloud_model_num = cloud_model_num
+        self._peers = tuple(dict.fromkeys(
+            _normalize_endpoint(ep) for ep in (relay, *alternatives)
+        ))
+        if not self._peers or len(self._peers) > 4:
+            raise CameraError(Stage.OPEN, Reason.INVALID)
         self._client_flag = client_flag
+        self._wake_rounds = wake_rounds
+        self._bind_timeout_s = bind_timeout_s
         self._clock = clock
         self._socket_factory = socket_factory or (lambda: socket(AF_INET, SOCK_DGRAM))
         self._scrub = (uid, password, *secrets_to_scrub)
         self.meter = Meter(clock=clock)
-        self._udp: MeasuredSocket | None = None
+        self._udp: _ProbeSocket | None = None
         self._alive: bytes | None = None
         self._kcp = None
         self._outgoing: list[bytes] = []
@@ -341,10 +596,20 @@ class UBoxReadOnlySession:
         self.evidence: dict[str, object] = {
             'phase': 'initial',
             'client_flag': client_flag,
+            'eligible_relays': len(self._peers),
+            'wake_rounds': 0,
             'wakes': 0,
+            'wake_replies': 0,
+            'wake_status_counts': {},
+            'wake_status_trace': [],
+            'ignored_wake_senders': 0,
+            'first_wake_reply_ms': None,
+            'wake_ack_ms': None,
             'relay_rank': None,
             'requests': 0,
-            'wake_ack_ms': None,
+            'bind_reply_cmds': {},
+            'access_reply_seen': False,
+            'alive_seen': False,
             'bound_ms': None,
             'preview_seen': False,
             'first_media_ms': None,
@@ -387,61 +652,104 @@ class UBoxReadOnlySession:
         return wire.decode(packet) if self._clock() < deadline else None
 
     def _observe_access(self, plain: bytes) -> None:
-        if wire.command(plain) == wire.ACCESS_REPLY and self.access_reply is None:
-            self.access_reply = inspect_access_reply(plain, secrets_to_scrub=self._scrub)
+        if wire.command(plain) == wire.ACCESS_REPLY:
+            self.evidence['access_reply_seen'] = True
+            if self.access_reply is None:
+                self.access_reply = inspect_access_reply(
+                    plain, secrets_to_scrub=self._scrub, uid=self._uid_str,
+                )
 
     def _wake(self) -> None:
+        """Wake all eligible relays per round until one returns 0x00421202 with byte-56 status == 2."""
         self.evidence['phase'] = 'wake'
         self.meter.start('wake')
         wake_pkt = wire.wake(self._uid)
-        deadline = self._clock() + 6.0
-        peers = (self._peer, *self._alternatives)
-        for rank, peer in enumerate(peers, 1):
-            if self._clock() >= deadline:
+        peer_ranks = {peer: rank for rank, peer in enumerate(self._peers, 1)}
+        self._udp = _ProbeSocket(self._socket_factory(), self.meter)
+        deadline = self._clock() + (self._wake_rounds * _WAKE_INTERVAL_S)
+        status_counts: dict[str, int] = self.evidence['wake_status_counts']  # type: ignore[assignment]
+        trace: list[dict[str, int]] = self.evidence['wake_status_trace']  # type: ignore[assignment]
+
+        for _ in range(self._wake_rounds):
+            now = self._clock()
+            if now >= deadline:
                 break
-            if self._udp is not None:
-                self._udp.close()
-                self._udp = None
-            self._udp = MeasuredSocket(self._socket_factory(), self.meter)
-            self._udp.settimeout(1.0)
-            try:
-                self._udp.connect(peer)
-                rounds = max(2, 12 // len(peers))
-                for _ in range(rounds):
-                    if self._clock() >= deadline:
-                        break
-                    self._send(wake_pkt)
-                    self.evidence['wakes'] = int(self.evidence['wakes']) + 1
-                    until = min(deadline, self._clock() + 0.5)
-                    while self._clock() < until:
-                        reply = self._receive(deadline, poll_until=until)
-                        if (reply and len(reply) == 68 and wire.command(reply) == wire.WAKE_REPLY
-                                and reply[36:56] == self._uid):
-                            self.evidence['wake_ack_ms'] = round((self._clock() - self._start) * 1000)
-                            self.evidence['relay_rank'] = rank
-                            return
-            except OSError:
-                if rank == len(peers):
-                    raise
+            round_sent = 0
+            self._udp.settimeout(0.1)
+            for peer in self._peers:
+                try:
+                    if self._udp.sendto(wake_pkt, peer) == len(wake_pkt):
+                        self.evidence['wakes'] = int(self.evidence['wakes']) + 1
+                        round_sent += 1
+                except OSError:
+                    continue
+            if round_sent == 0:
+                raise CameraError(Stage.OPEN, Reason.UNAVAILABLE)
+            self.evidence['wake_rounds'] = int(self.evidence['wake_rounds']) + 1
+
+            until = min(deadline, self._clock() + _WAKE_INTERVAL_S)
+            while self._clock() < until:
+                remaining = min(deadline, until) - self._clock()
+                if remaining <= 0:
+                    break
+                self._udp.settimeout(remaining)
+                try:
+                    packet, sender = self._udp.recvfrom(wire.MAX_PACKET + 1)
+                except TimeoutError:
+                    break
+                if self._clock() >= deadline:
+                    break
+                rank = peer_ranks.get(sender)
+                if rank is None:
+                    self.evidence['ignored_wake_senders'] = int(self.evidence['ignored_wake_senders']) + 1
+                    continue
+                reply = wire.decode(packet)
+                if (not reply or len(reply) != 68 or wire.command(reply) != wire.WAKE_REPLY
+                        or reply[36:56] != self._uid):
+                    continue
+                ms = round((self._clock() - self._start) * 1000)
+                count = reply[16]
+                status = reply[56]
+                self.evidence['wake_replies'] = int(self.evidence['wake_replies']) + 1
+                status_key = str(status) if count > 0 else f'zero_count:{status}'
+                status_counts[status_key] = status_counts.get(status_key, 0) + 1
+                if len(trace) < 32:
+                    trace.append({'rank': rank, 'count': count, 'status': status, 'ms': ms})
+                if self.evidence['first_wake_reply_ms'] is None:
+                    self.evidence['first_wake_reply_ms'] = ms
+                if count > 0 and status == 2:
+                    self.evidence['wake_ack_ms'] = ms
+                    self.evidence['relay_rank'] = rank
+                    # Lock the UDP socket onto the single verified ready relay endpoint.
+                    self._udp.connect(sender)
+                    return
         raise CameraError(Stage.OPEN, Reason.TIMEOUT)
 
     def _bind(self, conv: bytes) -> bytes:
         assert self._udp is not None
         self.evidence['phase'] = 'binding'
+        self.meter.start('binding')
         req = ubox_request_packet(
             self._uid, self._password, conv, self._udp.getsockname(),
             client_flag=self._client_flag,
+            device_user=self._device_user,
+            session_seconds=int(self._start),
         )
-        deadline = self._clock() + 8.0
+        reply_cmds: dict[str, int] = self.evidence['bind_reply_cmds']  # type: ignore[assignment]
+        deadline = self._clock() + self._bind_timeout_s
         while self._clock() < deadline:
             self._send(req)
             self.evidence['requests'] = int(self.evidence['requests']) + 1
-            until = min(deadline, self._clock() + 1.0)
+            until = min(deadline, self._clock() + _BIND_INTERVAL_S)
             while self._clock() < until:
                 reply = self._receive(deadline, poll_until=until)
-                if reply is not None:
-                    self._observe_access(reply)
-                if reply and matches_requested_conv(reply, conv):
+                if reply is None:
+                    continue
+                cmd_key = f'0x{wire.command(reply):08x}'
+                reply_cmds[cmd_key] = reply_cmds.get(cmd_key, 0) + 1
+                self._observe_access(reply)
+                if matches_requested_conv(reply, conv):
+                    self.evidence['alive_seen'] = True
                     self.evidence['bound_ms'] = round((self._clock() - self._start) * 1000)
                     return reply
         raise CameraError(Stage.OPEN, Reason.TIMEOUT)
@@ -526,7 +834,12 @@ class UBoxReadOnlySession:
         while self._clock() < info_deadline:
             for kind, code, _, body in self._poll(info_deadline):
                 if kind == 4 and code == 961:
-                    self.device_info = parse_device_info_961(body, secrets_to_scrub=self._scrub)
+                    self.device_info = parse_device_info_961(
+                        body,
+                        secrets_to_scrub=self._scrub,
+                        uid=self._uid_str,
+                        cloud_model_num=self._cloud_model_num,
+                    )
                     self.evidence['phase'] = 'ready'
                     return self.device_info
         raise CameraError(Stage.OPEN, Reason.TIMEOUT)
@@ -693,6 +1006,94 @@ def _telemetry_summary(entry: dict, index: int, zone: ZoneInfo, baseline_active:
     }
 
 
+def _summarize_push_notification(item: object, uid_map: dict[str, tuple[int, str | None]],
+                                 zone: ZoneInfo) -> dict[str, object]:
+    if not isinstance(item, dict):
+        return {'type': type(item).__name__}
+    ev = item.get('device_event') if isinstance(item.get('device_event'), dict) else {}
+    uid = ev.get('device_uid') or ev.get('uid') or item.get('device_uid') or item.get('uid')
+    cam_index, model_num = uid_map.get(uid, (None, None)) if isinstance(uid, str) else (None, None)
+    ev_utc = integer(ev.get('event_utc_sec'), 1, 4102444800)
+    ev_type = ev.get('event_type')
+    return {
+        'item_keys': sorted(k for k in item.keys() if isinstance(k, str)),
+        'device_event_keys': sorted(k for k in ev.keys() if isinstance(k, str)),
+        'cam_index': cam_index,
+        'model_num': model_num,
+        'event_type': ev_type if isinstance(ev_type, (int, str)) and not isinstance(ev_type, bool) else None,
+        'event_utc_sec': ev_utc,
+        'event_local': _local_iso(ev_utc, zone) if ev_utc is not None else None,
+    }
+
+
+async def check_push_notifications(account: str, password: str, *, zone: ZoneInfo,
+                                   transport=None, out=None) -> int:
+    """Opt-in read-only probe of POST /api/user/qry/push/get_notifications (two passes, redacted)."""
+    out = sys.stdout if out is None else out
+    spec = get_provider('ubox')
+    client_options = {'transport': transport} if transport is not None else {}
+    async with httpx.AsyncClient(timeout=30, follow_redirects=False, **client_options) as client:
+        from uuid import uuid4
+        app_uuid = str(uuid4())
+        login = await post_json(
+            client, spec.login_path, spec.headers(app_uuid),
+            spec.login_body(account, wire_password(password)),
+            'login', origin=spec.login_origin,
+        )
+        token, session_uuid = _extract_session(login, app_uuid)
+        try:
+            api_origin = resolve_api_origin(spec, login)
+        except DisallowedApiHostError:
+            raise ApiError('login: disallowed API host', stage='login',
+                           diagnostic_kind='disallowed_host') from None
+        headers = spec.headers(session_uuid, token)
+        devices = await list_devices(client, headers, provider='ubox', origin=api_origin)
+        uid_map: dict[str, tuple[int, str | None]] = {}
+        if isinstance(devices, list):
+            for idx, entry in enumerate(devices):
+                if isinstance(entry, dict) and isinstance(entry.get('device_uid'), str):
+                    mnum = entry.get('model_num')
+                    uid_map[entry['device_uid']] = (idx, mnum if isinstance(mnum, str) else None)
+
+        passes = []
+        for pass_no in (1, 2):
+            resp = await client.post(
+                f'{api_origin}/api/user/qry/push/get_notifications',
+                headers=headers,
+                json={},
+            )
+            entry_out: dict[str, object] = {
+                'pass': pass_no,
+                'http_status': resp.status_code,
+            }
+            try:
+                body = resp.json()
+            except ValueError:
+                entry_out['json_valid'] = False
+            else:
+                if isinstance(body, dict):
+                    entry_out['code'] = body.get('code')
+                    data = body.get('data')
+                    if isinstance(data, dict):
+                        entry_out['data_keys'] = sorted(k for k in data.keys() if isinstance(k, str))
+                        raw_items = data.get('items')
+                        if not isinstance(raw_items, list):
+                            raw_items = data.get('notifications') if isinstance(data.get('notifications'), list) else []
+                        entry_out['item_count'] = len(raw_items)
+                        entry_out['items'] = [
+                            _summarize_push_notification(item, uid_map, zone)
+                            for item in raw_items[:20]
+                        ]
+            passes.append(entry_out)
+        out.write(json.dumps({
+            'endpoint': '/api/user/qry/push/get_notifications',
+            'tz': zone.key,
+            'passes': passes,
+        }, indent=2) + '\n')
+        out.flush()
+    return 0
+
+
 async def watch_activity(account: str, password: str, *, duration_s: int, interval_s: int,
                          zone: ZoneInfo, uid: str | None = None, model_num: str | None = None,
                          transport=None, out=None, sleep=asyncio.sleep, now_fn=time.time) -> int:
@@ -813,8 +1214,19 @@ def _summarize_recordings(records: tuple[Recording, ...], zone: ZoneInfo) -> tup
     return entries, type_summary
 
 
+def _normalize_relay_override(relay_override) -> tuple[tuple[str, int], ...]:
+    if isinstance(relay_override, str):
+        return (_normalize_endpoint(relay_override),)
+    if (isinstance(relay_override, tuple) and len(relay_override) == 2
+            and isinstance(relay_override[0], str) and type(relay_override[1]) is int):
+        return (_normalize_endpoint(relay_override),)
+    if isinstance(relay_override, (tuple, list)):
+        return tuple(_normalize_endpoint(item) for item in relay_override)
+    raise CameraError(Stage.OPEN, Reason.INVALID)
+
+
 async def run_p4p_probe(args, account: str, password: str, *, zone: ZoneInfo,
-                        transport=None, relay_override: str | None = None,
+                        transport=None, relay_override=None,
                         session_factory=UBoxReadOnlySession, out=None,
                         sleep=asyncio.sleep, now_fn=time.time) -> int:
     out = sys.stdout if out is None else out
@@ -828,9 +1240,12 @@ async def run_p4p_probe(args, account: str, password: str, *, zone: ZoneInfo,
     device_pwd = entry.get('device_pwd')
     if not isinstance(device_pwd, str) or not device_pwd:
         raise ValueError('Selected UBox device is missing device_pwd')
+    raw_user = entry.get('device_user')
+    device_user = raw_user if isinstance(raw_user, str) and raw_user else 'admin'
+    cloud_model_num = entry.get('model_num') if isinstance(entry.get('model_num'), str) else None
     cloud_meta = {
         'index': idx,
-        'model_num': entry.get('model_num'),
+        'model_num': cloud_model_num,
         'model_dev_type': entry.get('model_dev_type'),
         'product_id': entry.get('product_id'),
         'vendor_id': entry.get('vendor_id'),
@@ -852,9 +1267,9 @@ async def run_p4p_probe(args, account: str, password: str, *, zone: ZoneInfo,
 
         dir_ev = DirectoryEvidence()
         if relay_override is not None:
-            targets = (relay_override,)
+            targets = _normalize_relay_override(relay_override)
         else:
-            targets = await discover_relays(device_uid, dir_ev)
+            targets = await discover_ubox_relays(device_uid, dir_ev)
             if not targets:
                 raise CameraError(Stage.OPEN, Reason.UNAVAILABLE)
 
@@ -869,6 +1284,7 @@ async def run_p4p_probe(args, account: str, password: str, *, zone: ZoneInfo,
                 'candidates': dir_ev.candidates,
                 'agreeing': dir_ev.agreeing,
                 'eligible': dir_ev.eligible,
+                'distinct_ports': sorted({port for _, port in targets}),
                 'elapsed_ms': dir_ev.elapsed_ms,
             },
         }
@@ -877,6 +1293,8 @@ async def run_p4p_probe(args, account: str, password: str, *, zone: ZoneInfo,
             device_uid, device_pwd,
             relay=targets[0], alternatives=targets[1:],
             client_flag=args.client_flag,
+            device_user=device_user,
+            cloud_model_num=cloud_model_num,
             secrets_to_scrub=scrub,
         )
         try:
@@ -912,6 +1330,8 @@ async def run_p4p_probe(args, account: str, password: str, *, zone: ZoneInfo,
                             dl_info['saved'] = True
                         report['download'] = dl_info
         except CameraError as exc:
+            if session.access_reply is not None and 'access_reply' not in report:
+                report['access_reply'] = session.access_reply
             error_out = {'stage': str(exc.stage), 'reason': str(exc.reason)}
         finally:
             previous_closed = time.monotonic()
@@ -946,6 +1366,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Cloud-only passive watch duration (15-600s, zero camera wakes)')
     parser.add_argument('--poll-interval', type=int, default=15, metavar='SECONDS',
                         help='Polling interval for --watch-activity (5-60s, default: 15)')
+    parser.add_argument('--check-push-notifications', action='store_true',
+                        help='Opt-in cloud-only probe of POST /api/user/qry/push/get_notifications (two passes, zero wakes)')
 
     list_group = parser.add_mutually_exclusive_group()
     list_group.add_argument('--list-day', metavar='YYYY-MM-DD',
@@ -964,7 +1386,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--reconnect-gap', type=int, metavar='SECONDS',
                         help='Opt-in second P4P session after this many seconds from local socket closure (5-600)')
     parser.add_argument('--client-flag', type=int, choices=(0, 1, 2), default=0,
-                        help='P4P 0x00241205 byte-82 client flag (default: 0 for UBox; 2 matches Ucon)')
+                        help='P4P 0x00241205 byte-82 local session slot (default: 0)')
     return parser
 
 
@@ -972,15 +1394,20 @@ def _validate_args(parser: argparse.ArgumentParser, args) -> ZoneInfo:
     if not named_zone(args.tz):
         parser.error('--tz must be a valid IANA time zone name such as Europe/Berlin')
     zone = ZoneInfo(args.tz)
+    p4p_opts = (args.list_day, args.list_hours, args.download_at,
+                args.output, args.reference, args.reconnect_gap)
+    if args.check_push_notifications:
+        if args.watch_activity is not None or args.uid is not None or args.model_num is not None or any(v is not None for v in p4p_opts):
+            parser.error('--check-push-notifications cannot be combined with watch or P4P options')
+        return zone
     if args.watch_activity is not None:
         if not 15 <= args.watch_activity <= 600 or not 5 <= args.poll_interval <= 60:
             parser.error('--watch-activity must be 15-600s and --poll-interval 5-60s')
-        if any(v is not None for v in (args.list_day, args.list_hours, args.download_at,
-                                       args.output, args.reference, args.reconnect_gap)):
+        if any(v is not None for v in p4p_opts):
             parser.error('--watch-activity cannot be combined with P4P listing/download/reconnect options')
         return zone
     if args.uid is None and args.model_num is None:
-        parser.error('Select a camera with --model-num or --uid (or use --watch-activity)')
+        parser.error('Select a camera with --model-num or --uid (or use --watch-activity / --check-push-notifications)')
     if args.list_day is not None:
         try:
             dt.date.fromisoformat(args.list_day)
@@ -1028,15 +1455,21 @@ def main(argv: list[str] | None = None, *, out=None, err=None) -> int:
             return 1
 
         if not args.live:
+            mode = (
+                'push_notifications' if args.check_push_notifications
+                else ('watch_activity' if args.watch_activity is not None else 'p4p_readonly')
+            )
             out.write(json.dumps({
                 'preflight': 'ok',
                 'network': False,
                 'provider': 'ubox',
-                'mode': 'watch_activity' if args.watch_activity is not None else 'p4p_readonly',
+                'mode': mode,
                 'tz': zone.key,
             }) + '\n')
             return 0
 
+        if args.check_push_notifications:
+            return asyncio.run(check_push_notifications(account, password, zone=zone, out=out))
         if args.watch_activity is not None:
             return asyncio.run(watch_activity(
                 account, password,

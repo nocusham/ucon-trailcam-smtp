@@ -53,3 +53,25 @@ class CredentialTests(unittest.TestCase):
              patch('builtins.input', side_effect=AssertionError('unexpected prompt')), \
              patch('getpass.getpass', side_effect=AssertionError('unexpected prompt')):
             self.assert_credentials(('file@example.invalid', 'fixture-only'))
+
+    def test_explicit_path_and_prompt_stream(self):
+        import io
+        explicit = self.env_path.with_name('explicit.env')
+        explicit.write_text('UCON_ACCOUNT=explicit@example.invalid\n', encoding='utf-8')
+        explicit.chmod(0o600)
+        stream = io.StringIO()
+        with patch.dict('os.environ', {}, clear=True), \
+             patch('builtins.input', side_effect=AssertionError('unexpected prompt')), \
+             patch('getpass.getpass', return_value='prompted-secret') as mock_getpass:
+            creds = read_credentials(path=explicit, prompt_stream=stream)
+        self.assertTrue(creds == ('explicit@example.invalid', 'prompted-secret'))
+        self.assertEqual(mock_getpass.call_args.kwargs['stream'], stream)
+
+        stream = io.StringIO()
+        with patch.dict('os.environ', {}, clear=True), \
+             patch('builtins.input', return_value='typed@example.invalid') as mock_input, \
+             patch('getpass.getpass', return_value='typed-secret'):
+            creds = read_credentials(prompt_stream=stream)
+        self.assertTrue(creds == ('typed@example.invalid', 'typed-secret'))
+        mock_input.assert_called_once_with('')
+        self.assertEqual(stream.getvalue(), 'Ucon account: ')

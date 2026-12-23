@@ -29,7 +29,7 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 | DL04 capture-mode readback | [#34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34) |
 | Separate live acceptance of multiple SMTP routes per camera | [#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56) |
 | Repository restructuring and German/English user documentation | [#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58) |
-| CLI command to list account cameras and UIDs for setup | [#60](https://github.com/nocusham/ucon-trailcam-smtp/issues/60) |
+| Separate live smoke test of CLI account camera and UID discovery (`devices`, implemented and verified offline) | [#60](https://github.com/nocusham/ucon-trailcam-smtp/issues/60) |
 
 The repository restructuring item ([#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58)) separates end-user installation and program documentation (in German and English) from English-only development material and moves obsolete files into a dedicated subfolder.
 

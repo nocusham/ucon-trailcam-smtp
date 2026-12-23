@@ -4,15 +4,15 @@ Use private files owned by the application account. The credential loader opens 
 
 | Context | Credential source |
 | --- | --- |
-| Installed service | The generator sets `UCON_SECRETS_FILE` to the absolute path of `config/.env`. An installed wheel has no implicit lookup path. For a manual invocation, select the private file explicitly or provide the required keys in the process environment. |
-| Source checkout | The fallback file is the checkout-root `.env`. An explicit `UCON_SECRETS_FILE` overrides that path. |
+| Installed service | The generator sets `UCON_SECRETS_FILE` to the absolute path of `config/.env`. An installed wheel has no implicit lookup path. For a manual invocation, select the private file explicitly (for example via `UCON_SECRETS_FILE` or `ucon-trailcam-smtp devices --secrets-file PATH`) or provide the required keys in the process environment. |
+| Source checkout | The fallback file is the checkout-root `.env`. An explicit `UCON_SECRETS_FILE` or `--secrets-file` overrides that path. |
 | Offline installed compatibility check | The selected private file is passed explicitly, with an empty environment fallback. Update preparation therefore expects required credentials in the file. |
 
 File values override same-named environment values even when the file value is empty. Absent keys fall back to the environment where the caller permits it. A missing explicit file is an error. Use the file directly and keep it out of shell arguments, source control and shared output. The generated unit sets a path through `Environment=`. Do not use `EnvironmentFile=` for this format.
 
 | Key | Purpose |
 | --- | --- |
-| `UCON_ACCOUNT` and `UCON_PASSWORD` | Required for account discovery in unattended mode. Checkout probes can prompt for missing values. |
+| `UCON_ACCOUNT` and `UCON_PASSWORD` | Required for account discovery in unattended mode (`service`, `history`, non-interactive `devices`). Checkout probes and interactive `devices` runs prompt on a terminal for missing values (`devices` writes prompts to `stderr`). |
 | Configured `password_env` keys | Reference a password in the selected source for camera and alert SMTP. Common template names are `SMTP_PASSWORD` and `ALERT_SMTP_PASSWORD`. |
 | Legacy `SMTP_HOST`, `SMTP_FROM`, `SMTP_TO`, `SMTP_SECURITY`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` | Settings for the standalone SMTP probe and legacy queue sender. HOST, FROM and TO are required for that sender. TLS mode defaults to STARTTLS and controls the default port. Auth pairs username and password. `SMTP_MODE` is a process-environment default for the legacy queue sender. |
 

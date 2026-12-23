@@ -246,6 +246,9 @@ async def run(args, *, monitor=None):
 def main(argv=None):
     import sys
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == 'devices':
+        from ucon_trailcam_smtp.devices import main as devices_main
+        return devices_main(argv[1:])
     if argv and argv[0] == 'history':
         from ucon_trailcam_smtp.history import main as history_main
         return history_main(argv[1:])
@@ -253,7 +256,7 @@ def main(argv=None):
         from ucon_trailcam_smtp.history_resolve import main as resolve_main
         return resolve_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog='Use history --help for historical events; resolve --help for offline SMTP resolution.')
+                                     epilog='Use devices --help to list account cameras; history --help for historical events; resolve --help for offline SMTP resolution.')
     parser.add_argument('--config', required=True, type=Path)
     parser.add_argument('--queue-db', required=True, type=Path)
     parser.add_argument('--output-dir', type=Path, default=Path('media/service'))

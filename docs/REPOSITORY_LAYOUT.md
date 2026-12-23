@@ -13,7 +13,7 @@
 
 ## Entry points and package boundaries
 
-`pyproject.toml` uses a `src` layout. The runtime package does not import checkout diagnostics, tests or deployment modules. Nine root-level Python wrappers use `_checkout.py` to bootstrap `src`. The `probe.py` wrapper now exposes the recorded DL04 readiness probe. The previous SDK commands and helpers are available only in the [historical checkout](https://github.com/nocusham/ucon-trailcam-smtp/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc).
+`pyproject.toml` uses a `src` layout. The runtime package does not import checkout diagnostics, tests or deployment modules. The installed `ucon-trailcam-smtp` entry point (and `trailcam_service.py` wrapper) exposes the worker alongside the `devices`, `history` and `resolve` subcommands. Nine root-level Python wrappers use `_checkout.py` to bootstrap `src`. The `probe.py` wrapper now exposes the recorded DL04 readiness probe. The previous SDK commands and helpers are available only in the [historical checkout](https://github.com/nocusham/ucon-trailcam-smtp/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc).
 
 The wheel ships the runtime, metadata, entry point and project license. The development ZIP adds public templates, selected deployment helpers, the reference requirements and an integrity manifest. The installation and maintenance scripts run from the matching trusted checkout. [Bundle contents and build workflow](../deploy/README.md#development-bundle)
 

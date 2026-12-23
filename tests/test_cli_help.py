@@ -42,6 +42,34 @@ class ToolHelpTests(unittest.TestCase):
                 self.assertEqual(normalized_help(legacy.stdout, tool),
                                  normalized_help(module.stdout, tool))
 
+    def test_service_and_devices_help(self):
+        env = dict(os.environ, COLUMNS='100', PYTHONPATH=str(ROOT / 'src'),
+                   PYTHONDONTWRITEBYTECODE='1')
+        service = subprocess.run(
+            [sys.executable, 'trailcam_service.py', '--help'], cwd=ROOT,
+            env=env, capture_output=True, text=True, check=True, timeout=15)
+        self.assertEqual(service.stderr, '')
+        self.assertIn('--config', service.stdout)
+        self.assertIn('--queue-db', service.stdout)
+        self.assertIn('devices --help', service.stdout)
+
+        legacy = subprocess.run(
+            [sys.executable, 'trailcam_service.py', 'devices', '--help'], cwd=ROOT,
+            env=env, capture_output=True, text=True, check=True, timeout=15)
+        module = subprocess.run(
+            [sys.executable, '-m', 'ucon_trailcam_smtp.trailcam_service', 'devices', '--help'], cwd=ROOT,
+            env=env, capture_output=True, text=True, check=True, timeout=15)
+        direct = subprocess.run(
+            [sys.executable, '-m', 'ucon_trailcam_smtp.devices', '--help'], cwd=ROOT,
+            env=env, capture_output=True, text=True, check=True, timeout=15)
+        for result in (legacy, module, direct):
+            self.assertEqual(result.stderr, '')
+            self.assertIn('--secrets-file', result.stdout)
+            self.assertIn('--toml', result.stdout)
+            self.assertIn('--tz', result.stdout)
+        self.assertEqual(legacy.stdout.partition('\n\n')[2], module.stdout.partition('\n\n')[2])
+        self.assertEqual(legacy.stdout.partition('\n\n')[2], direct.stdout.partition('\n\n')[2])
+
 
 if __name__ == '__main__':
     unittest.main()

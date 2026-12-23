@@ -1,12 +1,13 @@
 # Ucon Trailcam SMTP
 
-> **Private DL04 baseline approved · `main` continues development.** Private DL04 single-route operation from local source builds on Linux x86-64 is approved for [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) under [Phase G](docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision). Newer changes on `main` (schema-2 named routes and live image-footer operation) remain development code pending separate live acceptance. [Migration boundary](deploy/README.md#dl04-migration) · [Release roadmap](docs/RELEASE_ROADMAP.md)
+> **Private DL04 baseline approved · `main` continues development.** Private DL04 single-route operation from local source builds on Linux x86-64 is approved for [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) under [Phase G](docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision). Newer changes on `main` (schema-2 named routes, live image-footer operation and the `devices` setup command) remain development code pending separate live acceptance. [Migration boundary](deploy/README.md#dl04-migration) · [Release roadmap](docs/RELEASE_ROADMAP.md)
 
 Ucon Trailcam SMTP is an experimental, self-hosted bridge that sends original SD-card photos from Ucon 4G trail cameras by email. It polls the Ucon/UBIA cloud for events, matches photo events to SD-card entries, downloads the original JPEG through a relay, and submits it to the configured SMTP server. SQLite tracks events, retries and delivery receipts. Ucon/UBIA remains required for account authentication, event discovery and relay connectivity.
 
 ## Capabilities
 
 - One verified download per photo with [named SMTP routes](docs/CONFIGURATION.md#camera-smtp), independent single-image or grouped delivery and optional per-route footers. Start with a new schema-2 queue. Grouped delivery is implemented and has offline coverage. Live grouped acceptance remains open.
+- Account camera and UID discovery for initial setup via [`ucon-trailcam-smtp devices`](docs/SERVICE.md#account-camera-discovery) (including `--toml` schema-2 templates with `enabled = false`) without requiring `config.toml`, a queue database, relay sessions or SMTP. Offline-verified; live smoke test remains open.
 - An optional [image footer](docs/IMAGE_FOOTER.md) adds the camera alias, event battery, latest observed signal code and capture time below the full photo on email copies. It is off by default. Local originals stay unchanged.
 - Photo emails show the running version, camera name, capture time, image details and available battery and signal readings. Use the [time zone setting](docs/CONFIGURATION.md#photo-email-time-zone) to change the default `Europe/Berlin`.
 - Persistent retries, camera telemetry and optional alerts, a configurable retention policy, and explicit export or delivery of historical photos.

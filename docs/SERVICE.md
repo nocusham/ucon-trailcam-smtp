@@ -31,20 +31,23 @@ The unit renderer supports User systemd and a system service. Both use loop mode
 
 ## Account camera discovery
 
-Use `devices` during initial setup to list the cameras and stable UIDs available under your Ucon account without needing `config.toml` or a SQLite queue. Stop any running worker and close the Ucon app first so strictly one client accesses the account.
+Use `devices` during initial setup to list the cameras and stable UIDs available under your Ucon or UBox account without needing `config.toml` or a SQLite queue. Stop any running worker and close the matching provider app (Ucon or UBox) first so strictly one client accesses that account.
 
 ```sh
 "$INSTALL/.venv/bin/ucon-trailcam-smtp" devices --secrets-file "$INSTALL/config/.env"
 "$INSTALL/.venv/bin/ucon-trailcam-smtp" devices --secrets-file "$INSTALL/config/.env" --toml
+"$INSTALL/.venv/bin/ucon-trailcam-smtp" devices --provider ubox --secrets-file "$INSTALL/config/.env"
+"$INSTALL/.venv/bin/ucon-trailcam-smtp" devices --provider ubox --secrets-file "$INSTALL/config/.env" --toml
 ```
 
 | Option | Behavior |
 | --- | --- |
-| `--secrets-file PATH` | Private `KEY=value` credential file (`0400` or `0600`). Overrides `UCON_SECRETS_FILE`. Omit to use `UCON_SECRETS_FILE`, process environment, a source-checkout `.env`, or interactive `stderr` prompts. |
-| `--toml` | Write schema-2 `[[cameras]]` templates with sanitized aliases, quoted UIDs, `enabled = false` and placeholder routes to `stdout`, while sending reminders to `stderr`. |
+| `--provider {ucon,ubox}` | Explicit cloud account provider (default `ucon`). Never falls back across portals or credentials: `ucon` reads `UCON_ACCOUNT`/`UCON_PASSWORD`, while `ubox` reads `UBOX_ACCOUNT`/`UBOX_PASSWORD`. |
+| `--secrets-file PATH` | Private `KEY=value` credential file (`0400` or `0600`). Overrides `UCON_SECRETS_FILE`. Omit to use `UCON_SECRETS_FILE`, process environment, a source-checkout `.env`, or interactive `stderr` prompts (`Ucon account:`/`Ucon password:` or `UBox account:`/`UBox password:`). |
+| `--toml` | Write schema-2 `[[cameras]]` templates with sanitized aliases, quoted UIDs, `enabled = false` and placeholder routes to `stdout`, while sending reminders to `stderr`. Keep `enabled = false` for UBox cameras until worker support lands in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 2 / [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32). |
 | `--tz ZONE` | Named IANA time zone for `last_active` timestamps in the table output (default `Europe/Berlin`). |
 
-The command calls only the Ucon cloud device list. It opens no P4P/UDP relay session, wakes no camera, sends no SMTP and creates or modifies no database. Output is strictly allowlisted (`name`, `uid`, `online`, `battery` with optional `charging`/`low_power` indicators, raw `signal`, `last_active`) and never prints passwords, `device_pwd`, tokens or raw API responses. Keep the output private and never publish device UIDs or camera names.
+The command calls only the selected provider's cloud login and device-list endpoints (`https://portal-uni-acc.ubiam.com` for Ucon; `https://portal-uni.ubianet.com` for UBox, validating any server-assigned `svcloc.api_dn` fail-closed as an exact HTTPS origin or bare hostname against the verified portal host allowlist `portal-uni.ubianet.com` and `portal-uni-acc.ubiam.com` — rejecting plaintext `http://`, ports, paths, queries, userinfo, IP literals and all other hosts — before attaching the auth token, with redirects disabled). Investigating whether other regional UBIA portal hosts exist remains an explicit follow-up item under [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65). The command opens no P4P/UDP relay session, wakes no camera, sends no SMTP and creates or modifies no database. Output is strictly allowlisted (`name`, `uid`, `online` as ASCII digits or validated 0–999 integers, `battery` with optional `charging`/`low_power` indicators, raw `signal`, `last_active`) and never prints passwords, `device_pwd`, tokens, `Token_secret`, session UUIDs, headers, rejected hosts or raw API responses. Keep the output private and never publish device UIDs or camera names.
 
 ## DL04 downloads and rollback
 

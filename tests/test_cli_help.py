@@ -64,6 +64,7 @@ class ToolHelpTests(unittest.TestCase):
             env=env, capture_output=True, text=True, check=True, timeout=15)
         for result in (legacy, module, direct):
             self.assertEqual(result.stderr, '')
+            self.assertIn('--provider', result.stdout)
             self.assertIn('--secrets-file', result.stdout)
             self.assertIn('--toml', result.stdout)
             self.assertIn('--tz', result.stdout)

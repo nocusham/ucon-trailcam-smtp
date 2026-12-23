@@ -7,7 +7,7 @@ import httpx
 
 
 KINDS = (
-    'http_status', 'api_code', 'invalid_json', 'invalid_schema',
+    'http_status', 'api_code', 'invalid_json', 'invalid_schema', 'disallowed_host',
     'camera_selection', 'metadata_rejected', 'transport', 'connect_timeout',
     'read_timeout', 'write_timeout', 'pool_timeout', 'timeout', 'connect_error',
     'read_error', 'write_error', 'protocol_error', 'network_error',

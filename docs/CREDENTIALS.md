@@ -12,7 +12,8 @@ File values override same-named environment values even when the file value is e
 
 | Key | Purpose |
 | --- | --- |
-| `UCON_ACCOUNT` and `UCON_PASSWORD` | Required for account discovery in unattended mode (`service`, `history`, non-interactive `devices`). Checkout probes and interactive `devices` runs prompt on a terminal for missing values (`devices` writes prompts to `stderr`). |
+| `UCON_ACCOUNT` and `UCON_PASSWORD` | Required for Ucon account discovery in unattended mode (`service`, `history`, non-interactive `devices --provider ucon`). Checkout probes and interactive `devices` runs prompt on a terminal for missing values (`devices` writes `Ucon account:`/`Ucon password:` prompts to `stderr`). Never sent to UBox portals. |
+| `UBOX_ACCOUNT` and `UBOX_PASSWORD` | Optional separate credentials for UBox account discovery via `ucon-trailcam-smtp devices --provider ubox` ([#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 1). Interactive `devices --provider ubox` runs prompt on `stderr` (`UBox account:`/`UBox password:`) when missing or empty. Never sent to Ucon portals and never used as a fallback for `UCON_*`. |
 | Configured `password_env` keys | Reference a password in the selected source for camera and alert SMTP. Common template names are `SMTP_PASSWORD` and `ALERT_SMTP_PASSWORD`. |
 | Legacy `SMTP_HOST`, `SMTP_FROM`, `SMTP_TO`, `SMTP_SECURITY`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` | Settings for the standalone SMTP probe and legacy queue sender. HOST, FROM and TO are required for that sender. TLS mode defaults to STARTTLS and controls the default port. Auth pairs username and password. `SMTP_MODE` is a process-environment default for the legacy queue sender. |
 

@@ -1,4 +1,4 @@
-"""List Ucon account cameras and stable UIDs for initial setup; no relay or SMTP."""
+"""List Ucon or UBox account cameras and stable UIDs for initial setup; no relay or SMTP."""
 import argparse
 import asyncio
 import datetime as dt
@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from ucon_trailcam_smtp.camera_smtp import named_zone
 from ucon_trailcam_smtp.camera_telemetry import device_info, flag, integer
+from ucon_trailcam_smtp.cloud_providers import DEFAULT_PROVIDER, PROVIDERS, get_provider
 from ucon_trailcam_smtp.local_credentials import CredentialError
 from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE
 from ucon_trailcam_smtp.safe_diagnostics import cloud_fields, error_fields
@@ -39,10 +40,16 @@ _CREDENTIAL_MESSAGES = frozenset((
     'Invalid or duplicate credential file entry',
 ))
 
-SINGLE_CLIENT_REMINDER = (
-    'Reminder: Stop any running worker and close the Ucon app before running '
-    'this command (strictly one active client per Ucon account).'
-)
+
+def single_client_reminder(provider=DEFAULT_PROVIDER):
+    label = get_provider(provider).display_name
+    return (
+        f'Reminder: Stop any running worker and close the {label} app before running '
+        f'this command (strictly one active client per {label} account).'
+    )
+
+
+SINGLE_CLIENT_REMINDER = single_client_reminder(DEFAULT_PROVIDER)
 PRIVACY_REMINDER = (
     'Keep this output private; device UIDs and camera names are '
     'account-specific and must not be published.'
@@ -50,6 +57,10 @@ PRIVACY_REMINDER = (
 TOML_REVIEW_REMINDER = (
     'Review aliases, camera_timezone and [[cameras.smtp_routes]] placeholders '
     'before setting enabled = true.'
+)
+UBOX_TOML_PENDING_REMINDER = (
+    'Note: Keep enabled = false for UBox cameras; UBox worker support is '
+    'pending #65 Phase 2 / #32.'
 )
 
 
@@ -62,7 +73,7 @@ class DeviceListError(ValueError):
 
 
 class MissingCredentialsError(ValueError):
-    """Raised when required Ucon credentials are unavailable."""
+    """Raised when required cloud account credentials are unavailable."""
 
 
 @dataclass(frozen=True)
@@ -107,6 +118,8 @@ def validate_uid(value):
 
 
 def _online_state(value):
+    if type(value) is int and 0 <= value <= 999:
+        return str(value)
     if isinstance(value, str) and len(value) <= 3 and value.isascii() and value.isdigit():
         return value
     return None
@@ -191,10 +204,11 @@ def format_battery(record):
     return value
 
 
-def format_table(records, *, timezone=DEFAULT_TIMEZONE):
-    lines = [f'Ucon account cameras ({len(records)} found; tz={timezone}):']
+def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDER):
+    label = get_provider(provider).display_name
+    lines = [f'{label} account cameras ({len(records)} found; tz={timezone}):']
     if not records:
-        lines.append('No cameras found in this Ucon account.')
+        lines.append(f'No cameras found in this {label} account.')
     else:
         headers = ('NAME', 'UID', 'ONLINE', 'BATTERY', 'SIGNAL', 'LAST_ACTIVE')
         rows = [
@@ -215,7 +229,7 @@ def format_table(records, *, timezone=DEFAULT_TIMEZONE):
         for row in rows:
             lines.append('  '.join(row[col].ljust(widths[col]) if col < len(row) - 1 else row[col]
                                    for col in range(len(row))))
-    lines.extend(('', SINGLE_CLIENT_REMINDER, PRIVACY_REMINDER))
+    lines.extend(('', single_client_reminder(provider), PRIVACY_REMINDER))
     if records:
         lines.append('Tip: Pass --toml to print schema-2 [[cameras]] templates with enabled = false.')
     return '\n'.join(lines) + '\n'
@@ -225,16 +239,22 @@ def _toml_string(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def format_toml(records):
+def format_toml(records, *, provider=DEFAULT_PROVIDER):
     """Render schema-2 [[cameras]] configuration templates with enabled = false."""
+    spec = get_provider(provider)
     if not records:
         return ''
     aliases = unique_aliases(records)
     blocks = []
     for record, alias in zip(records, aliases):
-        blocks.append('\n'.join((
+        header_lines = [
             '[[cameras]]',
-            f'# Ucon device name: {record.display_name}',
+            f'# {spec.display_name} device name: {record.display_name}',
+        ]
+        if spec.name == 'ubox':
+            header_lines.append('# Keep enabled = false: UBox worker support is pending #65 Phase 2 / #32.')
+        blocks.append('\n'.join((
+            *header_lines,
             f'name = {_toml_string(alias)}',
             f'uid = {_toml_string(record.uid)}',
             'enabled = false',
@@ -279,13 +299,16 @@ def format_toml(records):
     return '\n\n'.join(blocks) + '\n'
 
 
-def toml_notices(count):
+def toml_notices(count, *, provider=DEFAULT_PROVIDER):
+    spec = get_provider(provider)
     lines = []
     if count == 0:
-        lines.append('No cameras found in this Ucon account.')
-    lines.extend((SINGLE_CLIENT_REMINDER, PRIVACY_REMINDER))
+        lines.append(f'No cameras found in this {spec.display_name} account.')
+    lines.extend((single_client_reminder(provider), PRIVACY_REMINDER))
     if count > 0:
         lines.append(TOML_REVIEW_REMINDER)
+        if spec.name == 'ubox':
+            lines.append(UBOX_TOML_PENDING_REMINDER)
     return '\n'.join(lines) + '\n'
 
 
@@ -296,28 +319,43 @@ def _credential_error_message(exc):
     return 'Invalid or unreadable credential file'
 
 
-def load_ucon_credentials(secrets_file=None, *, interactive=None, prompt_stream=None):
+def load_provider_credentials(provider=DEFAULT_PROVIDER, secrets_file=None, *,
+                              interactive=None, prompt_stream=None):
     from ucon_trailcam_smtp.ucon_auth import read_credentials
 
     if interactive is None:
         isatty = getattr(sys.stdin, 'isatty', None)
         interactive = bool(isatty and isatty())
     try:
-        return read_credentials(interactive=interactive, path=secrets_file,
-                                prompt_stream=prompt_stream)
+        return read_credentials(
+            interactive=interactive,
+            path=secrets_file,
+            prompt_stream=prompt_stream,
+            provider=provider,
+        )
     except CredentialError:
         raise
     except ValueError:
         raise MissingCredentialsError('Account and password are required') from None
 
 
-async def fetch_devices(account, password, *, transport=None):
+def load_ucon_credentials(secrets_file=None, *, interactive=None, prompt_stream=None):
+    return load_provider_credentials(
+        DEFAULT_PROVIDER,
+        secrets_file,
+        interactive=interactive,
+        prompt_stream=prompt_stream,
+    )
+
+
+async def fetch_devices(account, password, *, provider=DEFAULT_PROVIDER, transport=None):
     import httpx
     from ucon_trailcam_smtp.cloud_api import discover_devices
 
+    spec = get_provider(provider)
     client_options = {'transport': transport} if transport is not None else {}
     async with httpx.AsyncClient(timeout=30, follow_redirects=False, **client_options) as client:
-        _, devices = await discover_devices(client, account, password)
+        _, devices = await discover_devices(client, account, password, provider=spec.name)
         return devices
 
 
@@ -329,9 +367,19 @@ async def run(args, *, out=None, err=None, now=None, discover=None, interactive=
     if not named_zone(args.tz):
         err.write('Devices stopped: --tz must be a valid IANA time zone name such as Europe/Berlin.\n')
         return 1
+    provider = getattr(args, 'provider', DEFAULT_PROVIDER)
     try:
-        account, password = load_ucon_credentials(
-            args.secrets_file, interactive=interactive, prompt_stream=err)
+        spec = get_provider(provider)
+    except ValueError:
+        err.write('Devices stopped: --provider must be ucon or ubox.\n')
+        return 1
+    try:
+        if spec.name == DEFAULT_PROVIDER:
+            account, password = load_ucon_credentials(
+                args.secrets_file, interactive=interactive, prompt_stream=err)
+        else:
+            account, password = load_provider_credentials(
+                spec.name, args.secrets_file, interactive=interactive, prompt_stream=err)
     except CredentialError as exc:
         err.write(f'Devices stopped: {_credential_error_message(exc)}.\n')
         return 1
@@ -339,12 +387,14 @@ async def run(args, *, out=None, err=None, now=None, discover=None, interactive=
         err.write('Devices stopped: cancelled while reading credentials.\n')
         return 1
     except MissingCredentialsError:
-        err.write('Devices stopped: UCON_ACCOUNT and UCON_PASSWORD are required '
-                  '(use --secrets-file, UCON_SECRETS_FILE, environment variables, '
-                  'or an interactive terminal).\n')
+        err.write(
+            f'Devices stopped: {spec.account_env} and {spec.password_env} are required '
+            '(use --secrets-file, UCON_SECRETS_FILE, environment variables, '
+            'or an interactive terminal).\n'
+        )
         return 1
     try:
-        devices = await (fetch_devices(account, password) if discover is None
+        devices = await (fetch_devices(account, password, provider=spec.name) if discover is None
                          else discover(account, password))
         current = int(time.time()) if now is None else now
         records = parse_devices(devices, now=current)
@@ -358,12 +408,12 @@ async def run(args, *, out=None, err=None, now=None, discover=None, interactive=
         err.write(f'Devices stopped: {error_fields(exc)}.\n')
         return 1
     if args.toml:
-        content = format_toml(records)
+        content = format_toml(records, provider=spec.name)
         if content:
             out.write(content)
-        err.write(toml_notices(len(records)))
+        err.write(toml_notices(len(records), provider=spec.name))
     else:
-        out.write(format_table(records, timezone=args.tz))
+        out.write(format_table(records, timezone=args.tz, provider=spec.name))
     return 0
 
 
@@ -371,7 +421,11 @@ def build_parser():
     parser = argparse.ArgumentParser(
         description=__doc__,
         allow_abbrev=False,
-        epilog='Stop any running worker and close the Ucon app before running; keep output private.',
+        epilog='Stop any running worker and close the matching provider app (Ucon or UBox) before running; keep output private.',
+    )
+    parser.add_argument(
+        '--provider', choices=PROVIDERS, default=DEFAULT_PROVIDER,
+        help='Cloud account provider (default: ucon; ubox uses UBOX_ACCOUNT and UBOX_PASSWORD)',
     )
     parser.add_argument(
         '--secrets-file', type=Path, default=None,

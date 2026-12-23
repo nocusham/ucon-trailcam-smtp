@@ -136,7 +136,9 @@ class ConfigTemplateTests(unittest.TestCase):
             path.write_bytes((CONFIG / '.env.example').read_bytes())
             path.chmod(0o600)
             self.assertEqual(read_secret_values({}, path=path), {
-                'UCON_ACCOUNT': '', 'UCON_PASSWORD': '', 'SMTP_PASSWORD': '',
+                'UCON_ACCOUNT': '', 'UCON_PASSWORD': '',
+                'UBOX_ACCOUNT': '', 'UBOX_PASSWORD': '',
+                'SMTP_PASSWORD': '',
             })
 
     def test_templates_exist_only_in_config_directory(self):

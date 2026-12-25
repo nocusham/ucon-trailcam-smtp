@@ -2,7 +2,7 @@
 
 > **Historical paired procedure.** These SDK comparisons and their commands belong to the [earlier checkout](https://github.com/nocusham/ucon-trailcam-smtp/tree/a60ed3386e98eb07239f3084b5e2825a57a34fbc). The [current tools](../../tools/README.md) perform one native read and retain offline analysis of existing pairs. This record grants no authorization for another live test.
 
-The [step 5 tool](../../tools/dl04_inventory.py) compares a fixed historical interval in two separate sessions with the same authorized DL04. Reuse an existing [field run](DL04_READ_SESSION.md) and its private card copy. No new walk, phone recording, stopwatch or card removal is needed.
+The [step 5 tool](../../archive/tools/dl04_inventory.py) compares a fixed historical interval in two separate sessions with the same authorized DL04. Reuse an existing [field run](DL04_READ_SESSION.md) and its private card copy. No new walk, phone recording, stopwatch or card removal is needed.
 
 **Status** · The [paired DL04 run](TEST_EVIDENCE.md#dl04-paired-sd-inventory-2026-12-13) confirmed the same 265 records in order with a [total on the final page](TEST_EVIDENCE.md#dl04-deferred-list-total-2026-12-13). Both readers selected 264 entries. All 256 selected stills matched the index. The [paired original run](TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) found eight distinct seconds with exactly one other entry on each side. Only the raw status differed. Its meaning remains open. The default SDK 0.1.16 route runs without the checkout adapter.
 

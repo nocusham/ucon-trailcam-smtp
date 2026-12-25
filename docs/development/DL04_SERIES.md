@@ -8,7 +8,7 @@
 
 Does a difference persist when each reader runs first and second? The [recorded step 6.1 pair](TEST_EVIDENCE.md#recorded-dl04-original-comparison) had 121 and 259 repeated inbound KCP PUSH segments. Neither application saw a duplicate photo block. The SDK session carried 117,673 more relay UDP payload bytes. Datagrams containing only repeated PUSH segments accounted for a difference of 123,693 bytes. The rest differed by −6,020 bytes. The independent reader went first, logged in and spent 713 ms on directory DNS. The SDK reused authorization and spent 4 ms on DNS. A single pair cannot identify the cause of the difference.
 
-Keep this baseline separate. Its private journal recorded attempts but the final image and list comparisons were printed only. The new [offline report](../../tools/dl04_series.py) can show its available measurements. It reports missing checks and leaves the original call duration unknown. Never reconstruct a successful comparison from exit code 2 or the file size.
+Keep this baseline separate. Its private journal recorded attempts but the final image and list comparisons were printed only. The new [offline report](../../archive/tools/dl04_series.py) can show its available measurements. It reports missing checks and leaves the original call duration unknown. Never reconstruct a successful comparison from exit code 2 or the file size.
 
 The [four recorded pairs](TEST_EVIDENCE.md#recorded-dl04-reader-order-series) completed this plan on one revision. Each reader verified the same original four times. The independent reader received more repeats in both positions. The cause remains open.
 

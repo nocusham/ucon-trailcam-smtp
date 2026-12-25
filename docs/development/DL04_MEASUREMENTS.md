@@ -75,7 +75,7 @@ On a checked recording with aligned attempts, `--review` adds [inbound KCP count
 
 ### Compare host feedback
 
-Use the [offline analyzer](../../tools/dl04_acks.py) on private [series inputs](DL04_SERIES.md) from the same revision and target. In Bash, pass one distinct capture directory per pair. This command makes no network requests and writes no files.
+Use the [offline analyzer](../../archive/tools/dl04_acks.py) on private [series inputs](DL04_SERIES.md) from the same revision and target. In Bash, pass one distinct capture directory per pair. This command makes no network requests and writes no files.
 
 ```bash
 "$py" -E -s -B -m tools.dl04_acks "${pairs[@]}"

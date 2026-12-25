@@ -80,6 +80,7 @@ def install_offline_hook():
     socket.socket.sendto = blocked
     from ucon_trailcam_smtp import cloud_api, native_download
     from ucon_trailcam_smtp.camera import Recording, SDPage, Transfer
+    from ucon_trailcam_smtp.camera.dl04_relay import CaptureMode
 
     time.time = lambda: int(CLOCK.read_text())
     time.time_ns = lambda: time.time() * 1_000_000_000
@@ -102,7 +103,8 @@ def install_offline_hook():
             assert (uid, password) == (UID, 'synthetic-relay')
             assert listing and camera_zone.key == 'UTC'
             assert relay == '192.0.2.1' and not alternatives
-            self.evidence = SimpleNamespace(local_closed=False)
+            self.capture_mode = CaptureMode.PHOTO
+            self.evidence = SimpleNamespace(local_closed=False, capture_mode=CaptureMode.PHOTO)
 
         def open(self):
             with READS.open('a') as stream:

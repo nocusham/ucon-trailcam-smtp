@@ -4,7 +4,7 @@
 
 The owner selected option A. The [camera package](../src/ucon_trailcam_smtp/camera/) lives in this repository. The first goal is reliable private use with the DEATTI DL04. A public release can follow the dependency and release reviews. Consider a prebuilt installation only after stable operation.
 
-[Track the ten steps in #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) · [Release decisions](RELEASE_ROADMAP.md) · [XG-23 offline tests](../research/xg23/README.md)
+[Track the ten steps in #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) · [Release decisions](RELEASE_ROADMAP.md) · [XG-23 offline tests](../archive/research/xg23/README.md)
 
 ## Scope and fallback
 
@@ -18,7 +18,7 @@ The [XG-23 follow-up](development/XG23_UBOX_FOLLOWUP.md) supplies a starting poi
 
 | Step | Work | Evidence to advance |
 | --- | --- | --- |
-| 1 | Import the XG-23 offline tests. | **Complete.** [25 synthetic tests](development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) passed on Python 3.12.16 and 3.13.5 without network access or the SDK. The [import record](../research/xg23/README.md#provenance-and-privacy) covers source verification, notices and excluded private artifacts. |
+| 1 | Import the XG-23 offline tests. | **Complete.** [25 synthetic tests](development/TEST_EVIDENCE.md#xg-23-offline-suite-2026-12-12) passed on Python 3.12.16 and 3.13.5 without network access or the SDK. The [import record](../archive/research/xg23/README.md#provenance-and-privacy) covers source verification, notices and excluded private artifacts. |
 | 2 | Define the [read-only interface](#read-only-interface). | **Verified offline.** The same tests exercised two simulated readers. The [test and package checks](development/TEST_EVIDENCE.md#internal-camera-interface-2026-12-12) covered the source, wheel and development ZIP. |
 | 3 | Add [SDK-independent Ucon account access](#ucon-account-discovery). | **Verified offline.** [Synthetic tests](development/TEST_EVIDENCE.md#ucon-account-discovery-2026-12-12) cover login, UID selection, expiry, backoff, account separation and private diagnostics. The SDK comparison used mocked HTTP responses. |
 | 4 | Open a [read-only DL04 session](#dl04-read-only-session). | **Two live reads and reconnect verified.** The [field comparison](development/TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) confirmed local cleanup and camera disconnects. Timeouts were tested offline. The revised logout matched one 212-byte reply during step 5. Relay resource release remains unconfirmed. [Operator procedure](development/DL04_READ_SESSION.md) |
@@ -125,7 +125,7 @@ The [independent transfer](../src/ucon_trailcam_smtp/camera/dl04_original.py) us
 
 The bulk request asks for the complete file once. The reader retains the 24-byte header of each `263` block, validates the capture second and type, checks the count and zero-based number against the offset and accepts only exact coverage in 1,200-byte slots. The short final slot may be unpadded or filled with zeros. Exact duplicates are counted. A conflicting repeat fails even during the final drain. The session independently verifies the camera digest and decodes the JPEG.
 
-The [paired hardware run](development/TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) verified one 260-block transfer against the physical card and the [historical SDK adapter](https://github.com/nocusham/ucon-trailcam-smtp/blob/a60ed3386e98eb07239f3084b5e2825a57a34fbc/tools/dl04_reference.py). The [current original probe](../tools/dl04_original.py) compares a single native read with the independent card copy.
+The [paired hardware run](development/TEST_EVIDENCE.md#dl04-paired-motion-original-2026-12-13) verified one 260-block transfer against the physical card and the [historical SDK adapter](https://github.com/nocusham/ucon-trailcam-smtp/blob/a60ed3386e98eb07239f3084b5e2825a57a34fbc/tools/dl04_reference.py). The [archived original probe](../archive/tools/dl04_original.py) compares a single native read with the independent card copy.
 
 Use the fixed `CameraError.stage` and `reason` fields for diagnostics. A timeout, an incomplete inventory and a confirmed missing match are distinct outcomes. Cloud polling, queue selection, retry scheduling, retention and SMTP remain application decisions. The [offline checks](../tests/README.md#camera-interface-without-the-sdk) cannot establish wire-level identity, list completeness on a live camera or byte equality with a physical card.
 

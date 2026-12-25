@@ -23,8 +23,27 @@ class RuntimeBoundaryTests(unittest.TestCase):
                     names = [alias.name for alias in node.names]
                 else:
                     continue
-                if any(name.split('.')[0] in tools | {'tools'} for name in names):
+                if any(name.split('.')[0] in tools | {'tools', 'archive', 'research'} for name in names):
                     unexpected.append(f'{path.name}:{node.lineno}')
+        self.assertEqual(unexpected, [])
+
+    def test_no_active_code_imports_archive(self):
+        root = Path(__file__).resolve().parents[1]
+        files = sorted(root.glob('*.py'))
+        for directory in ('src', 'tools', 'tests', 'deploy'):
+            files.extend(sorted((root / directory).rglob('*.py')))
+        unexpected = []
+        for path in files:
+            tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    names = [node.module or '']
+                elif isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                else:
+                    continue
+                if any(name.split('.')[0] in {'archive', 'research'} for name in names):
+                    unexpected.append(f'{path.relative_to(root).as_posix()}:{node.lineno}')
         self.assertEqual(unexpected, [])
 
     def test_legacy_probe_imports_share_tool_modules(self):

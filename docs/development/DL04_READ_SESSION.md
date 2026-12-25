@@ -1,6 +1,6 @@
 # Guided DL04 read-only field check
 
-Use this [checkout guide](../../tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). The [first field comparison](TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads and a fresh session after idle. The camera recorded both disconnects. The revised logout has offline coverage and relay resource release remains unconfirmed. The installed worker requires an explicit [native DL04 profile](../CONFIGURATION.md#dl04-reader-selection). For a service read use the [separate recorded check](DL04_SERVICE.md).
+Use this [checkout guide](../../archive/tools/dl04_field.py) for step 4 of [#41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41). The [first field comparison](TEST_EVIDENCE.md#dl04-field-comparison-2026-12-13) verified two reads and a fresh session after idle. The camera recorded both disconnects. The revised logout has offline coverage and relay resource release remains unconfirmed. The installed worker requires an explicit [native DL04 profile](../CONFIGURATION.md#dl04-reader-selection). For a service read use the [separate recorded check](DL04_SERVICE.md).
 
 **Give the account to one client at a time.** The operator has seen the official app ask for a new login after a script signed in. Treat the whole account as exclusive, including its other cameras. The reverse direction and the server's precise invalidation rules are unverified. The guide cannot stop clients on other machines.
 
@@ -120,7 +120,7 @@ For an attached Ucon comparison use the private phone directory below. For a sta
 "$py" -m tools.dl04_field --capture "$run/app"
 ```
 
-The [reader](../../tools/dl04_capture.py) uses timing and original packet lengths from classic PCAP or PCAPNG enhanced packet blocks up to 512 MiB. It skips payloads. It bounds possible constant clock offsets using the full outer recording window and the first and last packet times. The report separates packets inside the action for every allowed offset, possible overlaps and outside traffic. A clock discrepancy on the host or an impossible span leaves alignment unresolved. Drift on the phone, unrelated traffic and silent gaps can limit interpretation. These totals cannot identify protocol commands or establish SIM billing.
+The [reader](../../archive/tools/dl04_capture.py) uses timing and original packet lengths from classic PCAP or PCAPNG enhanced packet blocks up to 512 MiB. It skips payloads. It bounds possible constant clock offsets using the full outer recording window and the first and last packet times. The report separates packets inside the action for every allowed offset, possible overlaps and outside traffic. A clock discrepancy on the host or an impossible span leaves alignment unresolved. Drift on the phone, unrelated traffic and silent gaps can limit interpretation. These totals cannot identify protocol commands or establish SIM billing.
 
 ## Shut down and review the card
 
@@ -136,7 +136,7 @@ To defer or repeat the review, copy the private run directory intact with owner-
 "$py" -m tools.dl04_field --card "$run"
 ```
 
-The [card reader](../../tools/dl04_card.py) checks JPEG headers and dimensions and records hashes locally. It combines the six-digit date folder with the six-digit filename time under the observed preview and HD folders. A PIR preview and its HD file count as two files. Only the HD path of this pair enters the provisional cloud comparison. Unknown naming schemes retain the generic timestamp check.
+The [card reader](../../archive/tools/dl04_card.py) checks JPEG headers and dimensions and records hashes locally. It combines the six-digit date folder with the six-digit filename time under the observed preview and HD folders. A PIR preview and its HD file count as two files. Only the HD path of this pair enters the provisional cloud comparison. Unknown naming schemes retain the generic timestamp check.
 
 The `sd_index` summary counts the observed linear layout once when the primary and duplicate agree. A missing twin, conflicting copies, sidecars, an unexpected size, a wrapped header or inconsistent records leave that comparison open. Other database checks cover duplicates, SQLite headers and possible 32-bit epoch values for up to 128 distinct cloud timestamps. Where supported, the reader counts tables using an in-memory copy of standalone SQLite files. Sidecars disable that schema check.
 

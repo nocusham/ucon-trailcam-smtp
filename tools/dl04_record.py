@@ -4,6 +4,7 @@ import importlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -13,7 +14,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,12 +23,9 @@ from . import dl04_coverage as coverage
 from . import dl04_pcap as pcap
 from .dl04_evidence import write_json
 
-_PROGRAMS = ('dl04_session', 'dl04_field', 'dl04_inventory', 'dl04_original', 'dl04_service', 'dl04_worker',
-             'dl04_endurance')
+_PROGRAMS = ('dl04_session',)
 _DNS = '169.254.1.1'  # Namespace-only translation to the host's configured resolver.
 _NS = Path('/proc/self/ns/net')
-_USER_NS = Path('/proc/self/ns/user')
-_UID_MAP = Path('/proc/self/uid_map')
 _ROOT = Path(__file__).resolve().parents[1]
 _RESERVE = 32 * 1024**2
 _ACTIVE: 'Recorder | None' = None
@@ -103,50 +100,19 @@ def active() -> 'Recorder':
     return _ACTIVE
 
 
-def service_workspace() -> Path:
-    """Never use an existing queue, media root or installed service configuration."""
-    if _ACTIVE is None or not _ACTIVE.healthy(force=True):
-        raise ValueError
-    root = _ACTIVE.directory / 'service'
-    root.mkdir(mode=0o700)
-    if not _private(root):
-        raise ValueError
-    return root
-
-
 def _private(directory: Path) -> bool:
     info = directory.lstat()
     return (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
             and stat.S_IMODE(info.st_mode) == 0o700 and not directory.resolve().is_relative_to(_ROOT))
 
 
-@dataclass(frozen=True)
-class TrialIdentity:
-    """Compare the trial controller and its pasta child across namespaces."""
-    uid: int
-    user_ns: int
-    net_ns: int
-
-    @classmethod
-    def current(cls) -> 'TrialIdentity':
-        return cls(os.geteuid(), _USER_NS.stat().st_ino, _NS.stat().st_ino)
-
-    def matches_child(self) -> bool:
-        try:
-            if not 0 < self.uid < 2**32 - 1 or self.user_ns <= 0 or self.net_ns <= 0:
-                return False
-            child = self.current()
-            if child.net_ns == self.net_ns:
-                return False
-            if child.user_ns == self.user_ns:
-                return child.uid == self.uid
-            # A rootless pasta child can see UID 0. Require exactly one ID,
-            # mapped back to the operator who launched this specific trial.
-            rows = _UID_MAP.read_text(encoding='ascii').splitlines()
-            return (child.uid in (0, self.uid) and len(rows) == 1
-                    and rows[0].split() == [str(child.uid), str(self.uid), '1'])
-        except (OSError, UnicodeError):
-            return False
+def revision() -> str:
+    try:
+        sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], stderr=subprocess.DEVNULL,
+                                      timeout=5, text=True).strip()
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'
+    return sha if re.fullmatch('[0-9a-f]{40}', sha) else 'unknown'
 
 
 class Recorder:
@@ -154,7 +120,6 @@ class Recorder:
 
     def __init__(self, directory: Path):
         self.directory = directory
-        self.trial_launcher: TrialIdentity | None = None
         self.raw = directory / pcap.RAW
         self.failed = False
         self.strict = False
@@ -289,9 +254,6 @@ def _worker(directory: Path, parent_ns: int, program: str, args: list[str]) -> i
     try:
         recorder.log(event='ready')
         check()
-        if program == 'dl04_endurance':
-            uid, user_ns, *args = args
-            recorder.trial_launcher = TrialIdentity(int(uid), int(user_ns), parent_ns)
         with patch.object(socket, 'getaddrinfo', _lookup(resolver, recorder)):
             if program == 'check_dns':
                 recorder.limit = 1024**2
@@ -306,7 +268,7 @@ def _worker(directory: Path, parent_ns: int, program: str, args: list[str]) -> i
     except (KeyboardInterrupt, Exception):  # noqa: BLE001 - private child errors stay local
         recorder.log(event='interrupted')
     finally:
-        if program in ('check_dns', 'dl04_endurance'):
+        if program == 'check_dns':
             signal.alarm(0)
         _ACTIVE = None
         recorder.log(event='finished', exit_code=code)
@@ -319,12 +281,7 @@ def _worker(directory: Path, parent_ns: int, program: str, args: list[str]) -> i
 
 
 def _command(directory: Path, program: str, args: list[str]) -> list[str]:
-    if program == 'dl04_endurance':
-        launcher = TrialIdentity.current()
-        parent_ns = launcher.net_ns
-        args = [str(launcher.uid), str(launcher.user_ns), *args]
-    else:
-        parent_ns = _NS.stat().st_ino
+    parent_ns = _NS.stat().st_ino
     return ['/usr/bin/pasta', '-f', '-q', '-4', '--config-net', '--no-map-gw',
             '-t', 'none', '-u', 'none', '-T', 'none', '-U', 'none',
             '--dns-forward', _DNS, '--pcap', str(directory / pcap.RAW), '--',
@@ -339,14 +296,6 @@ def _dependencies() -> bool:
 
 def _supported() -> bool:
     return os.geteuid() != 0 and _dependencies()
-
-
-def trial_supported() -> bool:
-    if _ACTIVE is None:
-        return _supported()
-    launcher = _ACTIVE.trial_launcher
-    return (launcher is not None and launcher.matches_child() and _dependencies()
-            and _ACTIVE.healthy(force=True))
 
 
 def inspect_capture(directory: Path, process_exit: int | None = None) -> dict:
@@ -396,11 +345,9 @@ def _report(directory: Path, process_exit: int | None = None) -> int:
 
 def launch(program: str, argv: list[str] | None) -> int:
     """The controller never opens a network socket. No fallback to an uncaptured probe."""
-    from .dl04_field import revision
-
     stage = 'dependencies'
     try:
-        if not _supported():
+        if program not in (*_PROGRAMS, 'check_dns') or not _supported():
             raise ValueError
         stage = 'private_directory'
         home = Path.home().resolve()

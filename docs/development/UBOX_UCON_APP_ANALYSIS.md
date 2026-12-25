@@ -50,7 +50,7 @@ In the first two phone attempts, all 729 outgoing KCP datagrams carried only ACK
 
 Ucon can reuse a conversation number across reconnects. Separate attempts by time and directory or access phases before comparing flows, conversations and sequence numbers. A retry in the app does not establish which attempt produced a delayed callback.
 
-The [optional Python reader](../../src/ucon_trailcam_smtp/camera/dl04_relay.py) waits for a matching compact reply, uses its route and starts KCP after binding. It requires a complete video frame and an acknowledged settings exchange before listing. The [capture comparison](../../tools/dl04_acks.py) measures agreement with the first compact route and counts zero routes separately. A match does not establish how Ucon acquired the route.
+The [optional Python reader](../../src/ucon_trailcam_smtp/camera/dl04_relay.py) waits for a matching compact reply, uses its route and starts KCP after binding. It requires a complete video frame and an acknowledged settings exchange before listing. The [capture comparison](../../archive/tools/dl04_acks.py) measures agreement with the first compact route and counts zero routes separately. A match does not establish how Ucon acquired the route.
 
 All **4,448** measured outgoing KCP datagrams in the ten successful VM sessions matched their reference route. The [1,042 extra PUSH copies in four paired comparisons](TEST_EVIDENCE.md#kcp-sender-clocks-and-file-positions) remain unexplained. The two service checks had 18 and 20 additional copies respectively, outside those pairs. Keep feedback, timeouts and session limits unchanged. Host traffic does not establish billed SIM usage.
 

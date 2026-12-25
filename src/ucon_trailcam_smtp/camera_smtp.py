@@ -29,12 +29,41 @@ from ucon_trailcam_smtp.smtp_transport import (
     public_revierwelt_route,
     require_secure_authentication,
 )
+from ucon_trailcam_smtp.video_jpeg import DEFAULT_TARGET_MIME_BYTES, VideoJpegConfig
+
+VIDEO_JPEG_KEYS = frozenset((
+    'max_panels', 'separator_px', 'min_score', 'secondary_min_ratio',
+    'min_separation_s', 'warmup_frames', 'initial_quality', 'min_quality',
+    'quality_step', 'target_mime_bytes',
+))
+_VIDEO_JPEG_FLOAT_KEYS = frozenset(('min_score', 'secondary_min_ratio', 'min_separation_s'))
 
 
 @dataclass(frozen=True)
 class ImageFooter:
     enabled: bool = False
     timezone: str | None = None
+
+
+@dataclass(frozen=True)
+class VideoJpegSettings:
+    max_panels: int = 2
+    separator_px: int = 4
+    min_score: float = 0.003
+    secondary_min_ratio: float = 0.25
+    min_separation_s: float = 2.0
+    warmup_frames: int = 2
+    initial_quality: int = 85
+    min_quality: int = 35
+    quality_step: int = 8
+    target_mime_bytes: int = DEFAULT_TARGET_MIME_BYTES
+
+    def to_config(self, **overrides) -> VideoJpegConfig:
+        values = {key: getattr(self, key) for key in VIDEO_JPEG_KEYS}
+        for key, val in overrides.items():
+            if val is not None or key == 'nice_adjustment':
+                values[key] = val
+        return VideoJpegConfig(**values)
 
 
 @dataclass(frozen=True)
@@ -82,6 +111,7 @@ class Camera:
     reader: str | None
     camera_timezone: str | None
     image_footer: ImageFooter
+    video_jpeg: VideoJpegSettings = VideoJpegSettings()
 
     def selected(self, name=None):
         routes = [r for r in self.routes if self.enabled and r.enabled
@@ -129,6 +159,20 @@ def parse_image_footer(raw):
     return ImageFooter(enabled, raw.get('timezone'))
 
 
+def parse_video_jpeg(raw):
+    if not isinstance(raw, dict) or set(raw) - VIDEO_JPEG_KEYS:
+        raise ValueError('Invalid camera video_jpeg configuration')
+    defaults = VideoJpegSettings()
+    values = {key: raw.get(key, getattr(defaults, key)) for key in VIDEO_JPEG_KEYS}
+    try:
+        VideoJpegConfig(**values)
+    except ValueError as exc:
+        raise ValueError(f'video_jpeg.{exc}') from None
+    for key in _VIDEO_JPEG_FLOAT_KEYS:
+        values[key] = float(values[key])
+    return VideoJpegSettings(**values)
+
+
 def camera_download(raw, default_limit, *, active):
     """An omitted reader used to select the SDK, even with a camera clock zone."""
     if not isinstance(raw, dict) or set(raw) - {'reader', 'camera_timezone', 'batch_limit'}:
@@ -171,7 +215,7 @@ def load_profiles(path, *, offline=False):
     names, uids, rw = set(), set(), set()
     for entry in data['cameras']:
         if not isinstance(entry, dict) or set(entry) - {'name', 'uid', 'enabled', 'smtp_routes', 'inactivity_warning',
-                                                       'inactivity_days', 'download', 'image_footer'}:
+                                                       'inactivity_days', 'download', 'image_footer', 'video_jpeg'}:
             raise DeliveryError('Unknown camera option')
         name, uid = string(entry, 'name'), string(entry, 'uid')
         enabled = entry.get('enabled', True)
@@ -188,6 +232,7 @@ def load_profiles(path, *, offline=False):
         names.add(name)
         uids.add(uid)
         footer = parse_image_footer(entry.get('image_footer', {}))
+        video_jpeg = parse_video_jpeg(entry.get('video_jpeg', {}))
         raw_routes = entry.get('smtp_routes')
         if not isinstance(raw_routes, list) or not raw_routes:
             raise DeliveryError('Expected a nonempty [[cameras.smtp_routes]] list')
@@ -245,7 +290,7 @@ def load_profiles(path, *, offline=False):
         if enabled and not any(r.enabled for r in routes):
             raise DeliveryError('Enabled camera requires an enabled SMTP route')
         profiles.append(Camera(name, uid, enabled, tuple(routes), inactivity_warning, inactivity_days,
-                               download_limit, timezone, reader, camera_zone, footer))
+                               download_limit, timezone, reader, camera_zone, footer, video_jpeg))
     return profiles
 
 

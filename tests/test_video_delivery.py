@@ -491,6 +491,45 @@ limit = 1
             ], emit=err_log.append), 1)
             self.assertIn('Unknown or ambiguous configured camera', '\n'.join(err_log))
 
+    def test_cli_respects_camera_video_jpeg_config_and_cli_override(self):
+        cfg_path = self.root / 'video_cfg.toml'
+        cfg_path.write_text(
+            CONFIG_TOML.replace(
+                '[[cameras.smtp_routes]]',
+                '[cameras.video_jpeg]\nmax_panels = 1\nseparator_px = 2\n\n[[cameras.smtp_routes]]',
+                1,
+            ),
+            encoding='utf-8',
+        )
+        profile, = load_profiles(cfg_path, offline=True)
+        self.assertEqual(profile.video_jpeg.max_panels, 1)
+        self.assertEqual(profile.video_jpeg.separator_px, 2)
+
+        qdb = self.root / 'cfg_queue.sqlite3'
+        media = self.root / 'cfg_media'
+        # Without --max-panels on CLI, camera config max_panels=1 applies.
+        log_cfg: list[str] = []
+        self.assertEqual(video_delivery.main([
+            '--clip', str(self.clip), '--config', str(cfg_path),
+            '--queue-db', str(qdb), '--output-dir', str(media),
+            '--camera', 'Cam_Video_1', '--capture-utc', '1700000300',
+        ], emit=log_cfg.append), 0)
+        joined_cfg = '\n'.join(log_cfg)
+        self.assertIn('panels=1', joined_cfg)
+        self.assertIn('size=320x180', joined_cfg)
+
+        # Explicit --max-panels 2 overrides camera config while retaining separator_px=2 (180+2+180=362).
+        log_cli: list[str] = []
+        self.assertEqual(video_delivery.main([
+            '--clip', str(self.clip), '--config', str(cfg_path),
+            '--queue-db', str(qdb), '--output-dir', str(media),
+            '--camera', 'Cam_Video_1', '--capture-utc', '1700000320',
+            '--clip-id', 'video-cli-override', '--max-panels', '2',
+        ], emit=log_cli.append), 0)
+        joined_cli = '\n'.join(log_cli)
+        self.assertIn('panels=2', joined_cli)
+        self.assertIn('size=320x362', joined_cli)
+
 
 if __name__ == '__main__':
     unittest.main()

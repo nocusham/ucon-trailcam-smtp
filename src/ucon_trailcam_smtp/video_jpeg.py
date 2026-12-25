@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -61,7 +62,7 @@ def _is_int(value: object) -> bool:
 
 
 def _is_real(value: object) -> bool:
-    return type(value) in (int, float)
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 @dataclass(frozen=True)
@@ -577,13 +578,19 @@ def _coherence_score(
     min_filter: ImageFilter.MinFilter,
     max_filter: ImageFilter.MaxFilter,
     frame_area: int,
+    *,
+    max_change_ratio: float | None = None,
 ) -> float:
     mask = ImageChops.difference(img_a, img_b).point(thresh_lut)
     if mask.getbbox() is None:
         return 0.0
+    if max_change_ratio is not None and mask.histogram()[255] / frame_area > max_change_ratio:
+        return 0.0
     opened = mask.filter(min_filter).filter(max_filter)
     largest, total = _blob_stats(opened)
     if total == 0:
+        return 0.0
+    if max_change_ratio is not None and total / frame_area > max_change_ratio:
         return 0.0
     return (largest * largest) / (total * frame_area)
 
@@ -686,12 +693,16 @@ def _score_and_select(
         if is_disturbance[i]:
             continue
         adj_bg = _shift_image(blurred[i], round(means[i] - median_mean))
-        score_bg = _coherence_score(adj_bg, median, thresh_lut, min_filter, max_filter, frame_area)
+        score_bg = _coherence_score(
+            adj_bg, median, thresh_lut, min_filter, max_filter, frame_area,
+            max_change_ratio=config.global_change_threshold,
+        )
         score_short = 0.0
         if i >= gap and not is_disturbance[i - gap]:
             adj_short = _shift_image(blurred[i], round(means[i] - means[i - gap]))
             score_short = _coherence_score(
                 adj_short, blurred[i - gap], thresh_lut, min_filter, max_filter, frame_area,
+                max_change_ratio=config.global_change_threshold,
             )
         scores[i] = max(score_bg, score_short)
 

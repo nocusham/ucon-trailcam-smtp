@@ -58,6 +58,31 @@ class ConfigCompatibilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'image_footer'):
             check_config(self.config, self.secrets)
 
+    def test_optional_video_jpeg_uses_strict_parser_during_updates(self):
+        table = '\n[cameras.video_jpeg]\n'
+        self.config.write_text(
+            CONFIG + table
+            + 'max_panels=3\nseparator_px=2\nmin_score=0.005\nsecondary_min_ratio=0.3\n'
+            + 'min_separation_s=3\nwarmup_frames=1\ninitial_quality=80\nmin_quality=40\n'
+            + 'quality_step=10\ntarget_mime_bytes=5000000\n'
+        )
+        self.assertEqual(check_config(self.config, self.secrets)['enabled_cameras'], 1)
+        for options in (
+            'max_panels=0', 'max_panels=4', 'max_panels=true', 'max_panels="2"',
+            'separator_px=1', 'separator_px=5', 'min_score=-0.1', 'min_score=true',
+            'secondary_min_ratio=1.5', 'min_separation_s=-1', 'warmup_frames=31',
+            'initial_quality=96', 'initial_quality=30', 'min_quality=90',
+            'quality_step=0', 'target_mime_bytes=512',
+            'ffmpeg_path="/bin/sh"', 'unknown=1',
+        ):
+            self.config.write_text(CONFIG + table + options)
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'video_jpeg'):
+                check_config(self.config, self.secrets)
+        disabled = CONFIG.replace('enabled = true', 'enabled = false\nvideo_jpeg = true')
+        self.config.write_text(disabled)
+        with self.assertRaisesRegex(ValueError, 'video_jpeg'):
+            check_config(self.config, self.secrets)
+
     def test_old_profile_requires_explicit_migration_without_changing_files(self):
         for options in ('', 'reader="sdk"', 'camera_timezone="UTC"', 'reader="native"',
                         'reader="native"\ncamera_timezone="bad/zone"'):

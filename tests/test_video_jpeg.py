@@ -393,6 +393,37 @@ class VideoJpegTests(unittest.TestCase):
         with self.assertRaises(FooterRenderError):
             encode_scene_jpeg(Image.new('RGB', (100, 80)), line, quality=85)
 
+    def test_short_delta_global_ramp_cannot_outscore_localized_motion(self):
+        from ucon_trailcam_smtp.video_jpeg import _score_and_select
+        size = (320, 180)
+        base = Image.new('L', size, 100)
+        frames = [base.copy() for _ in range(55)]
+        # Genuine localized motion around frame 10..13 (~11% of frame).
+        for i in range(10, 14):
+            draw = ImageDraw.Draw(frames[i])
+            draw.rectangle((40, 40, 120, 120), fill=220)
+        # Smooth 4-frame global brightness swing staying within <18 of median (100)
+        # and <18 per single step, yet differing by 30 across gap=4 over 100% of pixels.
+        ramp = (85, 95, 105, 115, 115, 105, 95, 85)
+        for offset, level in enumerate(ramp):
+            frames[32 + offset] = Image.new('L', size, level)
+        pts = [i / 10.0 for i in range(len(frames))]
+        cfg = VideoJpegConfig(max_panels=2)
+        sel = _score_and_select(frames, pts, cfg)
+        self.assertEqual(sel.classification, 'motion')
+        self.assertLessEqual(sel.max_score, cfg.global_change_threshold)
+        self.assertEqual(sel.scores[35], 0.0)
+        self.assertEqual(len(sel.selected_indices), 1)
+        self.assertTrue(9 <= sel.selected_indices[0] <= 14)
+
+    def test_config_rejects_non_finite_floats(self):
+        for bad in (float('nan'), float('inf'), float('-inf')):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    VideoJpegConfig(min_score=bad)
+                with self.assertRaises(ValueError):
+                    VideoJpegConfig(min_separation_s=bad)
+
 
 if __name__ == '__main__':
     unittest.main()

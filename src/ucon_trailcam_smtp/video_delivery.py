@@ -15,7 +15,13 @@ from contextlib import closing
 from pathlib import Path
 
 from ucon_trailcam_smtp import route_state
-from ucon_trailcam_smtp.camera_smtp import load_profiles, named_zone, route_batch, warn_plaintext
+from ucon_trailcam_smtp.camera_smtp import (
+    VideoJpegSettings,
+    load_profiles,
+    named_zone,
+    route_batch,
+    warn_plaintext,
+)
 from ucon_trailcam_smtp.camera_telemetry import CameraObservation, init_telemetry, record_history
 from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES, validate_original
 from ucon_trailcam_smtp.download_retry import init_retry
@@ -78,8 +84,9 @@ def _encode_base_jpeg(scene, filename: str) -> tuple[bytes, int, int]:
     raise DeliveryError('Base video-derived JPEG exceeds storage limit')
 
 
-def _config_from_args(args) -> VideoJpegConfig:
-    return VideoJpegConfig(
+def _config_from_args(args, base: VideoJpegSettings | None = None) -> VideoJpegConfig:
+    settings = base if base is not None else VideoJpegSettings()
+    return settings.to_config(
         warmup_frames=args.warmup_frames,
         min_score=args.min_score,
         secondary_min_ratio=args.secondary_ratio,
@@ -157,12 +164,13 @@ def _run_standalone(args, cfg: VideoJpegConfig, *, emit) -> int:
     return 0
 
 
-def _run_queue_mode(args, cfg: VideoJpegConfig, *, emit) -> int:
+def _run_queue_mode(args, *, emit) -> int:
     configured = load_profiles(args.config, offline=not args.send)
     matches = [p for p in configured if p.name == args.camera]
     if len(matches) != 1:
         raise DeliveryError('Unknown or ambiguous configured camera')
     profile = matches[0]
+    cfg = _config_from_args(args, profile.video_jpeg)
     all_routes = profile.selected()
     selected_routes = profile.selected(args.route)
     if not all_routes or not selected_routes:
@@ -322,17 +330,47 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument('--footer', action='store_true', help='Standalone mode: preview optional image footer')
     parser.add_argument('--tz', default=DEFAULT_TIMEZONE, help='IANA timezone for standalone footer preview')
-    parser.add_argument('--max-panels', type=int, choices=(1, 2, 3), default=2)
-    parser.add_argument('--separator-px', type=int, choices=(2, 3, 4), default=4)
-    parser.add_argument('--min-score', type=float, default=0.003)
-    parser.add_argument('--secondary-ratio', type=float, default=0.25)
-    parser.add_argument('--min-separation', type=float, default=2.0)
-    parser.add_argument('--warmup-frames', type=int, default=2)
-    parser.add_argument('--quality', type=int, default=85)
-    parser.add_argument('--min-quality', type=int, default=35)
-    parser.add_argument('--quality-step', type=int, default=8)
+    parser.add_argument(
+        '--max-panels', type=int, choices=(1, 2, 3), default=None,
+        help='Maximum stacked panels per clip, 1-3 (default: camera config or 2)',
+    )
+    parser.add_argument(
+        '--separator-px', type=int, choices=(2, 3, 4), default=None,
+        help='Black separator height between stacked panels, 2-4 px (default: camera config or 4)',
+    )
+    parser.add_argument(
+        '--min-score', type=float, default=None,
+        help='Motion coherence threshold, 0.0-1.0 (default: camera config or 0.003)',
+    )
+    parser.add_argument(
+        '--secondary-ratio', type=float, default=None,
+        help='Minimum secondary-peak score ratio, 0.0-1.0 (default: camera config or 0.25)',
+    )
+    parser.add_argument(
+        '--min-separation', type=float, default=None,
+        help='Minimum timestamp gap between panels in seconds (default: camera config or 2.0)',
+    )
+    parser.add_argument(
+        '--warmup-frames', type=int, default=None,
+        help='Initial frames skipped for motion scoring (default: camera config or 2)',
+    )
+    parser.add_argument(
+        '--quality', type=int, default=None,
+        help='Starting JPEG quality, 1-95 (default: camera config or 85)',
+    )
+    parser.add_argument(
+        '--min-quality', type=int, default=None,
+        help='Minimum JPEG quality during MIME stepdown (default: camera config or 35)',
+    )
+    parser.add_argument(
+        '--quality-step', type=int, default=None,
+        help='JPEG quality stepdown increment (default: camera config or 8)',
+    )
     parser.add_argument('--max-message-bytes', type=int, default=DEFAULT_MAX_MESSAGE_BYTES)
-    parser.add_argument('--target-mime-bytes', type=int, default=DEFAULT_TARGET_MIME_BYTES)
+    parser.add_argument(
+        '--target-mime-bytes', type=int, default=None,
+        help=f'Target serialized MIME size in bytes (default: camera config or {DEFAULT_TARGET_MIME_BYTES})',
+    )
     parser.add_argument('--ffmpeg', default='ffmpeg', help='Path or name of ffmpeg executable')
     parser.add_argument('--no-nice', action='store_true', help='Do not invoke ffmpeg via nice -n 19')
     return parser
@@ -381,9 +419,9 @@ def main(argv: list[str] | None = None, *, emit=print) -> int:
     queue_mode = _validate_args(parser, args)
     logging.disable(logging.CRITICAL)
     try:
-        cfg = _config_from_args(args)
         if queue_mode:
-            return _run_queue_mode(args, cfg, emit=emit)
+            return _run_queue_mode(args, emit=emit)
+        cfg = _config_from_args(args)
         return _run_standalone(args, cfg, emit=emit)
     except KeyboardInterrupt:
         return 130

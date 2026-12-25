@@ -1,16 +1,16 @@
 # Revierwelt video-to-JPEG fallback
 
-**Status.** Core implementation and offline verification added on the feature branch for [issue #33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33). Live calibration with genuine XEGA XG-23 and WOLFANG WT08 MP4 clips and Revierwelt portal acceptance on port 5025 remain pending. Enable this fallback per camera where automatic still capture is unavailable. The JPEG is a delivery image derived from a recording and is tracked as `video-derived` in mail metadata and delivery receipts. [Release roadmap](RELEASE_ROADMAP.md#revierwelt-video-to-jpeg-fallback) · [Issue #32 findings](UBOX_RESEARCH.md#conclusion)
+**Status.** Core implementation, offline verification, per-camera `[cameras.video_jpeg]` configuration, and live operator acceptance with genuine XEGA XG-23 (`2447.0.19.24`) and WOLFANG WT08 (`2420.0.19.24`) MP4 clips (private TLS inbox and dedicated Revierwelt port 5025 test device) completed on 2026-12-25 for [issue #33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33). Automatic UBox clip polling and worker integration remain tracked in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phases 2–3. Enable this fallback per camera where automatic still capture is unavailable. The JPEG is a delivery image derived from a recording and is tracked as `video-derived` in mail metadata and delivery receipts. [Release roadmap](RELEASE_ROADMAP.md#revierwelt-video-to-jpeg-fallback) · [Issue #32 findings](UBOX_RESEARCH.md#conclusion) · [Acceptance evidence](development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25)
 
 ## Input and target
 
-- The reference input is an MP4 with HEVC (H.265) video at 2304 × 1296, about 14.1 fps and around 10 seconds, typically under 1 MB. Variable frame rate is possible. Ignore the AAC audio track. Confirm the input properties for each camera. [XG-23 reference recording](development/XG23_UBOX_EVIDENCE.md#sd-inventory-event-matching-and-file-integrity)
+- The reference input is an MP4 with HEVC (H.265) video at 2304 × 1296, variable frame rate (~14.6 fps, 10–13 seconds, typically 0.6–1.2 MB) and an AAC audio track that is ignored. Confirmed on genuine clips from both XEGA XG-23 (`2447.0.19.24`) and WOLFANG WT08 (`2420.0.19.24`). [XG-23 reference recording](development/XG23_UBOX_EVIDENCE.md#sd-inventory-event-matching-and-file-integrity)
 - The Linux VM retrieves the clips and sends email with limited CPU and no GPU. Revierwelt imports a single JPEG per message at the recipient address assigned to that camera. Each clip must produce **exactly one JPEG in one email**, even if a route is configured with `mode = "grouped"`.
-- The owner observed that the portal uses email arrival time as the image time independently of EXIF. The display is full width with zoom and the uploaded image dimensions are retained in the owner's observations. Revierwelt applies its own animal detection. An animal present in multiple panels can appear in multiple detections. Verify the stacked layout and detections during acceptance. [Revierwelt import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02)
+- The owner observed that the portal uses email arrival time as the image time independently of EXIF. The display is full width with zoom and the uploaded image dimensions are retained in the owner's observations. Revierwelt applies its own animal/person detection; in live outdoor 2-panel acceptance, a moving subject present in both panels was detected independently in both panels. [Revierwelt import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Video-to-JPEG acceptance](development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25)
 
 ## Delivery requirements
 
-- Process one ready clip at a time and send promptly after retrieval. Include empty scenes, wind and global disturbances. With credible motion, select one or more frames up to `max_panels` (default `2`, configurable `1–3` for portal acceptance). A secondary panel is added only when it satisfies both the timestamp separation and the relative strength gate (`secondary_min_ratio`, default `0.25` of the primary peak score), avoiding weak wind/twig panels beneath a clear animal frame.
+- Process one ready clip at a time and send promptly after retrieval. Include empty scenes, wind and global disturbances. With credible motion, select one or more frames up to `max_panels` (default `2`, configurable `1–3` per camera via `[cameras.video_jpeg]` or `--max-panels`). A secondary panel is added only when it satisfies both the timestamp separation and the relative strength gate (`secondary_min_ratio`, default `0.25` of the primary peak score), avoiding weak wind/twig panels beneath a clear subject frame.
 - With no credible motion, a disturbance-only clip or an internal scoring error, send one usable fallback frame. Retain the source clip and fail closed (`video_decode`) if no frame can be decoded or the MP4 is corrupt/truncated.
 - Preserve each frame at the source resolution. Stack selections vertically in chronological order with a configurable plain black 2–4 px separator (default `4 px`). Keep the scene free of bounding boxes, labels and overlays.
 - **Optional image footer ([#35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35), off by default):** Reuse [`image_footer.py`](../src/ucon_trailcam_smtp/image_footer.py) to append exactly one footer below the complete video-derived JPEG (single-frame fallback or vertical stack) in a single JPEG encoding pass, leaving all panels and separators uncropped. Use the camera alias, clip capture time with #35 timezone rules, proportional battery icon + event percentage, fixed antenna icon + latest raw UBIA signal code (observation time separate in mail body and receipt, no camera re-query, no bar conversion), `-` for missing values and preserved zeroes (`0%` / `0`). Any footer render or validation error fails closed without sending an unlabelled copy.
@@ -23,13 +23,23 @@
 The implementation uses Python 3, system `ffmpeg` (`-threads 1 -filter_threads 1`, optional `nice -n 19`), pinned `Pillow==13.0.0`, and the project's existing Schema-v2 SMTP helpers — no `opencv-python-headless` or `numpy`.
 
 1. **Decode once for analysis (`src/ucon_trailcam_smtp/video_jpeg.py`).** Verify the regular non-symlink MP4 container (`ftyp` box and SHA-256) and pipe 320 × 180 grayscale raw video from FFmpeg (`-an`, `-fps_mode passthrough`, automatic fallback to `-vsync 0` on older builds) together with `showinfo` presentation timestamps (`PTS`). Track exact zero-based frame indices and detect variable frame rate.
-2. **Whole-clip temporal median background + short-range motion.** Unlike causal streaming MOG2 (which skips warm-up frames and can learn an animal present at frame 0 into the background, creating ghost blobs after departure), offline analysis computes a per-pixel temporal median over up to 21 evenly spaced frames across the full clip. Global disturbance frames (> 40% changed pixels vs. median or adjacent step) are flagged and excluded from a refined median when at least three clean frames remain. Each eligible frame is brightness-drift compensated and scored against both the temporal median and a short-range frame delta (~4 frames) to capture motion even when an animal pauses for most of the clip.
+2. **Whole-clip temporal median background + short-range motion.** Unlike causal streaming MOG2 (which skips warm-up frames and can learn an animal present at frame 0 into the background, creating ghost blobs after departure), offline analysis computes a per-pixel temporal median over up to 21 evenly spaced frames across the full clip. Global disturbance frames (> 40% changed pixels vs. median or adjacent step) are flagged and excluded from a refined median when at least three clean frames remain. Each eligible frame is brightness-drift compensated and scored against both the temporal median and a short-range frame delta (~4 frames) to capture motion even when a subject pauses for most of the clip; both branches enforce the same > 40% global-change cap so a multi-frame exposure ramp cannot outscore localized motion.
 3. **Coherence scoring and adaptive selection.** After Gaussian blur, thresholding and morphological opening (`MinFilter`/`MaxFilter`), fast row-run 8-connected components compute `score = A_max² / (A_sum × frame_area)`. Peaks above `min_score` (default `0.003`) are selected with timestamp-based non-maximum suppression (`min_separation_s = 2.0`), capped at `max_panels`, gated by `secondary_min_ratio` (`0.25` of primary peak), and sorted chronologically. Within ±3 frames of each peak, frames keeping at least half the peak score are checked at full resolution using split-sign Laplacian energy (no clipping across 8-bit edges) to pick the sharpest neighbor without breaking separation.
 4. **Single-frame fallback.** For `no motion`, `global disturbance` or an internal scoring error (`analysis_error`), evaluate up to five sharpest clean frames inside the 20–80% duration window at full resolution and pick the sharpest. Very short clips with no frame in the window fall back to the decodable frame closest to the midpoint.
 5. **Streaming full-resolution extraction and composition.** Extract only the selected and refinement-candidate frames from the same video stream using FFmpeg `select` into a streamed `P6` PPM pipe (no intermediate lossy files), verify consistent dimensions and exact frame count, and stack the winning full-resolution RGB panels vertically in Pillow with a plain black separator.
 6. **Single-pass delivery encoding (`encode_scene_jpeg`).** Encode the stacked scene and optional footer strip together in one JPEG pass per quality step (`subsampling=0` for quality >= 90; standard 4:2:0 below 90 with 4×4 strip block verification alongside full scene checks) and measure the complete serialized MIME message via `message_bytes`.
 
-## CLI usage (`ucon-trailcam-smtp video-jpeg`)
+## Per-camera configuration and CLI usage (`ucon-trailcam-smtp video-jpeg`)
+
+Configure per-camera defaults in optional `[cameras.video_jpeg]` inside `[[cameras]]` (unused for DL04 original photos; see [Configuration](CONFIGURATION.md#video-to-jpeg-fallback)):
+
+```toml
+[cameras.video_jpeg]
+max_panels = 2          # 1-3 frames stacked vertically (2 recommended for Revierwelt)
+separator_px = 4        # 2-4 px plain black separator
+```
+
+Explicit CLI options override `[cameras.video_jpeg]` for a single invocation:
 
 - **Standalone offline render and calibration:**
   ```sh
@@ -44,16 +54,15 @@ The implementation uses Python 3, system `ffmpeg` (`-threads 1 -filter_threads 1
   ```
   Without `--send`, the command validates the complete MIME plan without opening an SMTP connection.
 
-## Calibration and acceptance
+## Calibration and acceptance findings (2026-12-25)
 
-1. Assemble 20–30 genuine XG-23 / WT08 clips covering animals in daylight and night/IR, wind, empty scenes and exposure changes. Include motion near the beginning, middle and end. Record score distributions and tune `min_score`, `secondary_min_ratio`, `min_separation_s` and opening size.
-2. Measure decode, analysis and extraction times on the target Ubuntu VM and confirm throughput keeps up with incoming clips.
-3. Verify in a private TLS test inbox that each clip produces exactly one email with one `video-derived` JPEG, original panel dimensions, chronological order, no overlays, footer readability (when enabled), complete MIME size < 7 MiB and zero duplicate sends across restart.
-4. Exercise analysis fallback, footer failure (fail-closed), transient SMTP backoff, oversize hold and uncertain SMTP resolution on an isolated Schema-v2 queue.
-5. In a dedicated Revierwelt test device (port 5025), compare `max_panels = 2` vs. `3` in mobile and list views, verify footer icon/value legibility, and check animal detection and any image height/pixel limits.
+Live verification used genuine HEVC `2304 × 1296` VFR clips from both XEGA XG-23 (`2447.0.19.24`) and WOLFANG WT08 (`2420.0.19.24`) on the separate UBox account (zero Ucon/DL04 access) across fresh disposable Ubuntu Linux installations:
 
-## Open decisions
+- **Panel count (`max_panels = 2` default, configurable `1–3`):** Both 2-panel (`2304 × 2714` with footer) and 3-panel (`2304 × 4014` with footer) JPEGs imported cleanly on Revierwelt port 5025 without height or pixel rejection, and footer icons and values remained legible in both PC and Android views. On the same test clip, 2 panels filled mobile screen width cleanly, framed both panels in square grid previews and triggered Revierwelt AI detection (`70%`), whereas 3 panels added wide side borders, clipped thumbnail edges and missed detection. Across four outdoor garden scenes (2-panel stacks plus one close-up 1-panel scene), Revierwelt AI detected the subject in 4/4 imports (`76%–91%`), including independent detections in both panels.
+- **Runtime and MIME headroom:** On the target Ubuntu VM (`-threads 1`, `nice -n 19`), complete decode + analysis + extraction took `1.75–3.37 s` per 11–13 s clip. Outdoor 2-panel JPEGs with footer at quality `85` produced `1.40–1.73 MiB` complete serialized MIME messages (well under the 7 MiB target and 10 MiB SMTP default).
+- **Short-delta global-change guard:** A close-up WT08 outdoor clip exposed a 4-frame global exposure transition (`score_short = 0.887`) that had suppressed a second panel via `secondary_min_ratio`. Enforcing `global_change_threshold` (`0.40`) on both scoring branches lowered `max_score` to `0.318` (matching the paired XG-23 clip at `0.313`) and restored the second panel. [Full sanitized evidence](development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25)
 
-- Final `max_panels` (`2` vs. `3`) and tuned thresholds after genuine XG-23/WT08 and Revierwelt layout tests.
-- Automatic UBox clip intake and polling integration in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phases 2–3.
-- Target animal visibility rate (initial example: 90%) and maximum per-clip runtime budget on the target VM/LXC.
+## Follow-up scope
+
+- Automatic UBox clip intake, polling and worker integration in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phases 2–3 (reusing `video_jpeg.py`, `[cameras.video_jpeg]` and the Schema-v2 `video_derived` queue contract directly).
+- Optional further threshold calibration once extended night/IR wildlife clips are collected in production testing.

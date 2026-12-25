@@ -15,6 +15,7 @@ python -m pip check
 | --- | --- |
 | Runtime, receipt transitions, retry and retention | The `tests/test_*.py` suite. Network boundaries use stubs or mock transports, and the socket traffic test uses UDP loopback. |
 | Optional image footer | [Synthetic JPEGs and clocks](test_image_footer.py), [MIME and receipts](test_footer_delivery.py), [worker and historical retries](test_native_download.py), [configuration](test_config_templates.py) and [update compatibility](test_config_compatibility.py). |
+| Revierwelt video-to-JPEG fallback | [Motion scoring, VFR decoding and stacking](test_video_jpeg.py), [Schema-v2 delivery, footer, MIME stepdown and CLI](test_video_delivery.py), [update compatibility](test_config_compatibility.py) and [CLI help](test_cli_help.py). |
 | Internal camera interface and Ucon account | [Reader and account tests](#camera-interface-without-the-sdk) and [fixed request vectors](test_account_requests.py) check account requests, device selection and response handling. |
 | DL04 session and checkout probe | [In-memory KCP peers](test_dl04_relay.py), [probe tests](test_dl04_session_probe.py) and [fixed synthetic vectors](test_dl04_vectors.py) check datagrams, directory, binding and SD request bytes. |
 | DL04 SD inventories | [Native KCP and page tests](test_dl04_sd.py) and [operator checks](test_dl04_inventory.py) cover pagination, deferred totals and incomplete or conflicting input. |

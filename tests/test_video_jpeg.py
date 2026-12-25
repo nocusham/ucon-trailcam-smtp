@@ -359,14 +359,14 @@ class VideoJpegTests(unittest.TestCase):
 
     def test_video_attachment_filename_includes_capture_date_time_and_alias(self):
         from ucon_trailcam_smtp.video_jpeg import video_attachment_filename
-        # 2026-12-20T12:23:50Z -> 2026-12-20 13:23:50 CET in Europe/Berlin
+        # 2023-11-14T22:15:00Z -> 2023-11-14 23:15:00 CET in Europe/Berlin
         self.assertEqual(
-            video_attachment_filename(1797769430, timezone='Europe/Berlin', camera_name='Cam_1'),
-            '20261220_132350_Cam_1_video.jpg',
+            video_attachment_filename(1700000100, timezone='Europe/Berlin', camera_name='Cam_1'),
+            '20231114_231500_Cam_1_video.jpg',
         )
         self.assertEqual(
-            video_attachment_filename(1797769430, timezone='UTC'),
-            '20261220_122350_video.jpg',
+            video_attachment_filename(1700000100, timezone='UTC'),
+            '20231114_221500_video.jpg',
         )
         self.assertEqual(
             video_attachment_filename(None, fallback_name='sample.mp4'),
@@ -374,8 +374,8 @@ class VideoJpegTests(unittest.TestCase):
         )
         # Invalid camera alias falls back to timestamp without leaking unsafe chars.
         self.assertEqual(
-            video_attachment_filename(1797769430, timezone='UTC', camera_name='../bad/name'),
-            '20261220_122350_video.jpg',
+            video_attachment_filename(1700000100, timezone='UTC', camera_name='../bad/name'),
+            '20231114_221500_video.jpg',
         )
 
     def test_encode_scene_jpeg_quality_levels_and_errors(self):

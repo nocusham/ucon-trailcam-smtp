@@ -99,7 +99,7 @@ Synthetic fixtures verified that messages of 10,485,759 and 10,485,760 bytes fit
 
 ## Revierwelt video-to-JPEG fallback
 
-- [ ] **Implement the video-to-JPEG fallback for cameras limited to video capture.** If the XEGA XG-23 or WOLFANG WT08 cannot be switched to automatic still capture, convert each clip from that camera to one JPEG with motion-selected frames and send it in one message to its Revierwelt address. The work includes a single-frame fallback, size and retry handling, and separate Revierwelt acceptance. [Implementation brief](REVIERWELT_VIDEO_TO_JPEG.md)
+- [x] **Implement the video-to-JPEG fallback for cameras limited to video capture ([#33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33)).** Implemented zero-dependency FFmpeg + Pillow whole-clip temporal-median frame selection, single-frame fallback, optional `#35` image footer, per-camera `[cameras.video_jpeg]` configuration (`max_panels = 2` default, `1–3` configurable), full serialized MIME size-budget stepdown, Schema-v2 queue reuse and `ucon-trailcam-smtp video-jpeg` CLI. Completed offline verification (1,030/1,030 application tests + 25/25 XG-23 tests) and live operator acceptance on 2026-12-25 with genuine XEGA XG-23 (`2447.0.19.24`) and WOLFANG WT08 (`2420.0.19.24`) VFR HEVC clips across a private TLS inbox and dedicated Revierwelt port 5025 test device. Automatic UBox clip polling/worker integration follows in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phases 2–3. [Implementation and findings](REVIERWELT_VIDEO_TO_JPEG.md) · [Acceptance evidence](development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25)
 
 ## L3 and S5.6 evidence
 

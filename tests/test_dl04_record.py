@@ -186,6 +186,47 @@ class RecorderTests(unittest.TestCase):
         self.assertIsNone(result.after_last_block)
         self.assertIsNone(result.after_logout_request)
 
+    def test_custom_port_p4p_relay_reconciles_without_disclosing_port(self):
+        custom_port = 23456
+        wake = _p4p.wake(_p4p.field('fixture', 20))
+        wake_ack = _p4p.encode(_p4p.WAKE_REPLY, bytes(52))
+        body = struct.pack('<4I', 0x1000004, 0, 1224, 263) + SECRET.ljust(1224, b'\0')
+        kcp_pkt = _p4p.encode(_p4p.RELAY_DATA, segment(payload=body, clock=1))
+        self.assertIsNone(pcap.classify(frame(custom_port, False, b'not-p4p')))
+        self.assertEqual(pcap.classify(frame(custom_port, False, wake)), ('relay', 'sent', len(wake)))
+        self.assertEqual(pcap.classify(frame(custom_port, True, wake_ack)), ('relay', 'received', len(wake_ack)))
+        self.assertEqual(pcap.classify(frame(custom_port, True, kcp_pkt)), ('relay', 'received', len(kcp_pkt)))
+
+        recorder = self.start()
+        recorder.log(event='account', number=1)
+        self.append(pair(53))
+        recorder.confirm_dns()
+        recorder.log(event='wake', reader='native', number=1)
+        self.append(entry(frame(custom_port, False, wake)))
+        self.append(entry(frame(custom_port, True, wake_ack)))
+        self.append(entry(frame(custom_port, True, kcp_pkt)))
+        relay_udp = {
+            'sent': 1,
+            'received': 2,
+            'sent_bytes': len(wake),
+            'received_bytes': len(wake_ack) + len(kcp_pkt),
+            'possibly_truncated': 0,
+        }
+        recorder.log(attempt={'measurements': {'number': 1, 'relay_udp': relay_udp}})
+        recorder.log(event='finished')
+        record.write_json(self.home, 'result.private.json', {'exit': 2, 'recorder_failed': False})
+        with redirect_stdout(StringIO()) as live:
+            self.assertEqual(record._report(self.home, 0), 2)
+        self.assertNotIn(str(custom_port), live.getvalue())
+        with redirect_stdout(StringIO()) as offline:
+            self.assertEqual(record.main(['--review', str(self.home)]), 0)
+        parsed = json.loads(offline.getvalue())
+        self.assertEqual(parsed['capture']['status'], 'checked')
+        self.assertTrue(parsed['capture']['attempts_reconciled'])
+        self.assertEqual(set(parsed['capture']['captured_minus_socket']['relay'].values()), {0})
+        self.assertEqual(parsed['inbound_kcp'][0]['pushes'], 1)
+        self.assertNotIn(str(custom_port), offline.getvalue())
+
     def test_truncated_packets_and_damaged_final_write_preserve_prefix(self):
         recorder = self.start()
         self.append(pair(53) + entry(frame(20001), extra=1) + entry(frame(10240))[:-2])

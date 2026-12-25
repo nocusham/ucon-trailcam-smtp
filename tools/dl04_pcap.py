@@ -8,6 +8,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
+from ucon_trailcam_smtp.camera import _p4p as wire
+
 from .dl04_evidence import write_json
 
 RAW = 'traffic.private.pcap'
@@ -89,6 +91,14 @@ def classify(frame: bytes, smtp_port=None) -> tuple[str, str, int] | None:
             raise ValueError
     ports = (53, 443, smtp_port) if ip[9] == 6 else (53, 10240, 20001)
     if (src in ports) == (dst in ports):
+        if ip[9] == 17 and src not in ports and dst not in ports:
+            plain = wire.decode(data[offset:])
+            if plain is not None:
+                tag = wire.command(plain) >> 16
+                if tag == 0x0024:
+                    return 'relay', 'sent', len(data) - offset
+                if tag == 0x0042:
+                    return 'relay', 'received', len(data) - offset
         return None
     port = src if src in ports else dst
     scope = 'smtp' if ip[9] == 6 and port == smtp_port else _PORTS[port]

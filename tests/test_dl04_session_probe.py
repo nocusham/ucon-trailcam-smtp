@@ -96,16 +96,35 @@ class ProbeTests(unittest.TestCase):
 
     def test_missing_override_runs_automatic_discovery_after_each_selection(self):
         self.write({k: v for k, v in PRIVATE.items() if k != 'DL04_RELAY_IPV4'})
-        with patch.object(probe, 'discover_relays', side_effect=[(ADDRESS,), ('192.0.2.33',)]) as lookup:
+        with patch.object(probe, 'discover_relays', side_effect=[((ADDRESS, 23456),), (('192.0.2.33', 24567),)]) as lookup:
             self.invoke(0)
             lookup.assert_not_awaited()
             result = self.invoke(2, '--live', '--reconnect-after', '300')
         self.assertEqual(self.requests.count('/api/v3/login'), 1)
         self.assertEqual([call.args[0] for call in lookup.await_args_list], [UID, UID])
-        self.assertEqual(self.first.contacts, [(ADDRESS, 20001)])
-        self.assertEqual(self.second.contacts, [('192.0.2.33', 20001)])
-        self.assertNotIn('192.0.2.33', str(result))
+        self.assertEqual(self.first.contacts, [(ADDRESS, 23456)])
+        self.assertEqual(self.second.contacts, [('192.0.2.33', 24567)])
+        for secret in ('192.0.2.33', '23456', '24567'):
+            self.assertNotIn(secret, str(result))
         self.assertTrue(all(i['directory'] is not None for i in result))
+
+    def test_compare_relays_matches_ipv4_and_preserves_discovered_port(self):
+        import asyncio
+
+        comparison = probe.SessionProbe(PRIVATE, compare_relays=True)
+        comparison.account = self.provider(PRIVATE, comparison._factory)
+        with patch.object(probe, 'discover_relays', return_value=((ADDRESS, 23456),)):
+            attempt = asyncio.run(comparison.once())
+        self.assertEqual(attempt.error_reason, probe.Reason.UNCONFIRMED)
+        self.assertEqual(self.first.contacts, [(ADDRESS, 23456)])
+        self.assertNotIn('23456', json.dumps(probe.asdict(attempt)))
+
+        mismatch = probe.SessionProbe(PRIVATE, compare_relays=True)
+        mismatch.account = self.provider(PRIVATE, mismatch._factory)
+        with patch.object(probe, 'discover_relays', return_value=(('192.0.2.33', 23456),)):
+            failed = asyncio.run(mismatch.once())
+        self.assertEqual(failed.error_reason, probe.Reason.IDENTITY)
+        self.assertEqual(self.second.contacts, [])
 
     def test_empty_override_never_silently_changes_mode(self):
         self.write(dict(PRIVATE, DL04_RELAY_IPV4=''))
@@ -124,7 +143,7 @@ class ProbeTests(unittest.TestCase):
         self.assertFalse(self.sleeps)
 
     def test_directory_only_requires_live_consent_and_an_unambiguous_device(self):
-        with patch.object(probe, 'discover_relays', return_value=(ADDRESS,)) as lookup:
+        with patch.object(probe, 'discover_relays', return_value=((ADDRESS, 20001),)) as lookup:
             for args in (['--directory-only'], ['--live', '--directory-only', '--reconnect-after', '10']):
                 with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                     probe.main(['--secrets-file', str(self.path), *args])

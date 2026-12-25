@@ -59,13 +59,6 @@ class ListRelay(MemoryRelay):
         self.tail = [SETTINGS]
         self.stop_reply = []
 
-    def sendto(self, packet, peer):
-        assert peer == self.contacts[0]
-        return self.send(packet)
-
-    def recvfrom(self, size):
-        return self.recv(size), self.contacts[0]
-
     def respond(self, messages):
         if messages is self.after:
             kind, _, _, code = struct.unpack_from('<4I', self.controls[-1])

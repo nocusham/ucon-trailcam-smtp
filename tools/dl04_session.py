@@ -27,6 +27,7 @@ from ucon_trailcam_smtp.camera.dl04_relay import (
     DL04Reader,
     SessionEvidence,
 )
+from ucon_trailcam_smtp.camera.p4p_relay import RelayEndpoint, normalize_endpoint
 from ucon_trailcam_smtp.camera.ucon import UconAccount
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 
@@ -66,7 +67,7 @@ class SessionProbe:
         if compare_relays and self.reference is None:
             raise ValueError
         self.compare_relays = compare_relays
-        self._targets: tuple[str, ...] = ()
+        self._targets: tuple[RelayEndpoint, ...] = ()
         self.account = UconAccount(values, reader_factory=self._factory)
         self.account.observe = self._account_event
         self.number = 0
@@ -106,7 +107,7 @@ class SessionProbe:
             device = select_device(await discover(self.account), uid=self.uid)
             meter.mark('selected')
             attempt.battery, attempt.signal = self.account.readings(self.uid)
-            targets: tuple[str, ...] = ()
+            normalized_targets: tuple[RelayEndpoint, ...] = ()
             if self.reference is None or self.compare_relays or directory_only:
                 attempt.directory = DirectoryEvidence()
                 meter.check()
@@ -117,10 +118,16 @@ class SessionProbe:
                     raise CameraError(Stage.OPEN, Reason.UNAVAILABLE)
                 if directory_only:
                     return attempt
-                if self.compare_relays and targets[0] != self.reference:
+                normalized_targets = tuple(normalize_endpoint(target) for target in targets)
+                if self.compare_relays and normalized_targets[0][0] != self.reference:
                     raise CameraError(Stage.OPEN, Reason.IDENTITY)
             # A reference always constrains delivery, even in comparison mode.
-            self._targets = (self.reference,) if self.reference is not None else targets
+            if self.reference is not None:
+                self._targets = (normalized_targets[0],) if self.compare_relays else (
+                    normalize_endpoint(self.reference),
+                )
+            else:
+                self._targets = normalized_targets
             meter.mark('relay')
             meter.check()
             start = monotonic()

@@ -379,6 +379,7 @@ class VideoDeliveryTests(unittest.TestCase):
         self.assertEqual(out_jpg.stat().st_mode & 0o777, 0o600)
         payload = json.loads('\n'.join(lines))
         self.assertEqual(payload['classification'], 'motion')
+        self.assertEqual(payload['attachment_filename'], '20231114_231320_Cam_Video_1_video.jpg')
         self.assertTrue(payload['footer_enabled'])
         self.assertIn('BAT 0% | SIG 3 |', payload['footer_text'])
         self.assertLess(payload['mime_bytes'], 7 * 1024 * 1024)
@@ -407,6 +408,10 @@ class VideoDeliveryTests(unittest.TestCase):
             self.assertEqual(rc1, 0)
             self.assertEqual(self.sent.call_count, 1)
             self.assertIn('ingest=added', '\n'.join(qlog))
+            sent_msg = self.sent.call_args.args[0]
+            att, = sent_msg.iter_attachments()
+            self.assertEqual(att.get_filename(), '20231114_231500_Cam_Video_1_video.jpg')
+            self.assertIn('Dateiname: 20231114_231500_Cam_Video_1_video.jpg', sent_msg.get_body().get_content())
 
             qlog2: list[str] = []
             rc2 = video_delivery.main([
@@ -438,6 +443,53 @@ class VideoDeliveryTests(unittest.TestCase):
             ], emit=qlog3.append)
             self.assertEqual(rc3, 1)
             self.assertEqual(self.sent.call_count, 1)
+            self.assertIn('Clip ID already exists with conflicting timestamp or clip hash', '\n'.join(qlog3))
+
+    def test_cli_multi_route_ingest_enables_subsequent_second_route_delivery(self):
+        multi_cfg = self.root / 'multi.toml'
+        multi_cfg.write_text(CONFIG_TOML + """
+[[cameras.smtp_routes]]
+name = "secondary"
+host = "smtp.example.invalid"
+from = "sender@example.invalid"
+to = "second@example.invalid"
+mode = "single"
+limit = 1
+""", encoding='utf-8')
+        qdb = self.root / 'multi_queue.sqlite3'
+        media = self.root / 'multi_media'
+        with patch('ucon_trailcam_smtp.video_delivery.send_message', self.sent), \
+                patch('ucon_trailcam_smtp.smtp_pacing.time.time_ns', return_value=10**12) as clock:
+            log1: list[str] = []
+            self.assertEqual(video_delivery.main([
+                '--clip', str(self.clip), '--config', str(multi_cfg),
+                '--queue-db', str(qdb), '--output-dir', str(media),
+                '--camera', 'Cam_Video_1', '--route', 'primary',
+                '--capture-utc', '1700000200', '--smtp-interval', '1', '--send',
+            ], emit=log1.append), 0)
+            self.assertEqual(self.sent.call_count, 1)
+            self.assertIn('delivery_status=primary:accepted,secondary:open', '\n'.join(log1))
+
+            clock.return_value += 5 * 10**9
+            log2: list[str] = []
+            self.assertEqual(video_delivery.main([
+                '--clip', str(self.clip), '--config', str(multi_cfg),
+                '--queue-db', str(qdb), '--output-dir', str(media),
+                '--camera', 'Cam_Video_1', '--route', 'secondary',
+                '--capture-utc', '1700000200', '--smtp-interval', '1', '--send',
+            ], emit=log2.append), 0)
+            self.assertEqual(self.sent.call_count, 2)
+            self.assertIn('ingest=known', '\n'.join(log2))
+            self.assertIn('delivery_status=primary:accepted,secondary:accepted', '\n'.join(log2))
+
+            # Unknown camera prints safe allowlisted guidance.
+            err_log: list[str] = []
+            self.assertEqual(video_delivery.main([
+                '--clip', str(self.clip), '--config', str(multi_cfg),
+                '--queue-db', str(qdb), '--output-dir', str(media),
+                '--camera', 'missing-cam', '--capture-utc', '1700000200',
+            ], emit=err_log.append), 1)
+            self.assertIn('Unknown or ambiguous configured camera', '\n'.join(err_log))
 
 
 if __name__ == '__main__':

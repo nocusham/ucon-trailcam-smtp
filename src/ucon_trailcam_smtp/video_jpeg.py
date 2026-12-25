@@ -295,6 +295,25 @@ def sanitize_source_name(path: str | Path, scrub_tokens: tuple[str, ...] = ()) -
     return safe_stem[:max_stem].rstrip('._-') + clean_ext or ('clip' + clean_ext)
 
 
+def video_attachment_filename(
+    capture_utc: int | None,
+    *,
+    timezone: str = DEFAULT_TIMEZONE,
+    fallback_name: str = 'clip.mp4',
+    camera_name: str | None = None,
+) -> str:
+    """Build a sortable, redacted JPEG filename containing capture date and time."""
+    if valid_event_timestamp(capture_utc):
+        from zoneinfo import ZoneInfo
+
+        local = dt.datetime.fromtimestamp(capture_utc, ZoneInfo(timezone))
+        stamp = local.strftime('%Y%m%d_%H%M%S')
+        if isinstance(camera_name, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', camera_name):
+            return f'{stamp}_{camera_name}_video.jpg'
+        return f'{stamp}_video.jpg'
+    return Path(sanitize_source_name(fallback_name)).with_suffix('.jpg').name
+
+
 def verify_mp4_file(path: str | Path, *, max_bytes: int = MAX_CLIP_BYTES) -> tuple[Path, int, str]:
     """Safely open a regular non-symlink MP4, verify its ftyp box, and hash it."""
     target = Path(path)

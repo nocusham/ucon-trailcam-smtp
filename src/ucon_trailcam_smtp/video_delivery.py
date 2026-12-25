@@ -36,9 +36,17 @@ from ucon_trailcam_smtp.video_jpeg import (
     prepare_video_message,
     render_clip_scene,
     verify_mp4_file,
+    video_attachment_filename,
 )
 
 _CLIP_ID_RE = re.compile(r'^[A-Za-z0-9._:-]{1,128}$')
+_SAFE_DELIVERY_GUIDANCE = frozenset((
+    'Unknown or ambiguous configured camera',
+    'Unknown or disabled SMTP route',
+    'Selected camera has no enabled SMTP routes',
+    'Invalid --clip-id format',
+    'Clip ID already exists with conflicting timestamp or clip hash',
+))
 
 
 def _save_private_new(data: bytes, destination: Path) -> None:
@@ -91,7 +99,12 @@ def _run_standalone(args, cfg: VideoJpegConfig, *, emit) -> int:
     scrub = (args.camera,) if args.camera else ()
     scene, diagnostics = render_clip_scene(args.clip, config=cfg, scrub_tokens=scrub)
     try:
-        filename = Path(diagnostics.source_name).with_suffix('.jpg').name
+        filename = video_attachment_filename(
+            args.capture_utc,
+            timezone=args.tz,
+            fallback_name=diagnostics.source_name,
+            camera_name=args.camera,
+        )
         event = None
         if args.capture_utc is not None:
             event = {
@@ -128,6 +141,7 @@ def _run_standalone(args, cfg: VideoJpegConfig, *, emit) -> int:
     if args.json:
         payload = {
             **diagnostics.to_metadata_dict(quality=quality, jpeg_bytes=len(jpeg_bytes)),
+            'attachment_filename': filename,
             'output_width': width,
             'output_height': height,
             'mime_bytes': mime_bytes,
@@ -149,8 +163,9 @@ def _run_queue_mode(args, cfg: VideoJpegConfig, *, emit) -> int:
     if len(matches) != 1:
         raise DeliveryError('Unknown or ambiguous configured camera')
     profile = matches[0]
-    active_routes = profile.selected(args.route)
-    if not active_routes:
+    all_routes = profile.selected()
+    selected_routes = profile.selected(args.route)
+    if not all_routes or not selected_routes:
         raise DeliveryError('Selected camera has no enabled SMTP routes')
     warn_plaintext([profile], emit=emit)
     with args.config.open('rb') as source:
@@ -204,7 +219,12 @@ def _run_queue_mode(args, cfg: VideoJpegConfig, *, emit) -> int:
                 resolved_clip, config=cfg, scrub_tokens=(profile.uid, profile.name),
             )
             try:
-                base_name = Path(diagnostics.source_name).with_suffix('.jpg').name
+                base_name = video_attachment_filename(
+                    args.capture_utc,
+                    timezone=profile.camera_timezone or profile.timezone,
+                    fallback_name=diagnostics.source_name,
+                    camera_name=profile.name,
+                )
                 base_bytes, base_w, base_h = _encode_base_jpeg(scene, base_name)
             finally:
                 scene.close()
@@ -234,7 +254,7 @@ def _run_queue_mode(args, cfg: VideoJpegConfig, *, emit) -> int:
                     db.execute('BEGIN IMMEDIATE')
                     route_state.create_event(
                         db, profile.uid, clip_id, args.capture_utc, raw_json,
-                        [(r.route_name, r.recipient) for r in active_routes],
+                        [(r.route_name, r.recipient) for r in all_routes],
                     )
 
             def write_base(attempt: Path) -> Path:
@@ -367,6 +387,10 @@ def main(argv: list[str] | None = None, *, emit=print) -> int:
         return _run_standalone(args, cfg, emit=emit)
     except KeyboardInterrupt:
         return 130
+    except DeliveryError as exc:
+        detail = str(exc) if str(exc) in _SAFE_DELIVERY_GUIDANCE else error_fields(exc)
+        emit(f'Video-JPEG stopped; {detail}. Source clip retained.')
+        return 1
     except Exception as exc:
         emit(f'Video-JPEG stopped; {error_fields(exc)}. Source clip retained.')
         return 1

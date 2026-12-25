@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+### DL04 multi-route acceptance
+
+- Recorded [live acceptance](docs/development/TEST_EVIDENCE.md#dl04-schema-2-live-acceptance) of two single-image SMTP routes ([#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56)) and the DL04 image footer ([#35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35), [PR #57](https://github.com/nocusham/ucon-trailcam-smtp/pull/57)). The pilot and 48-hour run delivered 11 originals to the STARTTLS archive and 11 footer copies to Revierwelt. Service restart and LXC reboot checks found no duplicates.
+- Recorded the [private production decision](docs/RELEASE_ROADMAP.md#dl04-schema-2-production-decision) for [`c0873ec95479`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c0873ec954792557364d9f52273708dfc5b2e86b), replacing the Phase G baseline for the tested DL04. The operator explicitly accepted the Pillow 13.0.0 finding despite the failed package check. Publication remains limited to source with private local builds.
+
 ### Phase G decision
 
-- Recorded the 2026-12-22 [Phase G publication and production decision](docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) for [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36): publication stays on option 1 (public source with private local builds, no public release archive), and private single-route DL04 production use on Linux x86-64 is approved for [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) after [74-hour Debian 13 LXC acceptance and reboot verification](docs/development/TEST_EVIDENCE.md#phase-g-dl04-lxc-acceptance-2026-12-19-to-2026-12-22). Later `main` features ([#57](https://github.com/nocusham/ucon-trailcam-smtp/pull/57), [#62](https://github.com/nocusham/ucon-trailcam-smtp/pull/62)) remain outside that approval.
+- The [Phase G decision](docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) for [#36](https://github.com/nocusham/ucon-trailcam-smtp/issues/36) retained publication option 1 and approved private single-route DL04 operation on Linux x86-64 for [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) on 2026-12-22 following [74-hour Debian 13 LXC acceptance and reboot verification](docs/development/TEST_EVIDENCE.md#phase-g-dl04-lxc-acceptance-2026-12-19-to-2026-12-22).
 
 ### Named SMTP routes
 

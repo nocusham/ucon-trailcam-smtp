@@ -1,6 +1,6 @@
 # Release roadmap
 
-**Status as of 2026-12-23.** This is the decision record for phases A–G. [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
+**Status as of 2026-12-25.** This roadmap records phases A–G and the [current private DL04 decision](#dl04-schema-2-production-decision). [Production readiness](PRODUCTION_READINESS.md) records the scope and source of verification.
 
 ## Baselines and phases
 
@@ -12,7 +12,8 @@
 | D · SDK and dependencies | [Completed for private DL04 source builds](#private-dl04-source-builds) on 2026-12-18 | Dependencies install separately. Reassess additional targets, prebuilt downloads, bundled dependencies and legacy SDK use before expanding the scope. |
 | E · L3 closure | Completed on 2026-12-04 | The owner approved closure with the documented original-download incident and evidence limitations. [Post-minimum evidence](development/TEST_EVIDENCE.md#l3-post-minimum-evidence-2026-12-04) |
 | F · S5.6 isolated live candidate | Single-original live check passed on 2026-12-12 | The operator verified one DL04 original in a TLS test inbox and a restart without duplicate submission on candidate `869f3a33fd2f`. [Live evidence](development/TEST_EVIDENCE.md#s56-dl04-live-acceptance-2026-12-12) |
-| G · Release and production decision | [Completed for private DL04 single-route operation](#phase-g-publication-and-production-decision) on 2026-12-22 | Owner approved publication option 1 (public source, local build, no public release archive) and private DL04 single-route production use for candidate `2a3ecbbbf744` after 74-hour Debian 13 LXC acceptance and reboot verification. Later features on `main` ([#57](https://github.com/nocusham/ucon-trailcam-smtp/pull/57), [#62](https://github.com/nocusham/ucon-trailcam-smtp/pull/62), [#64](https://github.com/nocusham/ucon-trailcam-smtp/pull/64)) remain outside this approval. [Decision](#phase-g-publication-and-production-decision) · [LXC acceptance](development/TEST_EVIDENCE.md#phase-g-dl04-lxc-acceptance-2026-12-19-to-2026-12-22) |
+| G · Release and production decision | [Single-route approval](#phase-g-publication-and-production-decision) on 2026-12-22 | The owner retained publication option 1 and approved `2a3ecbbbf744` after [74-hour LXC acceptance](development/TEST_EVIDENCE.md#phase-g-dl04-lxc-acceptance-2026-12-19-to-2026-12-22). |
+| DL04 · Schema 2 | [Private production approval](#dl04-schema-2-production-decision) on 2026-12-25 | [`c0873ec95479`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c0873ec954792557364d9f52273708dfc5b2e86b) supersedes the single-route baseline for the tested DL04 with two single-image routes, a Revierwelt footer and an explicit Pillow exception. [Live acceptance](development/TEST_EVIDENCE.md#dl04-schema-2-live-acceptance) |
 
 S1–S5.5 technical acceptance is recorded at `e29b269514fc10cd7880d9269076250daadc5ea4`. PR #1 merged the repository layout to `main` at `31ed3d5ade5e602242b3fb68bc0957934c1b7393`. PR #2 merged the offline-verified Phase A corrections at `c8ac17c374e3f99025fc7742da9851374a01ec8a`. The L3 evidence refers to checkout `163f46ba2e355654a477a62073441dd61bbecb5a`. Candidate validation uses independent state. [Historical acceptance](https://github.com/nocusham/ucon-trailcam-smtp/commit/e29b269514fc10cd7880d9269076250daadc5ea4) · [Layout merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/1) · [Phase A merge](https://github.com/nocusham/ucon-trailcam-smtp/pull/2)
 
@@ -28,7 +29,6 @@ Standalone XEGA XG-23 research verified complete SD lists, MP4 and companion-JPE
 | XG-23 and WT08 still capture and event intake (both currently in UBox) | [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32) |
 | Revierwelt video-to-JPEG fallback | [#33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33) |
 | DL04 capture-mode readback in the internal camera library (live 3-way readback verified and implemented; awaiting review/acceptance) | [#34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34) |
-| Separate live acceptance of multiple SMTP routes per camera | [#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56) |
 | Repository restructuring and German/English user documentation | [#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58) |
 
 The repository restructuring item ([#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58)) separates end-user installation and program documentation (in German and English) from English-only development material and moves obsolete files into a dedicated subfolder.
@@ -57,7 +57,7 @@ On 2026-12-18 the owner selected **option 1** for [#31](https://github.com/nocus
 
 The [dependency review](development/DEPENDENCY_REVIEW.md) covers Debian 13 x86-64 on CPython 3.12.16, 3.13.5 and 3.14.4. The project wheel retains the codec notice. The ZIP contains no third-party wheels. Rebuilding an older program that needs the SDK falls outside this decision.
 
-A public release ZIP, bundled dependencies, preinstalled images and other targets need a separate review. The subsequent publication and private production decisions are recorded under [Phase G](#phase-g-publication-and-production-decision).
+A public release ZIP, bundled dependencies, preinstalled images and other targets need a separate review. The subsequent publication and private production decisions are recorded under [Phase G](#phase-g-publication-and-production-decision) and [DL04 schema 2](#dl04-schema-2-production-decision).
 
 ## Phase G publication and production decision
 
@@ -74,6 +74,21 @@ A public release ZIP, bundled dependencies, preinstalled images and other target
 | Delivery routes | Single image route per camera: either certificate-verified private TLS/STARTTLS (`tls` port 465 or `starttls` port 587; never disable certificate verification) or the documented plain SMTP Revierwelt route (`smtp.revierwelt.de`, port 5025, `single` mode — explicitly accepted as unencrypted; port 5465 remains excluded), paired with an independent certificate-verified TLS/STARTTLS alert mailbox (`[alerts.smtp]`, `--send-alerts`). |
 | Exclusions | Public release archives or tags, grouped live SMTP (`mode = "grouped"`), additional camera models (XG-23 / WT08 in [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32), video-to-JPEG fallback in [#33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33)), DL04 capture-mode readback ([#34](https://github.com/nocusham/ucon-trailcam-smtp/issues/34)), any return to the retired `p4p-camera-sdk`, and later `main` features not covered by this run — specifically live camera use of the optional image footer ([#57](https://github.com/nocusham/ucon-trailcam-smtp/pull/57)) and schema-2 multi-route delivery ([#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56), [#62](https://github.com/nocusham/ucon-trailcam-smtp/pull/62)). |
 | Accepted residual risks and operating rules | UBIA cloud event completeness (A-005), possible missing originals, unconfirmed remote relay release, unverified packet loss and carrier billing, runtime dependency resolution without offline hash locking (A-013 — repeat `deploy/check-package.sh` with an OSV report before new target builds), no recovery guarantee after physical power loss (maintain verified external backups), manual confirmation of camera photo mode, strict exclusivity (one active client per Ucon account and one writer per SQLite queue), and mandatory offline reconciliation (`resolve`) on any `uncertain` delivery rather than blind resending. |
+
+## DL04 schema 2 production decision
+
+**Decided on 2026-12-25.** Following [live acceptance of #56 and the DL04 footer](development/TEST_EVIDENCE.md#dl04-schema-2-live-acceptance), the operator approved [`c0873ec954792557364d9f52273708dfc5b2e86b`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c0873ec954792557364d9f52273708dfc5b2e86b) for private operation of the tested DL04. This replaces `2a3ecbbbf744` as the private production baseline. The [Phase G record](#phase-g-publication-and-production-decision) documents the earlier single-route run. The LXC remained a test environment.
+
+**Approved configuration**
+
+- Use a [fresh schema-2 installation](../deploy/README.md#dl04-migration) in an unused private directory as an unprivileged user on Linux x86-64. Keep the schema-1 installation separate. There is no in-place migration.
+- Use one DL04 in photo mode with the native reader, a verified camera time zone, default retention and one User systemd worker with lingering. The verified profile polls every 60 seconds with a global SMTP interval of 30 seconds. Keep one active client per account and one writer per queue.
+- Configure two `[[cameras.smtp_routes]]` entries with `mode = "single"` and `limit = 1`. The private archive receives the original over certificate-verified STARTTLS on port 587. Revierwelt receives a copy with the footer below the photo. The operator accepts **unencrypted transmission of the photo and metadata** on port 5025. Alerts use a separate certificate-verified STARTTLS account.
+- Retain the Phase G operating precautions, including verified external backups and offline reconciliation of `uncertain` deliveries before any retry. The scope excludes grouped delivery, other models, video and subsequent changes on `main`.
+
+**Package exception.** The operator explicitly accepted the known `Pillow==13.0.0` finding ([GHSA-rr9w-vmjp-9cg9](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9)) for this private configuration and commit after the initial test-only exception. The affected `ImageMath` operations can terminate the process. The failed package check stands. Repeat the normal package and OSV checks for new builds. The exception covers no other findings or versions.
+
+**Publication stays on option 1.** Build locally from a trusted checkout and install dependencies separately. Retain the full source commit and the local ZIP and wheel SHA-256 digests privately. `0.0.0.dev0` and `development-only` remain unchanged. No public release, tag, ZIP, bundled dependencies or preinstalled image is authorized.
 
 ## Phase A findings
 

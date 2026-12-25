@@ -23,3 +23,11 @@ Record the exact candidate SHA, bundle SHA-256 and intended systemd mode. Use a 
 ## Phase G live LXC verification
 
 Between 2026-12-19 and 2026-12-22, a fresh private source installation of [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) ran the real SDK-free DL04 worker under User systemd with lingering enabled on an unprivileged Debian 13 x86-64 Proxmox LXC (CPython 3.13.5). The run verified an independent STARTTLS alert test, one STARTTLS delivery with an idle service restart and no duplicate, 74.01 hours of continuous single-route Revierwelt delivery (18/18 sent originals, 0 download failures, 14 accepted originals cleaned up after 24 hours, 300 telemetry observations) and automatic post-reboot worker startup without duplicate deliveries. [Phase G LXC evidence](development/TEST_EVIDENCE.md#phase-g-dl04-lxc-acceptance-2026-12-19-to-2026-12-22) · [Phase G decision](RELEASE_ROADMAP.md#phase-g-publication-and-production-decision)
+
+## DL04 schema 2 reboot verification
+
+The [two-route DL04 run](development/TEST_EVIDENCE.md#dl04-schema-2-live-acceptance) used [`c0873ec95479`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c0873ec954792557364d9f52273708dfc5b2e86b) in a new private directory on an unprivileged Debian 13 x86-64 LXC with CPython 3.13.5. The 48-hour User systemd run ended with 11 original downloads and 22 accepted deliveries. The operator then tested startup after a full LXC reboot with a temporary unit that refused manual starts.
+
+The first test stopped before live access because the test script counted systemd's own `manager` session as a user login. The 22 receipts and SMTP pacing state were unchanged. When checking unattended startup, distinguish the user manager started by lingering from other sessions for the service user.
+
+On the repeated reboot, the boot ID changed and User systemd started the unit automatically. At startup the service user had one `manager` session and no other registered sessions. All five polls advanced during the 315-second test with `NRestarts=0`. No new photos arrived. The receipts, last SMTP attempt and counts at both destinations stayed unchanged. The test ended with the worker inactive and autostart disabled. [Private production scope](RELEASE_ROADMAP.md#dl04-schema-2-production-decision)

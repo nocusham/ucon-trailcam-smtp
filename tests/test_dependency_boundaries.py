@@ -41,3 +41,17 @@ class DependencyTests(unittest.TestCase):
         self.assertIn('kcp==0.1.6', direct)
         for pin in reference | requirements('deploy/requirements-build.txt'):
             self.assertNotEqual(re.sub(r'[-_.]+', '-', pin.split('==')[0].lower()), 'p4p-camera-sdk')
+
+    def test_packaging_scope_excludes_archive_and_sdk_is_absent(self):
+        from importlib import metadata
+
+        project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+        find = project['tool']['setuptools']['packages']['find']
+        self.assertEqual(find['where'], ['src'])
+        self.assertEqual(find['include'], ['ucon_trailcam_smtp*'])
+        installed = {
+            re.sub(r'[-_.]+', '-', (dist.metadata['Name'] or '').lower())
+            for dist in metadata.distributions()
+        }
+        for name in installed:
+            self.assertNotEqual(name, 'p4p-camera-sdk')

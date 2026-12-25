@@ -52,7 +52,9 @@ class ReleaseBundleTests(unittest.TestCase):
 
     def test_allowlist_excludes_private_and_development_files(self):
         for name in ('.env', 'data/events.sqlite3', 'tests/test_fixture.py',
-                     'tools/probe.py', 'dist/p4p_camera_sdk.whl'):
+                     'tools/probe.py', 'dist/p4p_camera_sdk.whl',
+                     'archive/README.md', 'archive/tools/dl04_field.py',
+                     'archive/research/xg23/ubox_read.py'):
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('must never enter bundle')
@@ -60,7 +62,9 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertEqual(set(manifest['files']), PAYLOAD)
         self.assertEqual(verify_bundle(self.bundle, self.commit), manifest)
         with zipfile.ZipFile(self.bundle) as archive:
-            self.assertEqual(set(archive.namelist()), PAYLOAD | {MANIFEST})
+            names = archive.namelist()
+            self.assertEqual(set(names), PAYLOAD | {MANIFEST})
+            self.assertFalse(any(name == 'archive' or name.startswith('archive/') for name in names))
             self.assertEqual(archive.read(WHEEL), self.wheel.read_bytes())
 
     def test_identical_inputs_produce_identical_zip(self):
@@ -93,11 +97,15 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertFalse(self.bundle.exists())
 
     def test_bad_wheel_rejected(self):
-        with zipfile.ZipFile(self.wheel, 'a') as archive:
-            archive.writestr('private.env', 'synthetic')
-        with self.assertRaises(ValueError):
-            self.build()
-        self.assertFalse(self.bundle.exists())
+        for extra in ('private.env', 'archive/tools/dl04_field.py'):
+            with self.subTest(extra=extra):
+                wheel_copy = self.root / f'bad-{extra.replace("/", "-")}.whl'
+                wheel_copy.write_bytes(self.wheel.read_bytes())
+                with zipfile.ZipFile(wheel_copy, 'a') as archive:
+                    archive.writestr(extra, 'synthetic')
+                with self.assertRaises(ValueError):
+                    build_bundle(self.source, wheel_copy, self.commit, self.bundle)
+                self.assertFalse(self.bundle.exists())
 
     def test_changed_payload_detected(self):
         self.build()

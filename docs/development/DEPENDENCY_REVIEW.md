@@ -7,7 +7,7 @@ The owner selected [private DL04 source builds](../RELEASE_ROADMAP.md#private-dl
 ## What ships
 
 - The application wheel contains the project runtime, metadata and [project license](../../LICENSE). Its [DL04 codec](../../src/ucon_trailcam_smtp/camera/_p4p.py) retains the complete upstream [MIT notice and disclaimer](https://github.com/mahumadad/ubox-p4p/blob/6f9f87fc31da4eb86531a81b08b3b1ffa4db5fa8/LICENSE). The wheel check compares each packaged module with the source, including that notice.
-- The [locally built ZIP](../../deploy/README.md#private-source-installation) contains the project wheel, templates, selected deployment helpers, pins, documentation, license and manifest. It contains no dependency wheels. The package installer resolves dependencies separately. The [XG-23 research and notices](../../research/xg23/README.md#provenance-and-privacy) remain outside both application artifacts.
+- The [locally built ZIP](../../deploy/README.md#private-source-installation) contains the project wheel, templates, selected deployment helpers, pins, documentation, license and manifest. It contains no dependency wheels. The package installer resolves dependencies separately. The [XG-23 research and notices](../../archive/research/xg23/README.md#provenance-and-privacy) remain outside both application artifacts.
 - The recorder is a development tool. Use [its separate requirements](../../tools/requirements-capture.txt) in the private test environment. Existing test environments need a deliberate update before new recordings.
 
 ## Artifacts and advisory checks

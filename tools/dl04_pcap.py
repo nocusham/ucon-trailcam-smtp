@@ -8,12 +8,15 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
-from .dl04_capture import _MAGIC
 from .dl04_evidence import write_json
 
 RAW = 'traffic.private.pcap'
 TIMELINE = 'events.private.jsonl'
 LIMIT = 512 * 1024**2
+_MAGIC = {
+    b'\xd4\xc3\xb2\xa1': ('<', 10**6), b'\xa1\xb2\xc3\xd4': ('>', 10**6),
+    b'\x4d\x3c\xb2\xa1': ('<', 10**9), b'\xa1\xb2\x3c\x4d': ('>', 10**9),
+}
 _PORTS = {53: 'dns', 443: 'https', 10240: 'directory', 20001: 'relay'}
 
 

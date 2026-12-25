@@ -1,6 +1,6 @@
 # One recorded DL04 service download
 
-[Step 8 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) checks the [native service adapter](../INTERNAL_CAMERA_LIBRARY.md#service-integration) against the original from a completed [field run](DL04_READ_SESSION.md). The [checkout tool](../../tools/dl04_service.py) uses a fresh queue, profile, media directory and historical export under one private recording directory. It has no SMTP, production queue or retry option. The installed worker and historical CLI do not start a recorder.
+[Step 8 of #41](https://github.com/nocusham/ucon-trailcam-smtp/issues/41) checks the [native service adapter](../INTERNAL_CAMERA_LIBRARY.md#service-integration) against the original from a completed [field run](DL04_READ_SESSION.md). The [checkout tool](../../archive/tools/dl04_service.py) uses a fresh queue, profile, media directory and historical export under one private recording directory. It has no SMTP, production queue or retry option. The installed worker and historical CLI do not start a recorder.
 
 ## Choose a single check
 
@@ -73,7 +73,7 @@ Require [checked capture and aligned attempts](DL04_MEASUREMENTS.md#review-offli
 
 ## Three-cycle worker trial
 
-The separate [checkout command](../../tools/dl04_worker.py) calls the [actual worker loop](../../src/ucon_trailcam_smtp/trailcam_service.py) with one generated native profile. It creates a new queue and media root inside the private capture directory. It has no option for an existing database, SMTP, alert submission, a second camera or an unlimited loop. This is a preparation for step 9. A fresh worker starts its intake at the current second. It cannot replay the historical reference images.
+The separate [checkout command](../../archive/tools/dl04_worker.py) calls the [actual worker loop](../../src/ucon_trailcam_smtp/trailcam_service.py) with one generated native profile. It creates a new queue and media root inside the private capture directory. It has no option for an existing database, SMTP, alert submission, a second camera or an unlimited loop. This is a preparation for step 9. A fresh worker starts its intake at the current second. It cannot replay the historical reference images.
 
 1. Agree on a separate account window, traffic allowance, duration and whether a single wake workflow is authorized. Use the same private environment and clock, storage, exclusive account and recorder checks as above. Stop competing clients on **all** devices. A login can invalidate another session. Do not mix the phone comparison with this run.
 2. Run the synthetic tests and local preflight. Use the private secrets path and camera zone from the previous setup. These commands do not contact Ucon, the camera or SMTP.

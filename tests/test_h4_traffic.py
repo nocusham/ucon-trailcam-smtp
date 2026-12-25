@@ -11,10 +11,10 @@ from ucon_trailcam_smtp.camera.dl04_metrics import MeasuredSocket, Meter
 
 class TrafficTests(unittest.TestCase):
     def test_udp_loopback(self):
-        # Retain exact synthetic socket payloads even if the peer times out.
+        # Record exact synthetic socket payloads inside a private self-cleaning directory.
         parent = Path(tempfile.gettempdir()).resolve()
         self.assertFalse(parent.is_relative_to(Path(__file__).resolve().parents[1]))
-        directory = Path(tempfile.mkdtemp(prefix='dl04-loopback-', dir=parent))
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='dl04-loopback-', dir=parent)))
         path = directory / 'udp-payloads.private.jsonl'
         stream = self.enterContext(os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
                                              'w', buffering=1))

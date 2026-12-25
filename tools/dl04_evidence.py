@@ -10,7 +10,7 @@ from time import monotonic, time
 
 from ucon_trailcam_smtp.camera.dl04 import TOLERANCE
 
-from .s56_ubia import OBSERVATION_SECONDS
+OBSERVATION_SECONDS = 15 * 60
 
 
 def write_json(directory: Path, name: str, data: dict) -> None:

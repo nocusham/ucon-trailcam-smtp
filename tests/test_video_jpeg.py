@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -30,6 +31,7 @@ from ucon_trailcam_smtp.video_jpeg import (
 )
 
 
+@lru_cache(maxsize=None)
 def _has_encoder(name: str) -> bool:
     if not shutil.which('ffmpeg'):
         return False
@@ -38,6 +40,13 @@ def _has_encoder(name: str) -> bool:
         capture_output=True, text=True, check=False, timeout=10,
     )
     return name in res.stdout
+
+
+def _fast_codec() -> str:
+    for candidate in ('mpeg4', 'libx264', 'libx265'):
+        if _has_encoder(candidate):
+            return candidate
+    raise unittest.SkipTest('No supported ffmpeg video encoder (mpeg4/libx264/libx265) available')
 
 
 def _encode_mp4(path: Path, frames: list[Image.Image], *, fps: int = 10,
@@ -89,7 +98,7 @@ class VideoJpegTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         if not shutil.which('ffmpeg'):
             raise unittest.SkipTest('ffmpeg is required for video-to-JPEG tests')
-        cls.codec = 'libx265' if _has_encoder('libx265') else ('libx264' if _has_encoder('libx264') else 'mpeg4')
+        cls.codec = _fast_codec()
         cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name)
 
@@ -118,15 +127,15 @@ class VideoJpegTests(unittest.TestCase):
 
     def test_motion_two_peaks_chronological_stack_and_separator(self):
         base = _base_frame((320, 180))
-        frames = [base.copy() for _ in range(70)]
+        frames = [base.copy() for _ in range(28)]
         # Peak 1 at t=1.5s (left side, warm color)
-        for i in range(13, 18):
+        for i in range(5, 8):
             frames[i] = _with_blob(base, (40, 55, 110, 125), (240, 210, 120))
         # Peak 2 at t=5.0s (right side, cyan tint)
-        for i in range(48, 53):
+        for i in range(19, 22):
             frames[i] = _with_blob(base, (200, 55, 275, 130), (140, 230, 240))
         clip = self.root / 'two_peaks.mp4'
-        _encode_mp4(clip, frames, fps=10, codec=self.codec)
+        _encode_mp4(clip, frames, fps=4, codec=self.codec)
 
         cfg = VideoJpegConfig(max_panels=2, separator_px=4, ffmpeg_path='ffmpeg')
         result = render_clip_to_jpeg(clip, config=cfg)
@@ -151,56 +160,68 @@ class VideoJpegTests(unittest.TestCase):
 
     def test_three_peaks_respects_max_panels_two_and_three(self):
         base = _base_frame((320, 180))
-        frames = [base.copy() for _ in range(95)]
-        for start, box in ((12, (25, 50, 85, 120)), (45, (130, 50, 190, 120)), (78, (230, 50, 290, 120))):
-            for i in range(start, start + 4):
+        frames = [base.copy() for _ in range(38)]
+        for start, box in ((5, (25, 50, 85, 120)), (18, (130, 50, 190, 120)), (31, (230, 50, 290, 120))):
+            for i in range(start, start + 3):
                 frames[i] = _with_blob(base, box)
         clip = self.root / 'three_peaks.mp4'
-        _encode_mp4(clip, frames, fps=10, codec=self.codec)
+        _encode_mp4(clip, frames, fps=4, codec=self.codec)
 
-        res2 = render_clip_to_jpeg(clip, config=VideoJpegConfig(max_panels=2, separator_px=3))
-        res3 = render_clip_to_jpeg(clip, config=VideoJpegConfig(max_panels=3, separator_px=3))
+        res2 = render_clip_to_jpeg(
+            clip, config=VideoJpegConfig(analysis_width=160, analysis_height=90, max_panels=2, separator_px=3),
+        )
+        res3 = render_clip_to_jpeg(
+            clip, config=VideoJpegConfig(analysis_width=160, analysis_height=90, max_panels=3, separator_px=3),
+        )
         self.assertEqual((res2.diagnostics.panel_count, res2.height), (2, 180 * 2 + 3))
         self.assertEqual((res3.diagnostics.panel_count, res3.height), (3, 180 * 3 + 6))
         self.assertEqual(list(res3.diagnostics.selected_indices), sorted(res3.diagnostics.selected_indices))
 
     def test_relative_secondary_peak_gate_drops_weak_twig(self):
         base = _base_frame((320, 180))
-        frames = [base.copy() for _ in range(80)]
+        frames = [base.copy() for _ in range(32)]
         # Strong animal-sized blob at t=1.5s.
-        for i in range(14, 18):
+        for i in range(5, 8):
             frames[i] = _with_blob(base, (70, 30, 210, 155), (245, 235, 200))
         # Weak tiny twig-sized blob at t=5.5s (coherent, above min_score=0.003, well below 0.25 * primary).
-        for i in range(54, 58):
+        for i in range(21, 24):
             frames[i] = _with_blob(base, (250, 80, 270, 100), (220, 220, 200))
         clip = self.root / 'strong_plus_twig.mp4'
-        _encode_mp4(clip, frames, fps=10, codec=self.codec)
+        _encode_mp4(clip, frames, fps=4, codec=self.codec)
 
         strict = render_clip_to_jpeg(
-            clip, config=VideoJpegConfig(max_panels=2, min_score=0.003, secondary_min_ratio=0.25),
+            clip, config=VideoJpegConfig(
+                analysis_width=160, analysis_height=90,
+                max_panels=2, min_score=0.003, secondary_min_ratio=0.25,
+            ),
         )
         self.assertEqual(strict.diagnostics.classification, 'motion')
         self.assertEqual(strict.diagnostics.panel_count, 1)
-        self.assertLess(strict.diagnostics.selected_indices[0], 25)
+        self.assertLess(strict.diagnostics.selected_indices[0], 10)
 
         permissive = render_clip_to_jpeg(
-            clip, config=VideoJpegConfig(max_panels=2, min_score=0.003, secondary_min_ratio=0.0),
+            clip, config=VideoJpegConfig(
+                analysis_width=160, analysis_height=90,
+                max_panels=2, min_score=0.003, secondary_min_ratio=0.0,
+            ),
         )
         self.assertEqual(permissive.diagnostics.panel_count, 2)
 
     def test_early_clip_animal_departure_has_no_ghost_blob(self):
         base = _base_frame((320, 180))
-        frames = [base.copy() for _ in range(60)]
-        # Subject already present at frame 0 and exits by frame 9.
-        for i in range(0, 9):
+        frames = [base.copy() for _ in range(24)]
+        # Subject already present at frame 0 and exits by frame 4.
+        for i in range(0, 4):
             frames[i] = _with_blob(base, (100, 45, 190, 135), (240, 220, 160))
         clip = self.root / 'early_departure.mp4'
-        _encode_mp4(clip, frames, fps=10, codec=self.codec)
+        _encode_mp4(clip, frames, fps=4, codec=self.codec)
 
-        res = render_clip_to_jpeg(clip, config=VideoJpegConfig(max_panels=2, warmup_frames=0))
+        res = render_clip_to_jpeg(
+            clip, config=VideoJpegConfig(analysis_width=160, analysis_height=90, max_panels=2, warmup_frames=0),
+        )
         self.assertEqual(res.diagnostics.classification, 'motion')
         self.assertEqual(res.diagnostics.panel_count, 1)
-        self.assertLess(res.diagnostics.selected_indices[0], 10)
+        self.assertLess(res.diagnostics.selected_indices[0], 5)
         with Image.open(BytesIO(res.jpeg_bytes)) as img:
             self.assertGreater(img.getpixel((145, 90))[0], 180)
 
@@ -209,34 +230,37 @@ class VideoJpegTests(unittest.TestCase):
         blurred = base.filter(ImageFilter.GaussianBlur(3.0))
         sharp = base.copy()
         draw = ImageDraw.Draw(sharp)
-        # Fine checkerboard lines in the center make frame 25 unambiguously sharpest.
-        for x in range(80, 240, 4):
-            draw.line((x, 40, x, 140), fill=(90, 120, 90), width=1)
-        frames = [blurred.copy() for _ in range(50)]
-        frames[25] = sharp
-        # Add 2x2 speckle at frame 15 that morphological opening removes.
-        ImageDraw.Draw(frames[15]).rectangle((120, 80, 121, 81), fill=(255, 255, 255))
+        # Fine 1-px grid lines survive analysis blur while still being removed by 5x5 opening,
+        # making frame 7 unambiguously sharpest without triggering motion across codecs.
+        for x in range(60, 260, 6):
+            draw.line((x, 30, x, 150), fill=(110, 145, 110), width=1)
+        for y in range(30, 150, 6):
+            draw.line((60, y, 260, y), fill=(110, 145, 110), width=1)
+        frames = [blurred.copy() for _ in range(15)]
+        frames[7] = sharp
+        # Add 2x2 speckle at frame 4 that morphological opening removes.
+        ImageDraw.Draw(frames[4]).rectangle((120, 80, 121, 81), fill=(255, 255, 255))
         clip = self.root / 'empty_wind.mp4'
-        _encode_mp4(clip, frames, fps=10, codec=self.codec)
+        _encode_mp4(clip, frames, fps=3, codec=self.codec)
 
         res = render_clip_to_jpeg(clip)
         self.assertEqual(res.diagnostics.classification, 'no motion')
         self.assertEqual(res.diagnostics.fallback_reason, 'no_motion')
         self.assertEqual(res.diagnostics.panel_count, 1)
-        self.assertGreaterEqual(res.diagnostics.selected_indices[0], 10)
-        self.assertLessEqual(res.diagnostics.selected_indices[0], 40)
-        self.assertEqual(res.diagnostics.selected_indices[0], 25)
+        self.assertGreaterEqual(res.diagnostics.selected_indices[0], 3)
+        self.assertLessEqual(res.diagnostics.selected_indices[0], 12)
+        self.assertEqual(res.diagnostics.selected_indices[0], 7)
 
     def test_global_disturbance_returns_single_fallback(self):
         base = _base_frame((320, 180), bg=(40, 50, 40))
         flash = Image.new('RGB', (320, 180), (210, 210, 210))
-        frames = [base.copy() for _ in range(40)]
-        for i in range(18, 22):
+        frames = [base.copy() for _ in range(12)]
+        for i in (5, 6):
             frames[i] = flash.copy()
         clip = self.root / 'disturbance.mp4'
-        _encode_mp4(clip, frames, fps=10, codec=self.codec)
+        _encode_mp4(clip, frames, fps=3, codec=self.codec)
 
-        res = render_clip_to_jpeg(clip)
+        res = render_clip_to_jpeg(clip, config=VideoJpegConfig(analysis_width=160, analysis_height=90))
         self.assertEqual(res.diagnostics.classification, 'global disturbance')
         self.assertEqual(res.diagnostics.fallback_reason, 'global_disturbance')
         self.assertGreater(res.diagnostics.disturbance_frames, 0)
@@ -245,7 +269,7 @@ class VideoJpegTests(unittest.TestCase):
     def test_short_clip_and_vfr_timestamps(self):
         base = _base_frame((320, 180))
         short_clip = self.root / 'short.mp4'
-        _encode_mp4(short_clip, [base, base], fps=10, codec=self.codec)
+        _encode_mp4(short_clip, [base, base], fps=4, codec=self.codec)
         short_res = render_clip_to_jpeg(short_clip)
         self.assertEqual(short_res.diagnostics.panel_count, 1)
         self.assertIn(short_res.diagnostics.selected_indices[0], (0, 1))
@@ -290,17 +314,17 @@ class VideoJpegTests(unittest.TestCase):
         for x in range(100, 180, 4):
             draw.line((x, 55, x, 115), fill=(30, 30, 30), width=1)
         blurred_blob = sharp_blob.filter(ImageFilter.GaussianBlur(4.0))
-        frames = [base.copy() for _ in range(30)]
-        frames[14] = blurred_blob
-        frames[15] = sharp_blob
-        frames[16] = blurred_blob
+        frames = [base.copy() for _ in range(16)]
+        frames[6] = blurred_blob
+        frames[7] = sharp_blob
+        frames[8] = blurred_blob
         clip = self.root / 'sharp_neighbor.mp4'
-        _encode_mp4(clip, frames, fps=10, codec=self.codec)
+        _encode_mp4(clip, frames, fps=5, codec=self.codec)
 
         self.assertGreater(laplacian_variance(sharp_blob.convert('L')),
                            laplacian_variance(blurred_blob.convert('L')))
         res = render_clip_to_jpeg(clip, config=VideoJpegConfig(sharpness_window=3))
-        self.assertEqual(res.diagnostics.selected_indices, (15,))
+        self.assertEqual(res.diagnostics.selected_indices, (7,))
 
     def test_corrupt_truncated_and_missing_clips_fail_closed(self):
         bad = self.root / 'corrupt.mp4'
@@ -324,7 +348,7 @@ class VideoJpegTests(unittest.TestCase):
     def test_scoring_error_falls_back_to_single_frame(self):
         base = _base_frame((320, 180))
         clip = self.root / 'analysis_err.mp4'
-        _encode_mp4(clip, [base] * 12, fps=10, codec=self.codec)
+        _encode_mp4(clip, [base] * 8, fps=4, codec=self.codec)
 
         with patch('ucon_trailcam_smtp.video_jpeg._score_and_select', side_effect=RuntimeError('boom')):
             res = render_clip_to_jpeg(clip)
@@ -333,12 +357,14 @@ class VideoJpegTests(unittest.TestCase):
         self.assertEqual(res.diagnostics.classification, 'no motion')
 
     def test_hevc_with_audio_ignored(self):
+        if not _has_encoder('libx265'):
+            raise unittest.SkipTest('libx265 encoder is required for HEVC + AAC test')
         base = _base_frame((320, 180))
-        frames = [base.copy() for _ in range(30)]
-        for i in range(12, 16):
+        frames = [base.copy() for _ in range(16)]
+        for i in range(6, 9):
             frames[i] = _with_blob(base, (90, 40, 180, 130))
         clip = self.root / 'with_audio.mp4'
-        _encode_mp4(clip, frames, fps=10, codec=self.codec, with_audio=True)
+        _encode_mp4(clip, frames, fps=5, codec='libx265', with_audio=True)
 
         res = render_clip_to_jpeg(clip)
         self.assertEqual(res.diagnostics.classification, 'motion')

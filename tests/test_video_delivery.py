@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
-from tests.test_video_jpeg import _base_frame, _encode_mp4, _has_encoder, _with_blob
+from tests.test_video_jpeg import _base_frame, _encode_mp4, _fast_codec, _with_blob
 from ucon_trailcam_smtp import automatic_receipts, route_state, video_delivery
 from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch
 from ucon_trailcam_smtp.camera_telemetry import CameraObservation, init_telemetry, record_history
@@ -57,9 +57,8 @@ def _textured_panel(size: tuple[int, int], seed: int) -> Image.Image:
     rng = random.Random(seed)
     width, height = size
     # Coarse random blocks compress poorly enough to exercise quality stepdown reliably.
-    small = Image.new('RGB', (max(1, width // 4), max(1, height // 4)))
-    small.putdata([(rng.randrange(256), rng.randrange(256), rng.randrange(256))
-                   for _ in range(small.width * small.height)])
+    sw, sh = max(1, width // 4), max(1, height // 4)
+    small = Image.frombytes('RGB', (sw, sh), rng.randbytes(sw * sh * 3))
     img = small.resize(size, Image.Resampling.NEAREST)
     draw = ImageDraw.Draw(img)
     draw.rectangle((0, 0, 23, 15), fill=(255, 0, 0))
@@ -72,17 +71,17 @@ class VideoDeliveryTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         if not shutil.which('ffmpeg'):
             raise unittest.SkipTest('ffmpeg is required for video delivery tests')
-        cls.codec = 'libx265' if _has_encoder('libx265') else ('libx264' if _has_encoder('libx264') else 'mpeg4')
+        cls.codec = _fast_codec()
         cls.tmp = tempfile.TemporaryDirectory()
         cls.shared = Path(cls.tmp.name)
         base = _base_frame((320, 180))
-        frames = [base.copy() for _ in range(60)]
-        for i in range(12, 16):
+        frames = [base.copy() for _ in range(14)]
+        for i in (3, 4):
             frames[i] = _with_blob(base, (40, 50, 110, 120), (240, 210, 100))
-        for i in range(44, 48):
+        for i in (10, 11):
             frames[i] = _with_blob(base, (200, 50, 270, 120), (130, 230, 240))
         cls.clip = cls.shared / 'sample_clip.mp4'
-        _encode_mp4(cls.clip, frames, fps=10, codec=cls.codec)
+        _encode_mp4(cls.clip, frames, fps=2, codec=cls.codec)
         cls.clip_bytes = cls.clip.stat().st_size
         cls.clip_sha = hashlib.sha256(cls.clip.read_bytes()).hexdigest()
 

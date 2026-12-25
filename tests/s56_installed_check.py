@@ -96,13 +96,13 @@ def install_offline_hook():
 
     async def directory(uid, report, *, meter):
         assert uid == UID
-        return ('192.0.2.1',)
+        return (('192.0.2.1', 20001),)
 
     class Reader:
         def __init__(self, uid, password, *, relay, alternatives, listing, camera_zone):
             assert (uid, password) == (UID, 'synthetic-relay')
             assert listing and camera_zone.key == 'UTC'
-            assert relay == '192.0.2.1' and not alternatives
+            assert relay == ('192.0.2.1', 20001) and not alternatives
             self.capture_mode = CaptureMode.PHOTO
             self.evidence = SimpleNamespace(local_closed=False, capture_mode=CaptureMode.PHOTO)
 

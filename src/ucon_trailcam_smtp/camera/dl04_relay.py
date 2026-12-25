@@ -12,8 +12,15 @@ from ..h4_compat import matches_requested_conv
 from . import _p4p as wire
 from . import dl04_original, dl04_sd
 from .contracts import CameraError, Reason, Recording, SDPage, Stage, Transfer
-from .dl04_discovery import relay_address
 from .dl04_metrics import MeasuredSocket, Meter
+from .p4p_relay import (
+    DEFAULT_BIND_INTERVAL_S,
+    DEFAULT_BIND_TIMEOUT_S,
+    UCON_WAKE_ROUNDS,
+    RelayEndpoint,
+    normalize_endpoints,
+    wake_multi_relay,
+)
 
 _MAX_FRAME = 2 * 1024 * 1024
 _READ_SETTINGS = dl04_sd.SETTINGS
@@ -51,6 +58,10 @@ class SessionEvidence:
     """Only coarse milestones and counters. No device or session identifiers."""
     phase: str = 'initial'
     wakes: int = 0
+    wake_rounds: int = 0
+    wake_replies: int = 0
+    wake_zero_count: int = 0
+    ignored_wake_senders: int = 0
     relay_rank: int | None = None
     requests: int = 0
     udp_sent_bytes: int = 0
@@ -100,15 +111,16 @@ def _frames(buffer: bytearray, message: bytearray,
 class DL04Reader:
     """Single-use Reader. Construction performs no I/O. Use through ReadSession."""
 
-    def __init__(self, uid: str, password: str, *, relay: str, alternatives: tuple[str, ...] = (),
+    def __init__(self, uid: str, password: str, *, relay: str | RelayEndpoint,
+                 alternatives: tuple[str | RelayEndpoint, ...] = (),
                  listing: bool = False, expected_original: str | None = None,
                  camera_zone: ZoneInfo | None = None, diagnostic_keys: dl04_sd.RecordKeys | None = None):
         if camera_zone is not None and (expected_original is not None or not isinstance(camera_zone, ZoneInfo)):
             raise CameraError(Stage.OPEN, Reason.INVALID)
-        if len(alternatives) > 3 or len({relay, *alternatives}) != 1 + len(alternatives):
-            raise CameraError(Stage.OPEN, Reason.INVALID)
-        self._peer = (str(relay_address(relay)), 20001)
-        self._alternatives = tuple((str(relay_address(ip)), 20001) for ip in alternatives)
+        peers = normalize_endpoints(relay, alternatives)
+        self._peer = peers[0]
+        self._alternatives = peers[1:]
+        self._peers = peers
         self._uid = wire.field(uid, 20)
         self._password = wire.field(password, 16)
         self.meter = Meter(clock=monotonic)
@@ -176,50 +188,30 @@ class DL04Reader:
 
     def _wake(self) -> None:
         self.evidence.phase = 'wake'
-        self.meter.start('wake')
-        wake = wire.wake(self._uid)
-        deadline = monotonic() + 4
-        peers = (self._peer, *self._alternatives)
-        for rank, peer in enumerate(peers, 1):
-            if monotonic() >= deadline:
-                break
-            if self._udp is not None:
-                self._udp.close()
-                self._udp = None
-            # A fresh connected socket also discards queued replies from earlier peers.
-            self._udp = MeasuredSocket(socket(AF_INET, SOCK_DGRAM), self.meter)
-            self._udp.settimeout(1)
-            try:
-                self._udp.connect(peer)
-                for _ in range(8 // len(peers)):
-                    if monotonic() >= deadline:
-                        break
-                    self._send(wake)
-                    self.evidence.wakes += 1
-                    until = min(deadline, monotonic() + 0.5)
-                    while monotonic() < until:
-                        reply = self._receive(deadline, poll_until=until)
-                        if (reply and len(reply) == 68 and wire.command(reply) == wire.WAKE_REPLY
-                                and reply[36:56] == self._uid):
-                            self.evidence.wake_ack_ms = round((monotonic() - self._start) * 1000)
-                            self.evidence.relay_rank = rank
-                            self.meter.mark('wake_ack')
-                            return
-            except OSError:
-                if rank == len(peers):
-                    raise
-        raise TimeoutError
+        self._udp = MeasuredSocket(socket(AF_INET, SOCK_DGRAM), self.meter)
+        wake_multi_relay(
+            self._udp,
+            self._uid,
+            self._peers,
+            meter=self.meter,
+            evidence=self.evidence,
+            started_at=self._start,
+            wake_rounds=UCON_WAKE_ROUNDS,
+            abort_on_status_3=True,
+            validate_peers=False,
+            clock=monotonic,
+        )
 
     def _bind(self, conv: bytes) -> bytes:
         assert self._udp is not None
         self.evidence.phase = 'binding'
         self.meter.start('binding')
         request = wire.request(self._uid, self._password, conv, self._udp.getsockname())
-        deadline = monotonic() + 8
+        deadline = monotonic() + DEFAULT_BIND_TIMEOUT_S
         while monotonic() < deadline:
             self._send(request)
             self.evidence.requests += 1
-            until = min(deadline, monotonic() + 1)
+            until = min(deadline, monotonic() + DEFAULT_BIND_INTERVAL_S)
             while monotonic() < until:
                 reply = self._receive(deadline, poll_until=until)
                 if reply is not None:
@@ -228,7 +220,7 @@ class DL04Reader:
                     self.evidence.bound_ms = round((monotonic() - self._start) * 1000)
                     self.meter.start('bound')
                     return reply
-        raise TimeoutError
+        raise CameraError(Stage.OPEN, Reason.TIMEOUT)
 
     def _flush(self) -> None:
         assert self._kcp is not None and self._alive is not None

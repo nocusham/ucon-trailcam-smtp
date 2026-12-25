@@ -8,6 +8,7 @@ from .camera.dl04 import TOLERANCE
 from .camera.dl04_discovery import DirectoryEvidence, discover_relays
 from .camera.dl04_metrics import Meter
 from .camera.dl04_relay import CaptureMode, DL04Reader
+from .camera.p4p_relay import RelayEndpoint
 from .camera_selection import relay_credentials
 from .cloud_image import validate_original
 from .queue_download import store_download
@@ -22,7 +23,7 @@ async def read_native(profile, device, stamp: int, others: list[int], claimed: s
         raise CameraError(Stage.SELECT, Reason.IDENTITY)
     zone = ZoneInfo(profile.camera_timezone)
     directory = directory or DirectoryEvidence()
-    targets = await discover_relays(uid, directory, meter=meter)
+    targets: tuple[RelayEndpoint, ...] = await discover_relays(uid, directory, meter=meter)
     if meter:
         meter.mark('directory_end')
         meter.check()

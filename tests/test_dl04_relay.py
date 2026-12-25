@@ -31,6 +31,14 @@ def access_body(mode=1, *, size=452, sentinel=b''):
     return bytes(body)
 
 
+def wake_reply(uid, *, count=1, status=2, command=wire.WAKE_REPLY):
+    body = bytearray(52)
+    body[0] = count
+    body[20:40] = uid
+    body[40] = status
+    return wire.encode(command, bytes(body))
+
+
 MEDIA = frame(0x11, 0, 40)
 SETTINGS = frame(4, 961, 368)
 
@@ -48,10 +56,13 @@ class MemoryRelay:
         self.clock = clock
         self.queue = deque()
         self.sent = []
+        self.sendto_peers = []
+        self.last_sendto = None
         self.controls = []
         self.contacts = []
         self.closed = 0
         self.respond_wake = True
+        self.wake_plan = {}
         self.respond_alive = True
         self.access_reply = access_body(1)
         self.late_access_reply = None
@@ -62,6 +73,7 @@ class MemoryRelay:
         self.delayed_old_reply = False
         self.logout = bytes(36)
         self.fault = None
+        self.sendto_fault = None
         self.server = None
 
     def connect(self, address):
@@ -73,12 +85,26 @@ class MemoryRelay:
     def settimeout(self, seconds):
         self.timeout = seconds
 
-    def recv(self, size):
-        if self.queue:
+    def _dequeue(self, size, *, connected=False):
+        while self.queue:
+            item = self.queue.popleft()
+            if isinstance(item, tuple) and len(item) == 2 and isinstance(item[1], tuple):
+                packet, sender = item
+                if connected and self.contacts and sender != self.contacts[-1]:
+                    continue
+            else:
+                packet = item
+                sender = self.contacts[-1] if self.contacts else (self.last_sendto or (ADDRESS, 20001))
             self.clock.now += 0.0001
-            return self.queue.popleft()[:size]
+            return packet[:size], sender
         self.clock.now += self.timeout
         raise TimeoutError
+
+    def recv(self, size):
+        return self._dequeue(size, connected=True)[0]
+
+    def recvfrom(self, size):
+        return self._dequeue(size, connected=False)
 
     def close(self):
         self.closed += 1
@@ -89,14 +115,21 @@ class MemoryRelay:
             self.server.enqueue(message)
         self.server.flush()
 
-    def send(self, packet):
-        plain = wire.decode(packet)
+    def _handle_packet(self, plain, peer=None):
         kind = wire.command(plain)
         self.sent.append(plain)
         if kind == self.fault:
             raise OSError('private transport detail')
-        if kind == 0x00241201 and self.respond_wake:
-            self.queue.append(wire.encode(0x00421202, bytes(20) + plain[20:40] + bytes(12)))
+        if kind == 0x00241201:
+            if peer in self.wake_plan:
+                if self.wake_plan[peer]:
+                    step = self.wake_plan[peer].pop(0)
+                    if step is not None:
+                        count, status = step
+                        self.queue.append((wake_reply(plain[20:40], count=count, status=status), peer))
+            elif self.respond_wake:
+                target = peer if peer is not None else (self.contacts[-1] if self.contacts else (ADDRESS, 20001))
+                self.queue.append((wake_reply(plain[20:40], count=1, status=2), target))
         elif kind == 0x00241205:
             conv = plain[88:92]
             if self.access_reply is not None:
@@ -129,6 +162,18 @@ class MemoryRelay:
                 self.respond(self.after)
         elif kind == 0x00241207 and self.logout is not None:
             self.queue.append(wire.encode(0x00421208, self.logout))
+
+    def send(self, packet):
+        self._handle_packet(wire.decode(packet))
+        return len(packet)
+
+    def sendto(self, packet, peer):
+        if self.sendto_fault is True or (isinstance(self.sendto_fault, set) and peer in self.sendto_fault):
+            raise OSError('private sendto detail')
+        plain = wire.decode(packet)
+        self.sendto_peers.append((peer, plain))
+        self.last_sendto = peer
+        self._handle_packet(plain, peer=peer)
         return len(packet)
 
     def sent_for(self, kind):
@@ -186,8 +231,11 @@ class DL04RelayTests(unittest.TestCase):
     def test_wake_timeout_never_submits_password(self):
         self.peer.respond_wake = False
         self.attempt(Stage.OPEN, Reason.TIMEOUT)
-        self.assertEqual(self.reader.evidence.wakes, 8)
-        self.assertEqual(self.clock.now, 14)
+        self.assertEqual(self.reader.evidence.wakes, 20)
+        self.assertEqual(self.reader.evidence.wake_rounds, 20)
+        self.assertEqual(self.reader.evidence.phase, 'wake')
+        self.assertEqual(self.reader.evidence.requests, 0)
+        self.assertEqual(self.clock.now, 20)
         self.assertTrue(all(wire.command(p) == 0x00241201 for p in self.peer.sent))
         self.assertEqual(self.reader.evidence.close, 'not_bound')
 
@@ -202,7 +250,7 @@ class DL04RelayTests(unittest.TestCase):
     def test_wrong_conversation_and_large_candidate_cannot_bind(self):
         self.peer.respond_alive = False
         self.attempt(Stage.OPEN, Reason.TIMEOUT)
-        self.assertEqual(self.reader.evidence.requests, 8)
+        self.assertEqual(self.reader.evidence.requests, 16)
         self.assertEqual(self.reader.evidence.phase, 'binding')
         self.assertFalse(self.peer.sent_for(0x00241405))
         self.assertFalse(self.peer.sent_for(0x00241207))
@@ -267,9 +315,9 @@ class DL04RelayTests(unittest.TestCase):
 
         self.peer.recv = noisy
         self.attempt(Stage.OPEN, Reason.TIMEOUT)
-        self.assertAlmostEqual(self.clock.now, 18, delta=0.1)
+        self.assertAlmostEqual(self.clock.now, 26, delta=0.1)
         self.assertEqual(self.reader.evidence.phase, 'binding')
-        self.assertLessEqual(self.reader.evidence.requests, 8)
+        self.assertLessEqual(self.reader.evidence.requests, 16)
 
     def test_errors_during_bind_and_close_still_release_socket(self):
         self.peer.fault = 0x00241405
@@ -290,19 +338,21 @@ class DL04RelayTests(unittest.TestCase):
         self.assertEqual(len(self.peer.controls), 1)
 
     def test_only_the_acknowledging_peer_gets_a_credential_request(self):
-        other = MemoryRelay(self.clock)
-        self.udp.side_effect = [self.peer, other]
-        self.peer.respond_wake = False
+        second = ('192.0.2.33', 20202)
+        self.peer.wake_plan[(ADDRESS, 20001)] = [(1, 1)]
+        self.peer.wake_plan[second] = [(1, 2)]
         with patch.object(IPv4Address, 'is_global', True):
-            self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS, alternatives=('192.0.2.33',))
+            self.reader = relay.DL04Reader(UID, PASSWORD, relay=ADDRESS, alternatives=(second,))
         with self.assertRaises(CameraError) as caught, ReadSession(self.device):
             self.assertEqual(self.reader.evidence.phase, 'ready')
         self.assertEqual(caught.exception.reason, Reason.UNCONFIRMED)
         self.assertEqual(self.reader.evidence.relay_rank, 2)
-        self.assertEqual(self.reader.evidence.wakes, 5)
-        self.assertFalse(self.peer.sent_for(0x00241205))
-        self.assertEqual(len(other.sent_for(0x00241205)), 1)
-        self.assertEqual((self.peer.closed, other.closed), (1, 1))
+        self.assertEqual(self.reader.evidence.wakes, 2)
+        self.assertEqual(self.reader.evidence.wake_rounds, 1)
+        self.assertEqual(self.peer.contacts, [second])
+        self.assertEqual(len(self.peer.sent_for(0x00241205)), 1)
+        self.assertEqual(self.peer.closed, 1)
+        self.udp.assert_called_once()
 
     def test_no_peer_change_after_a_credential_request(self):
         with patch.object(IPv4Address, 'is_global', True):

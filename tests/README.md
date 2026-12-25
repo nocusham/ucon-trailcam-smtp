@@ -26,7 +26,7 @@ bash deploy/check-package.sh "$REF_PY"
 | Optional image footer | [Synthetic JPEGs and clocks](test_image_footer.py), [MIME and receipts](test_footer_delivery.py), [worker and historical retries](test_native_download.py), [configuration](test_config_templates.py) and [update compatibility](test_config_compatibility.py). |
 | Revierwelt video-to-JPEG fallback | [Motion scoring, VFR decoding, stacking and explicit HEVC + AAC test](test_video_jpeg.py), [Schema-v2 delivery, footer, MIME stepdown and CLI](test_video_delivery.py), [update compatibility](test_config_compatibility.py) and [CLI help](test_cli_help.py). |
 | Internal camera interface and Ucon account | [Reader and account tests](#camera-interface-without-the-sdk) and [fixed request vectors](test_account_requests.py) check account requests, device selection and response handling. |
-| DL04 session, discovery and checkout probe | [In-memory KCP peers](test_dl04_relay.py), [relay directory tests](test_dl04_discovery.py), [probe tests](test_dl04_session_probe.py) and [fixed synthetic vectors](test_dl04_vectors.py) check datagrams, directory, binding and SD request bytes. |
+| DL04 session, discovery, shared P4P relay and checkout probe | [Shared P4P relay tests](test_p4p_relay.py), [in-memory KCP peers](test_dl04_relay.py), [relay directory tests](test_dl04_discovery.py), [probe tests](test_dl04_session_probe.py) and [fixed synthetic vectors](test_dl04_vectors.py) check endpoint validation, per-slot directory ports, multi-relay wake, datagrams, binding and SD request bytes. |
 | DL04 SD inventories and motion originals | [Native KCP and page tests](test_dl04_sd.py) and [original block tests](test_dl04_original.py) cover pagination, deferred totals, native transfers and fail-closed validation. |
 | DL04 service downloads | [Application tests](test_native_download.py) exercise two different synthetic originals, isolated SQLite state, verified file writes, both CLI paths, simulated mail, restart and refusal of unmigrated profiles. |
 | DL04 recording and timing | [Synthetic PCAP, isolation and failure tests](test_dl04_record.py) require no recorder installation. [Live verification](../docs/development/DL04_MEASUREMENTS.md) is separate. |
@@ -55,11 +55,11 @@ else:
     raise SystemExit("SDK distribution still installed")
 PY
 python -B -m unittest -v tests.test_camera_interface tests.test_ucon_account tests.test_account_requests \
-  tests.test_dl04_discovery tests.test_dl04_relay tests.test_dl04_vectors tests.test_dl04_sd \
+  tests.test_p4p_relay tests.test_dl04_discovery tests.test_dl04_relay tests.test_dl04_vectors tests.test_dl04_sd \
   tests.test_dl04_original tests.test_native_download tests.test_dl04_session_probe tests.test_dl04_record
 ```
 
-The [simulations](test_camera_interface.py) use single and repeated pages, whole and split transfers, and injected failures. The [account tests](test_ucon_account.py) use HTTPX mock transports, synthetic credentials and a controlled clock. These two suites also run without KCP. The DL04 tests use native KCP 0.1.6 with in-memory datagrams. Use Linux with a time zone database for SD mount checks and ambiguous local times. The [relay directory tests](test_dl04_discovery.py) supply simulated DNS records and connected UDP replies. All eleven suites run without a real account, camera, archived modules or SMTP access. The [live procedure](../docs/development/DL04_READ_SESSION.md) is a separate operator action.
+The [simulations](test_camera_interface.py) use single and repeated pages, whole and split transfers, and injected failures. The [account tests](test_ucon_account.py) use HTTPX mock transports, synthetic credentials and a controlled clock. These two suites also run without KCP. The DL04 tests use native KCP 0.1.6 with in-memory datagrams. Use Linux with a time zone database for SD mount checks and ambiguous local times. The [relay directory tests](test_dl04_discovery.py) supply simulated DNS records and connected UDP replies. All twelve suites run without a real account, camera, archived modules or SMTP access. The [live procedure](../docs/development/DL04_READ_SESSION.md) is a separate operator action.
 
 ## Installation and maintenance
 

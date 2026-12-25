@@ -1,6 +1,6 @@
 # Optional image footer
 
-The footer is disabled by default. Offline verification and operator acceptance with synthetic JPEGs (visual review, private TLS inbox and Revierwelt port 5025 import) completed on 2026-12-21 in [completed issue #35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35). The [December 2 standalone import](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) used an ordinary JPEG. [Acceptance evidence](development/TEST_EVIDENCE.md#optional-image-footer-acceptance-2026-12-21)
+The footer is disabled by default. Offline verification and operator acceptance with synthetic JPEGs (visual review, private TLS inbox and Revierwelt port 5025 import) completed on 2026-12-21 in [completed issue #35](https://github.com/nocusham/ucon-trailcam-smtp/issues/35). On 2026-12-25, live operator acceptance verified the footer on genuine XG-23/WT08 video-derived JPEGs ([#33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33)) and on 11 live DL04 photos delivered to Revierwelt alongside unchanged STARTTLS archive originals ([#56](https://github.com/nocusham/ucon-trailcam-smtp/issues/56)). The [December 2 standalone import](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) used an ordinary JPEG. [Synthetic acceptance](development/TEST_EVIDENCE.md#optional-image-footer-acceptance-2026-12-21) · [Video-to-JPEG acceptance](development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25) · [Live DL04 acceptance](development/TEST_EVIDENCE.md#dl04-schema-2-live-acceptance)
 
 ## Configuration
 

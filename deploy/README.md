@@ -1,6 +1,6 @@
 # Deployment and maintenance
 
-Private DL04 source builds of [`2a3ecbbbf744`](https://github.com/nocusham/ucon-trailcam-smtp/commit/2a3ecbbbf7441afd36bb692e47be585af28f314f) are approved for private single-route operation under [Phase G](../docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision); use a disposable development installation for unapproved `main` changes. Never point development tooling at the protected L3 checkout or its data.
+Private DL04 source builds of [`c0873ec95479`](https://github.com/nocusham/ucon-trailcam-smtp/commit/c0873ec954792557364d9f52273708dfc5b2e86b) are approved for private two-route schema-2 operation (subject to an [explicit Pillow 13.0.0 exception](../docs/RELEASE_ROADMAP.md#dl04-schema-2-production-decision)), superseding the earlier single-route [Phase G baseline](../docs/RELEASE_ROADMAP.md#phase-g-publication-and-production-decision) (`2a3ecbbbf744`); use a fresh disposable development installation for unapproved `main` changes. Never point development tooling at the protected L3 checkout or its data.
 
 ## Installation contract
 

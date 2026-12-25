@@ -26,7 +26,7 @@ timezone = "Europe/Berlin"
 | `[cameras.download].reader` | String | Required for enabled cameras | Set to `"native"` for the DEATTI DL04 in photo mode. |
 | `[cameras.download].camera_timezone` | String | Required for the native reader | IANA zone the camera used to name SD photos at capture. |
 
-During initial setup, run `ucon-trailcam-smtp devices --secrets-file "$INSTALL/config/.env" --toml` (or add `--provider ubox` for a UBox account, with workers stopped and the matching provider app closed) to generate schema-2 `[[cameras]]` templates with `enabled = false`, then review aliases, `camera_timezone` and `[[cameras.smtp_routes]]` before enabling a Ucon camera. Keep `enabled = false` for UBox cameras until multi-provider worker support lands in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 2 / [#32](https://github.com/nocusham/ucon-trailcam-smtp/issues/32). [Account camera discovery](SERVICE.md#account-camera-discovery)
+During initial setup, run `ucon-trailcam-smtp devices --secrets-file "$INSTALL/config/.env" --toml` (or add `--provider ubox` for a UBox account, with workers stopped and the matching provider app closed) to generate schema-2 `[[cameras]]` templates with `enabled = false`, then review aliases, `camera_timezone` and `[[cameras.smtp_routes]]` before enabling a Ucon camera. Keep `enabled = false` for UBox cameras until multi-provider worker support and automatic UBox clip intake land in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phases 2–3. [Account camera discovery](SERVICE.md#account-camera-discovery)
 
 ### DL04 reader selection
 

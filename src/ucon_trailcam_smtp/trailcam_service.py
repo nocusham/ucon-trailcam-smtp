@@ -255,8 +255,11 @@ def main(argv=None):
     if argv and argv[0] == 'resolve':
         from ucon_trailcam_smtp.history_resolve import main as resolve_main
         return resolve_main(argv[1:])
+    if argv and argv[0] == 'video-jpeg':
+        from ucon_trailcam_smtp.video_delivery import main as video_main
+        return video_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog='Use devices --help to list account cameras; history --help for historical events; resolve --help for offline SMTP resolution.')
+                                     epilog='Use devices --help to list account cameras; history --help for historical events; resolve --help for offline SMTP resolution; video-jpeg --help for video-to-JPEG fallback.')
     parser.add_argument('--config', required=True, type=Path)
     parser.add_argument('--queue-db', required=True, type=Path)
     parser.add_argument('--output-dir', type=Path, default=Path('media/service'))

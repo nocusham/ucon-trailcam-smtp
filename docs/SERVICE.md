@@ -12,6 +12,7 @@ INSTALL=/path/to/disposable-installation
 "$INSTALL/.venv/bin/ucon-trailcam-smtp" devices --help
 "$INSTALL/.venv/bin/ucon-trailcam-smtp" history --help
 "$INSTALL/.venv/bin/ucon-trailcam-smtp" resolve --help
+"$INSTALL/.venv/bin/ucon-trailcam-smtp" video-jpeg --help
 ```
 
 | Flag | Behavior |

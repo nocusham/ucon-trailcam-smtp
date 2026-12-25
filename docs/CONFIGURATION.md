@@ -67,6 +67,25 @@ The footer shows the local alias, a battery icon with the event charge, an anten
 
 The service validates these settings even when disabled. Unknown keys and invalid values stop loading. [Geometry, delivery evidence and errors](IMAGE_FOOTER.md)
 
+### Video-to-JPEG fallback
+
+For video-only cameras (such as UBox XEGA XG-23 and WOLFANG WT08), optional `[cameras.video_jpeg]` settings under `[[cameras]]` configure the Revierwelt video-to-JPEG fallback. Omit the table to keep defaults; DL04 original-photo workflows ignore it.
+
+| Key | Type | Default | Values and effect |
+| --- | --- | --- | --- |
+| `max_panels` | Integer | `2` | `1–3` full-resolution motion frames stacked vertically (`2` recommended for Revierwelt). |
+| `separator_px` | Integer | `4` | `2–4` px plain black separator between stacked panels. |
+| `min_score` | Number | `0.003` | `0.0–1.0` blob-coherence threshold for motion selection. |
+| `secondary_min_ratio` | Number | `0.25` | `0.0–1.0` minimum score ratio relative to the primary peak for additional panels. |
+| `min_separation_s` | Number | `2.0` | `0.0–60.0` minimum timestamp gap in seconds between selected panels. |
+| `warmup_frames` | Integer | `2` | `0–30` initial frames skipped during motion scoring. |
+| `initial_quality` | Integer | `85` | `1–95` starting JPEG quality for final delivery encoding. |
+| `min_quality` | Integer | `35` | `1` through `initial_quality`, lowest JPEG quality during MIME-budget stepdown. |
+| `quality_step` | Integer | `8` | `1–30` JPEG quality stepdown increment. |
+| `target_mime_bytes` | Integer | `7340032` | Integer `> 1024`; target serialized MIME size in bytes (default 7 MiB). |
+
+The shared parser validates `[cameras.video_jpeg]` even on disabled cameras and rejects unknown keys (including executable paths) or invalid types. Explicit CLI flags on `ucon-trailcam-smtp video-jpeg` override camera values for that run. [Video-to-JPEG design and acceptance](REVIERWELT_VIDEO_TO_JPEG.md)
+
 ## Camera SMTP
 
 Use one `[[cameras.smtp_routes]]` block per destination, even for one mailbox. Each camera needs at least one route and each enabled camera needs an enabled route. Single-table and mixed forms are rejected. There is no implicit route. The first block below works by itself.

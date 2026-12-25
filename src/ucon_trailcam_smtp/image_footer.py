@@ -11,7 +11,7 @@ from ucon_trailcam_smtp.cloud_image import MAX_PIXELS, validate_original
 from ucon_trailcam_smtp.event_metadata import event_battery, valid_event_timestamp
 from ucon_trailcam_smtp.mail_subject import capture_time
 from ucon_trailcam_smtp.safe_diagnostics import (
-    FooterOrientationError, FooterRenderError, FooterValidationError,
+    FooterOrientationError, FooterRenderError, FooterValidationError, VideoValidationError,
 )
 
 
@@ -178,6 +178,89 @@ def delivery_copy(image, line):
         peaks = ImageChops.difference(reference, photo).getextrema()
         if max(high for _, high in peaks) > 24 or ImageChops.difference(strip, band).getextrema()[1] > 32:
             raise FooterValidationError
+
+    try:
+        actual = validate_original(encoded, check_decoded=check_canvas)
+    except Exception:
+        raise FooterValidationError from None
+    if actual != ('jpg', width, new_height):
+        raise FooterValidationError
+    return encoded, 'jpg', width, new_height, filename
+
+
+def encode_scene_jpeg(scene, line=None, *, quality=85, filename='capture.jpg'):
+    """Encode an RGB scene with an optional footer in one JPEG pass and verify it."""
+    if (type(quality) is not int or not 1 <= quality <= 95
+            or not isinstance(scene, Image.Image) or scene.mode != 'RGB'):
+        raise FooterRenderError if line is not None else VideoValidationError('Invalid scene image')
+    width, height = scene.size
+    if width <= 0 or height <= 0:
+        raise FooterRenderError if line is not None else VideoValidationError('Invalid scene dimensions')
+    save_kwargs = {'quality': quality}
+    if quality >= 90:
+        save_kwargs['subsampling'] = 0
+    if line is None:
+        if width * height > MAX_PIXELS:
+            raise VideoValidationError('Scene exceeds pixel limit')
+        try:
+            reference = scene.reduce(16)
+            with BytesIO() as output:
+                scene.save(output, 'JPEG', **save_kwargs)
+                encoded = output.getvalue()
+        except Exception:
+            raise VideoValidationError('Scene JPEG encoding failed') from None
+
+        def check_scene(decoded):
+            if (decoded.size != (width, height) or decoded.mode != 'RGB'
+                    or decoded.getexif().get(Base.Orientation, 1) != 1):
+                raise VideoValidationError('Decoded scene geometry mismatch')
+            photo = decoded.reduce(16)
+            peaks = ImageChops.difference(reference, photo).getextrema()
+            tolerance = 24 if quality >= 75 else 36
+            if max(high for _, high in peaks) > tolerance:
+                raise VideoValidationError('Decoded scene differs beyond quality tolerance')
+
+        try:
+            actual = validate_original(encoded, check_decoded=check_scene)
+        except VideoValidationError:
+            raise
+        except Exception:
+            raise VideoValidationError('Scene JPEG validation failed') from None
+        if actual != ('jpg', width, height):
+            raise VideoValidationError('Unexpected encoded scene format or dimensions')
+        return encoded, 'jpg', width, height, filename
+
+    try:
+        strip = _strip(width, height, line)
+        new_height = height + strip.height
+        reference = scene.reduce(16)
+        with Image.new('RGB', (width, new_height)) as canvas, BytesIO() as output:
+            canvas.paste(scene, (0, 0, width, height))
+            canvas.paste(strip, (0, height, width, new_height))
+            canvas.save(output, 'JPEG', **save_kwargs)
+            encoded = output.getvalue()
+    except FooterRenderError:
+        raise
+    except Exception:
+        raise FooterRenderError from None
+
+    def check_canvas(decoded):
+        if (decoded.size != (width, new_height) or decoded.mode != 'RGB'
+                or decoded.getexif().get(Base.Orientation, 1) != 1):
+            raise FooterValidationError
+        photo = decoded.reduce(16, box=(0, 0, width, height))
+        band = decoded.crop((0, height, width, new_height)).convert('L')
+        scene_limit = 24 if quality >= 75 else 36
+        if max(high for _, high in ImageChops.difference(reference, photo).getextrema()) > scene_limit:
+            raise FooterValidationError
+        if quality >= 90:
+            if ImageChops.difference(strip, band).getextrema()[1] > 32:
+                raise FooterValidationError
+        else:
+            strip_limit = 16 if quality >= 75 else 28
+            if (band.getextrema() != (0, 255)
+                    or ImageChops.difference(strip.reduce(4), band.reduce(4)).getextrema()[1] > strip_limit):
+                raise FooterValidationError
 
     try:
         actual = validate_original(encoded, check_decoded=check_canvas)

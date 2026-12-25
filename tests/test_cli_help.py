@@ -71,6 +71,25 @@ class ToolHelpTests(unittest.TestCase):
         self.assertEqual(legacy.stdout.partition('\n\n')[2], module.stdout.partition('\n\n')[2])
         self.assertEqual(legacy.stdout.partition('\n\n')[2], direct.stdout.partition('\n\n')[2])
 
+        self.assertIn('video-jpeg --help', service.stdout)
+        v_legacy = subprocess.run(
+            [sys.executable, 'trailcam_service.py', 'video-jpeg', '--help'], cwd=ROOT,
+            env=env, capture_output=True, text=True, check=True, timeout=15)
+        v_module = subprocess.run(
+            [sys.executable, '-m', 'ucon_trailcam_smtp.trailcam_service', 'video-jpeg', '--help'], cwd=ROOT,
+            env=env, capture_output=True, text=True, check=True, timeout=15)
+        v_direct = subprocess.run(
+            [sys.executable, '-m', 'ucon_trailcam_smtp.video_delivery', '--help'], cwd=ROOT,
+            env=env, capture_output=True, text=True, check=True, timeout=15)
+        for result in (v_legacy, v_module, v_direct):
+            self.assertEqual(result.stderr, '')
+            self.assertIn('--clip', result.stdout)
+            self.assertIn('--max-panels', result.stdout)
+            self.assertIn('--separator-px', result.stdout)
+            self.assertIn('--target-mime-bytes', result.stdout)
+        self.assertEqual(v_legacy.stdout.partition('\n\n')[2], v_module.stdout.partition('\n\n')[2])
+        self.assertEqual(v_legacy.stdout.partition('\n\n')[2], v_direct.stdout.partition('\n\n')[2])
+
 
 if __name__ == '__main__':
     unittest.main()

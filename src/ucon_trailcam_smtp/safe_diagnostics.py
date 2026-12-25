@@ -14,6 +14,7 @@ KINDS = (
     'tls_error', 'smtp_auth', 'smtp_response', 'smtp_disconnect', 'smtp_error',
     'database_error', 'permission_error', 'file_missing', 'os_error',
     'footer_render', 'footer_orientation', 'footer_validation',
+    'video_decode', 'video_validation', 'video_oversize',
     'invalid_value', 'interrupted', 'unexpected',
 )
 CLOUD_STAGES = ('login', 'device discovery', 'cloud event list')
@@ -30,6 +31,24 @@ class FooterOrientationError(FooterRenderError):
 
 class FooterValidationError(FooterRenderError):
     """The encoded copy or its MIME attachment failed verification."""
+
+
+class VideoDecodeError(ValueError):
+    """Source video clip could not be decoded safely."""
+
+
+class VideoValidationError(ValueError):
+    """Extracted video frame stack or MIME attachment failed verification."""
+
+
+class VideoOversizeError(ValueError):
+    """Serialized video-derived MIME message exceeded the allowed budget."""
+
+    def __init__(self, message='Video-derived message exceeds size limit', *,
+                 last_wire_bytes=None, limit_bytes=None):
+        super().__init__(message)
+        self.last_wire_bytes = last_wire_bytes
+        self.limit_bytes = limit_bytes
 
 
 class RecipientChanged(ValueError):
@@ -74,6 +93,8 @@ def error_kind(exc):
         (FileNotFoundError, 'file_missing'), (OSError, 'os_error'),
         (FooterOrientationError, 'footer_orientation'), (FooterValidationError, 'footer_validation'),
         (FooterRenderError, 'footer_render'),
+        (VideoOversizeError, 'video_oversize'), (VideoValidationError, 'video_validation'),
+        (VideoDecodeError, 'video_decode'),
         (ValueError, 'invalid_value'),
     ):
         if isinstance(exc, cls):

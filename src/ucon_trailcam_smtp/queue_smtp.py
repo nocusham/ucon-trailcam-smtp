@@ -4,30 +4,112 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 from contextlib import closing
 from copy import deepcopy
 from email.utils import getaddresses
+from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from PIL import Image
+from PIL.ExifTags import Base
 from ucon_trailcam_smtp.automatic_receipts import mark_accepted
 from ucon_trailcam_smtp.camera_telemetry import latest_camera_observation
 from ucon_trailcam_smtp.image_footer import FooterBatch
 from ucon_trailcam_smtp.mail_message import mail_heading
 from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE, camera_subject
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, SMTPSizeLimit, smtp_failure_fields
-from ucon_trailcam_smtp.safe_diagnostics import FooterRenderError, FooterValidationError, error_fields
+from ucon_trailcam_smtp.safe_diagnostics import (
+    FooterOrientationError, FooterRenderError, FooterValidationError,
+    VideoDecodeError, VideoOversizeError, VideoValidationError, error_fields,
+)
 from ucon_trailcam_smtp.service_download import delivery_hold
 from ucon_trailcam_smtp.smtp_retry import retry_due, rollback_unsent, release_unsent
 from ucon_trailcam_smtp.smtp_size import DEFAULT_MAX_MESSAGE_BYTES, effective_limit, message_bytes, remember_limit
 from ucon_trailcam_smtp.smtp_pacing import Pacer, DEFAULT_INTERVAL, validate_interval
 from ucon_trailcam_smtp.history_receipts import protected, camera_uncertain, snapshot
 from ucon_trailcam_smtp import route_state, queue_schema
+from ucon_trailcam_smtp.video_jpeg import (
+    CLASSIFICATIONS, DEFAULT_TARGET_MIME_BYTES, FALLBACK_REASONS, MAX_CLIP_BYTES,
+    VideoJpegConfig, prepare_video_message, verify_mp4_file,
+)
 
 
 class DeliveryError(Exception):
     pass
+
+
+_SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
+
+
+def is_video_derived_event(event):
+    return (isinstance(event, dict)
+            and event.get('source_kind') == 'video_derived'
+            and type(event.get('type')) is int and event.get('type') == 4
+            and isinstance(event.get('video_derived'), dict))
+
+
+def is_video_derived_row(row):
+    try:
+        return is_video_derived_event(json.loads(row[3]))
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+def _validate_video_metadata(vd):
+    if not isinstance(vd, dict):
+        raise DeliveryError('Missing video-derived metadata')
+    clip_sha = vd.get('clip_sha256')
+    clip_bytes = vd.get('clip_bytes')
+    classification = vd.get('classification')
+    fallback_reason = vd.get('fallback_reason')
+    panel_count = vd.get('panel_count')
+    decoded_frames = vd.get('decoded_frames')
+    selected = vd.get('selected_indices')
+    if (not isinstance(clip_sha, str) or not _SHA256_RE.fullmatch(clip_sha)
+            or type(clip_bytes) is not int or not 0 < clip_bytes <= MAX_CLIP_BYTES
+            or classification not in CLASSIFICATIONS
+            or (fallback_reason is not None and fallback_reason not in FALLBACK_REASONS)
+            or type(panel_count) is not int or not 1 <= panel_count <= 3
+            or type(decoded_frames) is not int or decoded_frames < 1
+            or not isinstance(selected, list) or len(selected) != panel_count
+            or any(type(idx) is not int or idx < 0 for idx in selected)):
+        raise DeliveryError('Invalid video-derived metadata')
+    clip_path = vd.get('clip_path')
+    if clip_path is not None:
+        if not isinstance(clip_path, str) or not clip_path:
+            raise DeliveryError('Invalid source video clip path')
+        try:
+            _, actual_bytes, actual_sha = verify_mp4_file(clip_path)
+        except VideoDecodeError:
+            raise DeliveryError('Missing or modified source video clip') from None
+        if actual_bytes != clip_bytes or actual_sha != clip_sha:
+            raise DeliveryError('Source video clip failed integrity check')
+
+
+def _video_config(vd):
+    kwargs = {}
+    for key in ('initial_quality', 'min_quality', 'quality_step', 'target_mime_bytes', 'separator_px'):
+        if key in vd and vd[key] is not None:
+            kwargs[key] = vd[key]
+    if 'target_mime_bytes' not in kwargs:
+        kwargs['target_mime_bytes'] = DEFAULT_TARGET_MIME_BYTES
+    return VideoJpegConfig(**kwargs)
+
+
+def _route_snapshot(footer, video_receipts, route, rows):
+    snap = footer.route(route, rows)
+    if any(row[1] in video_receipts for row in rows):
+        entries = [video_receipts[row[1]] for row in rows]
+        snap = {**snap, 'source_kind': 'video_derived', 'video_derived': entries}
+        if footer.timezone is None:
+            snap['attachments'] = [
+                {k: entry[k] for k in ('itemid', 'sha256', 'size', 'width', 'height')}
+                for entry in entries
+            ]
+    return snap
 
 
 def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None, *, route_name=None,
@@ -67,9 +149,76 @@ def ready_rows(db, begin, end, limit, state='downloaded', camera_uid=None, *, ro
 
 
 def prepare(row, load_image, build_message, sender, recipient, *, camera_name=None,
-            observation=None, timezone=DEFAULT_TIMEZONE, footer=None):
+            observation=None, timezone=DEFAULT_TIMEZONE, footer=None,
+            video_receipts=None, max_message_bytes=DEFAULT_MAX_MESSAGE_BYTES):
     uid, ident, stamp, raw, sd, path, digest, size, width, height = row
     event = json.loads(raw)
+    if is_video_derived_event(event):
+        if (event.get('itemid') != ident or type(event.get('et_utc')) is not int
+                or event['et_utc'] != stamp or type(sd) is not int or abs(sd - stamp) > 2 or not path):
+            raise DeliveryError('Missing or inconsistent video-derived receipt or event metadata')
+        vd = event['video_derived']
+        _validate_video_metadata(vd)
+        image = load_image(Path(path))
+        data, ext, w, h, filename = image
+        if (ext != 'jpg' or (hashlib.sha256(data).hexdigest(), len(data), w, h)
+                != (digest, size, width, height)):
+            raise DeliveryError('Video-derived base JPEG failed receipt verification')
+        with_footer = footer is not None and footer.timezone is not None
+        try:
+            with Image.open(BytesIO(data), formats=('JPEG',)) as source:
+                if source.getexif().get(Base.Orientation, 1) != 1:
+                    raise FooterOrientationError if with_footer else VideoValidationError(
+                        'Unexpected video-derived JPEG orientation')
+                converted = source if source.mode == 'RGB' else source.convert('RGB')
+                scene = converted.copy()
+                if converted is not source:
+                    converted.close()
+        except (FooterRenderError, VideoValidationError):
+            raise
+        except Exception:
+            raise FooterRenderError if with_footer else VideoValidationError(
+                'Unable to decode video-derived base JPEG') from None
+        try:
+            vd_cfg = _video_config(vd)
+            msg, rendered, quality, wire_bytes, line = prepare_video_message(
+                scene, vd,
+                sender=sender, recipient=recipient, filename=filename,
+                event=event, camera_name=camera_name, observation=observation,
+                timezone=timezone, footer_timezone=footer.timezone if with_footer else None,
+                config=vd_cfg, smtp_limit_bytes=max_message_bytes,
+                message_builder=build_message,
+            )
+        finally:
+            scene.close()
+        rendered_data, _, sent_w, sent_h, _ = rendered
+        rendered_sha = hashlib.sha256(rendered_data).hexdigest()
+        if with_footer and line is not None:
+            footer.receipts[ident] = {
+                'itemid': ident, 'text': line.text, 'width': sent_w, 'height': sent_h,
+                'signal': line.signal,
+                'signal_observed_utc': observation.observed_utc if line.signal is not None else None,
+                'size': len(rendered_data), 'sha256': rendered_sha,
+            }
+        if video_receipts is not None:
+            video_receipts[ident] = {
+                'itemid': ident,
+                'source_kind': 'video_derived',
+                'clip_sha256': vd['clip_sha256'],
+                'classification': vd['classification'],
+                'fallback_reason': vd.get('fallback_reason'),
+                'selected_indices': list(vd['selected_indices']),
+                'panel_count': vd['panel_count'],
+                'decoded_frames': vd['decoded_frames'],
+                'quality': quality,
+                'width': sent_w,
+                'height': sent_h,
+                'size': len(rendered_data),
+                'sha256': rendered_sha,
+                'mime_bytes': wire_bytes,
+            }
+        return msg
+
     if (not isinstance(event, dict) or event.get('itemid') != ident
             or type(event.get('et_utc')) is not int or event['et_utc'] != stamp
             or type(event.get('type')) is not int or event['type'] != 1
@@ -140,7 +289,10 @@ def message_batches(prepared, mode, *, camera_name=None, limit=DEFAULT_MAX_MESSA
     group, message = [], None
     for item in prepared:
         row, individual = item
-        if mode == 'single':
+        if mode == 'single' or is_video_derived_row(row):
+            if group:
+                batches.append(([r for r, _ in group], message))
+                group, message = [], None
             size = message_bytes(individual)
             if size > limit:
                 oversize.append((row, size))
@@ -178,7 +330,8 @@ def hold_oversize(db, oversize, limit, *, name, apply, emit):
                     raise DeliveryError('Identity changed before size hold')
                 route_state.change_state(db, row[0], row[1], name, 'open', 'smtp_oversize')
     for row, size in oversize:
-        emit(f'SMTP size hold: capture_utc={row[2]}; message_bytes={size}; limit_bytes={limit}. Original retained.')
+        retained = 'Clip retained.' if is_video_derived_row(row) else 'Original retained.'
+        emit(f'SMTP size hold: capture_utc={row[2]}; message_bytes={size}; limit_bytes={limit}. {retained}')
 
 
 def begin_delivery(db, rows, message_id, route, *, pacer=None):
@@ -242,13 +395,21 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
     camera_name = route.get('name') if route is not None else None
     if rows:
         observation = latest_camera_observation(db, rows[0][0], observation)
+    limit = effective_limit(db, rows[0][0], route, max_message_bytes) if rows else max_message_bytes
     footer = FooterBatch(footer_timezone)
+    video_receipts = {}
     prepared = []
+    oversize_pre = []
     failed = False
     for row in rows:
         try:
             msg = prepare(row, load_image, build_message, sender, recipient, camera_name=camera_name,
-                          observation=observation, timezone=timezone, footer=footer)
+                          observation=observation, timezone=timezone, footer=footer,
+                          video_receipts=video_receipts, max_message_bytes=limit)
+        except VideoOversizeError as exc:
+            reported = exc.last_wire_bytes if type(exc.last_wire_bytes) is int else limit + 1
+            oversize_pre.append((row, reported))
+            continue
         except FooterRenderError as exc:
             failed = True
             emit(f'Footer preparation failed; {error_fields(exc)}')
@@ -260,11 +421,16 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
         prepared.append((row, msg))
     for row, _ in prepared:
         stamp = dt.datetime.fromtimestamp(row[2], dt.timezone.utc).isoformat()
-        emit(f'Original verified: {stamp} | {row[8]}x{row[9]} | {row[7]} bytes')
-    limit = effective_limit(db, rows[0][0], route, max_message_bytes) if rows else max_message_bytes
+        vr = video_receipts.get(row[1])
+        if vr is not None:
+            emit(f"Video-derived verified: {stamp} | {vr['width']}x{vr['height']} | {vr['size']} bytes "
+                 f"| panels={vr['panel_count']} | quality={vr['quality']} "
+                 f"| classification={vr['classification'].replace(' ', '_')}")
+        else:
+            emit(f'Original verified: {stamp} | {row[8]}x{row[9]} | {row[7]} bytes')
     batches, oversize = message_batches(prepared, mode, camera_name=camera_name, limit=limit,
                                         timezone=timezone)
-    hold_oversize(db, oversize, limit, name=name, apply=send is not None, emit=emit)
+    hold_oversize(db, oversize_pre + oversize, limit, name=name, apply=send is not None, emit=emit)
     completed = messages = 0
     emit(f'SMTP plan: mode={mode}, messages={len(batches)}, images={len(prepared)}')
     while batches:
@@ -275,7 +441,8 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
         if send is None:
             continue
         message_id, uid = str(msg['Message-ID']), group[0][0]
-        if not begin_delivery(db, group, message_id, footer.route(route, group), pacer=pacer):
+        if not begin_delivery(db, group, message_id, _route_snapshot(footer, video_receipts, route, group),
+                              pacer=pacer):
             emit('SMTP interval not elapsed; remaining originals deferred.')
             break
         try:
@@ -290,9 +457,41 @@ def process(db, rows, *, load_image, build_message, sender, recipient, send=None
             limit = exc.limit
             remember_limit(db, uid, route, limit)
             pending_ids = {row[1] for batch, _ in batches for row in batch} | {row[1] for row in group}
-            batches, oversize = message_batches((item for item in prepared if item[0][1] in pending_ids),
-                                                mode, camera_name=camera_name, limit=limit, timezone=timezone)
-            hold_oversize(db, oversize, limit, name=name, apply=True, emit=emit)
+            new_prepared = []
+            new_oversize = []
+            for item_row, item_msg in prepared:
+                if item_row[1] not in pending_ids:
+                    continue
+                if item_row[1] in video_receipts and message_bytes(item_msg) > limit:
+                    try:
+                        resized = prepare(
+                            item_row, load_image, build_message, sender, recipient,
+                            camera_name=camera_name, observation=observation, timezone=timezone,
+                            footer=footer, video_receipts=video_receipts, max_message_bytes=limit,
+                        )
+                    except VideoOversizeError as over:
+                        video_receipts.pop(item_row[1], None)
+                        reported = over.last_wire_bytes if type(over.last_wire_bytes) is int else limit + 1
+                        new_oversize.append((item_row, reported))
+                        continue
+                    except FooterRenderError as ferr:
+                        video_receipts.pop(item_row[1], None)
+                        failed = True
+                        emit(f'Footer preparation failed; {error_fields(ferr)}')
+                        with db:
+                            db.execute("UPDATE event_routes SET prepare_due_utc=? WHERE camera_uid=? AND itemid=? "
+                                       "AND route_name=? AND state='open'", (int(time.time()) + 300, *item_row[:2], name))
+                        continue
+                    vr = video_receipts[item_row[1]]
+                    emit(f"Video-derived resized: quality={vr['quality']} | mime_bytes={vr['mime_bytes']} "
+                         f"| limit_bytes={limit}")
+                    new_prepared.append((item_row, resized))
+                else:
+                    new_prepared.append((item_row, item_msg))
+            prepared = new_prepared
+            batches, batch_oversize = message_batches(prepared, mode, camera_name=camera_name,
+                                                      limit=limit, timezone=timezone)
+            hold_oversize(db, new_oversize + batch_oversize, limit, name=name, apply=True, emit=emit)
         except SafeSMTPFailure as exc:
             delay = rollback_unsent(db, group, message_id, name, int(time.time()))
             emit(f'SMTP setup failed before submission; {smtp_failure_fields(exc)}; route=open; retry in {delay}s.')

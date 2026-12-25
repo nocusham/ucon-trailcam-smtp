@@ -77,8 +77,10 @@ def tag_text(value):
     return one_line(value)
 
 
-def photo_details(image, event, camera_name, observation, sd_original, timezone, footer_text=None):
+def photo_details(image, event, camera_name, observation, sd_original, timezone, footer_text=None, *,
+                  video_derived=None):
     data, _, width, height, filename = image
+    is_video = isinstance(video_derived, dict)
     size = f'{len(data):,}'.replace(',', '.') + ' Bytes'
     if len(data) >= 1024:
         kib = f'{(len(data) + 512) // 1024:,}'.replace(',', '.')
@@ -93,10 +95,30 @@ def photo_details(image, event, camera_name, observation, sd_original, timezone,
         lines.append(f'Aufnahme (UBIA): {readable_time(event.get("et_utc"), timezone)}')
         kind = event.get('type')
         if type(kind) is int:
-            lines.append('Ereignis: Foto' if kind == 1 else f'Ereignis: Typ {kind}')
+            if is_video:
+                lines.append('Ereignis: Videoaufnahme (video-derived JPEG)')
+            else:
+                lines.append('Ereignis: Foto' if kind == 1 else f'Ereignis: Typ {kind}')
     lines.extend((f'Bild: {width} × {height} Pixel', f'Dateigröße: {size}',
                   f'Dateiname: {one_line(filename)}'))
-    if footer_text is not None:
+    if is_video:
+        if footer_text is not None:
+            lines.extend(('Bildquelle: Video-Ableitung mit Fußzeile (video-derived, kein SD-Originalfoto)',
+                          f'Fußzeile: {footer_text}'))
+        else:
+            lines.append('Bildquelle: Video-Ableitung (video-derived, kein SD-Originalfoto)')
+        classification = one_line(str(video_derived.get('classification', 'unbekannt'))) or 'unbekannt'
+        panels = video_derived.get('panel_count')
+        frames = video_derived.get('selected_indices')
+        frames_text = (', '.join(str(x) for x in frames)
+                       if isinstance(frames, (list, tuple)) else str(frames if frames is not None else '-'))
+        decoded = video_derived.get('decoded_frames', '-')
+        quality = video_derived.get('quality', '-')
+        lines.append(f'Video-Auswahl: {classification} · Panels: {panels} · Frames: {frames_text} von {decoded} · JPEG-Qualität: {quality}')
+        fallback = video_derived.get('fallback_reason')
+        if isinstance(fallback, str) and fallback:
+            lines.append(f'Fallback-Grund: {one_line(fallback)}')
+    elif footer_text is not None:
         lines.extend(('Bildquelle: Kopie des SD-Originals mit Fußzeile', f'Fußzeile: {footer_text}'))
     elif sd_original:
         lines.append('Bildquelle: SD-Original')
@@ -110,8 +132,9 @@ def photo_details(image, event, camera_name, observation, sd_original, timezone,
             observed = readable_time(observation.observed_utc, timezone)
             reception = f'UBIA-Signalwert {signal} · Stand {observed}'
         ident = one_line(event.get('itemid')) or 'unbekannt'
+        id_label = 'Clip-ID' if is_video else 'UBIA-Bild-ID'
         lines.extend(('', f'Akku bei Aufnahme: {charge}', f'Empfang: {reception}',
-                      '', f'UBIA-Bild-ID: {ident}'))
+                      '', f'{id_label}: {ident}'))
     lines.append(f'MD5 des Anhangs: {hashlib.md5(data, usedforsecurity=False).hexdigest()}')
     if event is not None:
         for key, label in (('ai_result', 'KI-Ergebnis'), ('user_tag', 'Markierungen')):
@@ -122,7 +145,8 @@ def photo_details(image, event, camera_name, observation, sd_original, timezone,
 
 
 def build_message(sender, recipient, image, event=None, *, camera_name=None,
-                  observation=None, sd_original=False, timezone=DEFAULT_TIMEZONE, footer_text=None):
+                  observation=None, sd_original=False, timezone=DEFAULT_TIMEZONE, footer_text=None,
+                  video_derived=None):
     data, ext, _, _, filename = image
     msg = EmailMessage()
     msg['From'] = sender
@@ -130,7 +154,10 @@ def build_message(sender, recipient, image, event=None, *, camera_name=None,
     msg['Subject'] = 'Ucon Wildkamera - SMTP-Test'
     msg['Date'] = formatdate(usegmt=True)
     msg['Message-ID'] = make_msgid()
-    details = photo_details(image, event, camera_name, observation, sd_original, timezone, footer_text)
+    if isinstance(video_derived, dict):
+        msg['X-Ucon-Source-Kind'] = 'video-derived'
+    details = photo_details(image, event, camera_name, observation, sd_original, timezone,
+                            footer_text, video_derived=video_derived)
     msg.set_content(f'{mail_heading()}\n\n{details}', cte='quoted-printable')
     msg.add_attachment(data, maintype='image', subtype=MIME_SUBTYPE[ext],
                        filename=filename)

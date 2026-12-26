@@ -102,16 +102,16 @@ async def discover_devices(client, account, password, *, provider=DEFAULT_PROVID
     return session.headers, devices
 
 
-async def list_devices(client, headers, *, provider=DEFAULT_PROVIDER, origin=None):
+async def list_devices(client, headers, *, provider=None, origin=None):
     if isinstance(headers, ProviderSession):
-        if provider != DEFAULT_PROVIDER and headers.provider != provider:
+        if provider is not None and headers.provider != provider:
             raise ApiError('device discovery: provider mismatch', stage='device discovery',
                            diagnostic_kind='disallowed_host')
         spec = get_provider(headers.provider)
         target_origin = headers.api_origin if origin is None else origin
         auth_headers = headers.headers
     else:
-        spec = get_provider(provider)
+        spec = get_provider(DEFAULT_PROVIDER if provider is None else provider)
         target_origin = spec.login_origin if origin is None else origin
         auth_headers = headers
     if target_origin not in spec.allowed_origins:

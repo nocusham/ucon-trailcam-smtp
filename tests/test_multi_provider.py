@@ -287,19 +287,14 @@ class MultiProviderSchemaAndBackupTests(unittest.TestCase):
                              {'schema_contract': 3, 'tables': 23})
             self.assertEqual(state_backup.rehearse(backup_dir, root / 'rehearse'), {'downloaded': 2})
 
-            # Injecting a non-canonical binding in an unconstrained copy fails check_routes.
+            # Injecting a non-canonical binding that passes SQLite GLOB fails check_routes.
             with closing(sqlite3.connect(':memory:')) as bad_db:
-                bad_db.execute('CREATE TABLE events (camera_uid TEXT, itemid TEXT, et_utc INT, state TEXT, metadata_json TEXT, plan_json TEXT)')
-                bad_db.execute('CREATE TABLE event_routes (camera_uid TEXT, itemid TEXT, route_name TEXT, recipient_key TEXT, state TEXT, prepare_due_utc INT)')
-                bad_db.execute('CREATE TABLE downloads (camera_uid TEXT, itemid TEXT, sd_time INT, path TEXT, sha256 TEXT, size INT, width INT, height INT)')
-                bad_db.execute('CREATE TABLE deliveries (camera_uid TEXT, route_name TEXT, itemid TEXT, message_id TEXT, started_utc INT, accepted_utc INT)')
-                bad_db.execute('CREATE TABLE delivery_routes (camera_uid TEXT, route_name TEXT, itemid TEXT, route_json TEXT)')
-                bad_db.execute('CREATE TABLE delivery_marks (camera_uid TEXT, itemid TEXT, recipient_key TEXT, et_utc INT, accepted_utc INT)')
-                bad_db.execute('CREATE TABLE smtp_route_bindings (camera_uid TEXT, route_name TEXT, recipient_key TEXT)')
-                bad_db.execute('CREATE TABLE historical_deliveries (camera_uid TEXT, route_name TEXT, itemid TEXT, message_id TEXT, et_utc INT, started_utc INT, accepted_utc INT, path TEXT, sha256 TEXT, size INT, route_json TEXT)')
-                bad_db.execute('CREATE TABLE delivery_resolutions (kind TEXT, camera_uid TEXT, route_name TEXT, message_id TEXT, decision TEXT, started_utc INT, resolved_utc INT, items_json TEXT, evidence TEXT)')
-                bad_db.execute("INSERT INTO smtp_route_bindings VALUES ('raw-uid', 'archive', 'r@example.invalid')")
-                with self.assertRaises(state_backup.BackupError):
+                queue_schema.initialize(bad_db)
+                bad_db.execute(
+                    'INSERT INTO smtp_route_bindings VALUES (?, ?, ?)',
+                    ('ucon: bad\n', 'archive', 'r@example.invalid'),
+                )
+                with self.assertRaisesRegex(state_backup.BackupError, 'Invalid SMTP binding'):
                     state_backup.check_routes(bad_db)
 
     def test_camera_key_helpers(self):
@@ -503,6 +498,28 @@ class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(cloud_api.ApiError) as caught2:
                 await cloud_api.list_devices(client, session, provider='ubox')
         self.assertEqual(caught2.exception.diagnostic_kind, 'disallowed_host')
+
+    async def test_list_devices_rejects_provider_mismatch_without_network(self):
+        requests = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(str(request.url))
+            raise AssertionError('unexpected HTTP request on provider mismatch')
+
+        ubox_session = cloud_api.ProviderSession(
+            'ubox', {'X-Ubia-Auth-UserToken': 'secret-ubox'}, UBOX_ASSIGNED_ORIGIN,
+        )
+        ucon_session = cloud_api.ProviderSession(
+            'ucon', {'X-Ubia-Auth-UserToken': 'secret-ucon'}, UCON_ORIGIN,
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            for session, wrong_provider in ((ubox_session, 'ucon'), (ucon_session, 'ubox')):
+                with self.subTest(session_provider=session.provider, requested=wrong_provider):
+                    with self.assertRaises(cloud_api.ApiError) as caught:
+                        await cloud_api.list_devices(client, session, provider=wrong_provider)
+                    self.assertEqual(caught.exception.diagnostic_kind, 'disallowed_host')
+                    self.assertIn('provider mismatch', str(caught.exception))
+        self.assertEqual(requests, [])
 
     def test_numeric_online_state_validation_in_telemetry(self):
         with closing(sqlite3.connect(':memory:')) as db:

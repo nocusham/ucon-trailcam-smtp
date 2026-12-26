@@ -65,7 +65,7 @@ class InstallationBackupTests(unittest.TestCase):
         manifest = verify_backup(self.destination)
         self.assertEqual(manifest['original_media'],str(self.root/'media'))
         self.assertEqual((self.destination/'state/media/image.jpg').read_bytes(),b'original')
-        self.assertEqual(check_backup_schema(self.destination)['schema_contract'],3)
+        self.assertEqual(check_backup_schema(self.destination)['schema_contract'],4)
         self.assertEqual(self.queue.read_bytes(),before)
         self.assertNotIn('install-info.json',manifest['files'])
         self.assertEqual((self.destination/'config/.env').stat().st_mode & 0o777,0o600)
@@ -157,7 +157,7 @@ class InstallationBackupTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT accepted_utc FROM deliveries').fetchone(),(123,))
         with self.assertRaisesRegex(BackupError,'excludes media'):
             check_backup_schema(self.destination)
-        self.assertEqual(check_backup_schema(self.destination,allow_without_media=True)['schema_contract'],3)
+        self.assertEqual(check_backup_schema(self.destination,allow_without_media=True)['schema_contract'],4)
 
     def test_partial_backup_refuses_recovery_rehearsal(self):
         self.create_partial()

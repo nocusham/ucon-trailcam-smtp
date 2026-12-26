@@ -165,14 +165,14 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.resolve('accepted')
         before = self.root/'before-cleanup'
         self.assertEqual(create_backup(self.config,self.state,before),{'sent_manual':1})
-        self.assertEqual(check_backup_schema(before),{'schema_contract':3,'tables':23})
+        self.assertEqual(check_backup_schema(before),{'schema_contract':4,'tables':24})
         self.clean(self.now+DAY)
         self.assertFalse(path.exists())
         backup = self.root/'backup'
         self.assertEqual(create_backup(self.config,self.state,backup),{'sent_manual':1})
         manifest = verify_backup(backup)
         self.assertNotIn('state/media/external.jpg',manifest['files'])
-        self.assertEqual(check_backup_schema(backup),{'schema_contract':3,'tables':23})
+        self.assertEqual(check_backup_schema(backup),{'schema_contract':4,'tables':24})
         with closing(sqlite3.connect(backup/'state/events.sqlite3')) as snapshot:
             self.assertEqual(snapshot.execute('SELECT accepted_utc FROM historical_deliveries').fetchone(),
                              (self.now,))
@@ -185,7 +185,7 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.resolve('not-submitted')
         backup = self.root/'backup'
         self.assertEqual(create_backup(self.config,self.state,backup),{'downloaded':1})
-        self.assertEqual(check_backup_schema(backup),{'schema_contract':3,'tables':23})
+        self.assertEqual(check_backup_schema(backup),{'schema_contract':4,'tables':24})
         self.assertEqual((backup/'state/media'/path.relative_to(self.media)).read_bytes(),b'original')
         with closing(sqlite3.connect(backup/'state/events.sqlite3')) as snapshot:
             self.assertEqual(snapshot.execute('SELECT count(*) FROM historical_deliveries').fetchone(),(0,))

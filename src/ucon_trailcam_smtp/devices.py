@@ -58,9 +58,9 @@ TOML_REVIEW_REMINDER = (
     'Review aliases, camera_timezone and [[cameras.smtp_routes]] placeholders '
     'before setting enabled = true.'
 )
-UBOX_TOML_PENDING_REMINDER = (
-    'Note: Keep enabled = false for UBox cameras until automatic clip download '
-    'lands in #65 Phase 3 (Phase-2 telemetry and manual video-jpeg delivery are available).'
+UBOX_TOML_REMINDER = (
+    'Automatic UBox video-to-JPEG is supported. Before setting enabled = true, check the alias, '
+    'camera_timezone, [cameras.video_jpeg] and [[cameras.smtp_routes]].'
 )
 
 
@@ -231,7 +231,7 @@ def format_table(records, *, timezone=DEFAULT_TIMEZONE, provider=DEFAULT_PROVIDE
                                    for col in range(len(row))))
     lines.extend(('', single_client_reminder(provider), PRIVACY_REMINDER))
     if records:
-        lines.append('Tip: Pass --toml to print schema-3 [[cameras]] templates with enabled = false.')
+        lines.append('Tip: Pass --toml to print schema-4 [[cameras]] templates with enabled = false.')
     return '\n'.join(lines) + '\n'
 
 
@@ -240,7 +240,7 @@ def _toml_string(value):
 
 
 def format_toml(records, *, provider=DEFAULT_PROVIDER):
-    """Render schema-3 [[cameras]] configuration templates with enabled = false."""
+    """Render schema-4 [[cameras]] configuration templates with enabled = false."""
     spec = get_provider(provider)
     if not records:
         return ''
@@ -252,10 +252,7 @@ def format_toml(records, *, provider=DEFAULT_PROVIDER):
             f'# {spec.display_name} device name: {record.display_name}',
         ]
         if spec.name == 'ubox':
-            header_lines.append(
-                '# Keep enabled = false until automatic clip download lands in #65 Phase 3 '
-                '(Phase-2 telemetry and manual video-jpeg delivery are available).'
-            )
+            header_lines.append('# ' + UBOX_TOML_REMINDER)
         blocks.append('\n'.join((
             *header_lines,
             f'name = {_toml_string(alias)}',
@@ -312,7 +309,7 @@ def toml_notices(count, *, provider=DEFAULT_PROVIDER):
     if count > 0:
         lines.append(TOML_REVIEW_REMINDER)
         if spec.name == 'ubox':
-            lines.append(UBOX_TOML_PENDING_REMINDER)
+            lines.append(UBOX_TOML_REMINDER)
     return '\n'.join(lines) + '\n'
 
 
@@ -437,7 +434,7 @@ def build_parser():
     )
     parser.add_argument(
         '--toml', action='store_true',
-        help='Print schema-3 [[cameras]] configuration templates to stdout (enabled = false)',
+        help='Print schema-4 [[cameras]] configuration templates to stdout (enabled = false)',
     )
     parser.add_argument(
         '--tz', default=DEFAULT_TIMEZONE,

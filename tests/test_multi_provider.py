@@ -1,4 +1,4 @@
-"""Offline multi-provider foundation tests (Schema 3, Ucon + UBox isolation, no network)."""
+"""Offline multi-provider foundation tests (Schema 4, Ucon + UBox isolation, no network)."""
 from __future__ import annotations
 
 import asyncio
@@ -172,6 +172,8 @@ def _minimal_row(table: str, camera_uid: str) -> tuple:
         return (camera_uid, 'ev1', 100, 12)
     if table == 'original_repairs':
         return ('/media/a.jpg', camera_uid, 'ev1', 'a' * 64, 12, 'missing', 100)
+    if table == 'ubox_intake':
+        return (camera_uid, 100, 100, None, None, None, 0, 0, None, None, 0, None)
     if table == 'cloud_cursors':
         return (camera_uid, 100, 100)
     if table == 'historical_deliveries':
@@ -188,16 +190,16 @@ def _minimal_row(table: str, camera_uid: str) -> tuple:
 
 
 class MultiProviderSchemaAndBackupTests(unittest.TestCase):
-    def test_schema_3_ddl_parity_and_reject_schema_1_and_2(self):
-        self.assertEqual(queue_schema.SCHEMA_VERSION, 3)
-        self.assertEqual(schema_compatibility.SCHEMA_VERSION, 3)
+    def test_schema_4_ddl_parity_and_reject_older_schemas(self):
+        self.assertEqual(queue_schema.SCHEMA_VERSION, 4)
+        self.assertEqual(schema_compatibility.SCHEMA_VERSION, 4)
         self.assertEqual(queue_schema.DDL, schema_compatibility.DDL)
-        self.assertEqual(len(queue_schema.DDL), 23)
-        self.assertEqual(len(CAMERA_TABLES), 19)
+        self.assertEqual(len(queue_schema.DDL), 24)
+        self.assertEqual(len(CAMERA_TABLES), 20)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for label, version in (('schema1', 0), ('schema2', 2)):
+            for label, version in (('schema1', 0), ('schema2', 2), ('schema3', 3)):
                 db_path = root / f'{label}.sqlite3'
                 with closing(sqlite3.connect(db_path)) as db:
                     for ddl in queue_schema.DDL.values():
@@ -243,7 +245,7 @@ class MultiProviderSchemaAndBackupTests(unittest.TestCase):
             db.execute("INSERT INTO cloud_runtime VALUES ('ucon', 0, 0)")
             db.execute("INSERT INTO cloud_runtime VALUES ('ubox', 0, 0)")
 
-    def test_backup_check_routes_and_mixed_schema_3_roundtrip(self):
+    def test_backup_check_routes_and_mixed_schema_4_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg_dir = root / 'config'
@@ -284,7 +286,7 @@ class MultiProviderSchemaAndBackupTests(unittest.TestCase):
             self.assertEqual(state_backup.create_backup(cfg_dir, state_dir, backup_dir), {'downloaded': 2})
             state_backup.verify_backup(backup_dir)
             self.assertEqual(schema_compatibility.check_backup_schema(backup_dir),
-                             {'schema_contract': 3, 'tables': 23})
+                             {'schema_contract': 4, 'tables': 24})
             self.assertEqual(state_backup.rehearse(backup_dir, root / 'rehearse'), {'downloaded': 2})
 
             # Injecting a non-canonical binding that passes SQLite GLOB fails check_routes.
@@ -424,8 +426,8 @@ class MultiProviderConfigAndTemplateTests(unittest.TestCase):
         ubox_toml = devices.format_toml([record], provider='ubox')
         self.assertIn('provider = "ucon"', ucon_toml)
         self.assertIn('provider = "ubox"', ubox_toml)
-        self.assertIn('#65 Phase 3', ubox_toml)
-        self.assertIn('schema-3', devices.format_table([record], provider='ubox'))
+        self.assertIn('Automatic UBox video-to-JPEG', ubox_toml)
+        self.assertIn('schema-4', devices.format_table([record], provider='ubox'))
 
 
 class MultiProviderSessionAndTelemetryTests(unittest.IsolatedAsyncioTestCase):
@@ -678,7 +680,7 @@ class MultiProviderIsolationAndWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(rc, 1)
         dl_mock.assert_not_awaited()
-        self.assertIn('Camera ubox_shared: UBox SD clip download is pending Phase 3; no relay.', out)
+        self.assertIn('Camera ubox_shared: no due UBox activity; no relay.', out)
         self.assertNotIn(SHARED_UID, out)
         self.assertEqual(sent_mail.call_count, 1)
         self.assertEqual(sent_mail.call_args.args[0]['X-Ucon-Source-Kind'], 'video-derived')

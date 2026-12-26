@@ -6,7 +6,7 @@ import sqlite3
 from deploy.state_backup import BackupError, read_db, verify_backup
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DDL = {
     'alert_deliveries': """CREATE TABLE IF NOT EXISTS alert_deliveries (
             category TEXT NOT NULL, scope TEXT NOT NULL, first_failure INTEGER NOT NULL,
@@ -108,6 +108,13 @@ DDL = {
             camera_uid TEXT NOT NULL CHECK(camera_uid GLOB 'ucon:?*' OR camera_uid GLOB 'ubox:?*'), route_name TEXT NOT NULL, route_key TEXT NOT NULL,
             size_limit INTEGER NOT NULL, observed_utc INTEGER NOT NULL,
             PRIMARY KEY(camera_uid,route_name))""",
+    'ubox_intake': """CREATE TABLE IF NOT EXISTS ubox_intake (
+            camera_uid TEXT PRIMARY KEY CHECK(camera_uid GLOB 'ubox:?*'),
+            start_utc INTEGER NOT NULL, last_scan_utc INTEGER NOT NULL,
+            baseline_active_utc INTEGER, pending_active_utc INTEGER,
+            last_session_utc INTEGER, more_clips INTEGER NOT NULL DEFAULT 0 CHECK(more_clips IN (0,1)),
+            failures INTEGER NOT NULL DEFAULT 0, first_failure INTEGER,
+            last_failure INTEGER, next_due INTEGER NOT NULL DEFAULT 0, reason TEXT)""",
 }
 REQUIRED = frozenset(DDL)
 

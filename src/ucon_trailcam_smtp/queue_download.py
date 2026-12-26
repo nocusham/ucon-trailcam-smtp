@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES
 from ucon_trailcam_smtp.download_attempts import register_attempt
-from ucon_trailcam_smtp.route_state import needed, refresh
+from ucon_trailcam_smtp.route_state import create_event, needed, refresh
 from ucon_trailcam_smtp.queue_schema import validate
 
 
@@ -56,11 +56,16 @@ def sync_directories(directory, through):
             break
 
 
-def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None):
+def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None, new_event=None):
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
         validate(db)
         db.execute('PRAGMA synchronous=FULL')
         db.execute('BEGIN IMMEDIATE')
+        # An automatic clip has no pre-existing cloud event. Publish its plan
+        # and receipt together so a failed write cannot suppress a later retry.
+        if new_event is not None:
+            raw, targets = new_event
+            create_event(db, uid, ident, stamp, raw, targets)
         if not needed(db, uid, ident):
             raise ValueError('Queue entry changed or no route needs this download')
         if db.execute('SELECT et_utc FROM events WHERE camera_uid=? AND itemid=?',
@@ -78,7 +83,7 @@ def record_download(path, uid, ident, stamp, sd, dest, details, *, attempt=None)
                 raise ValueError('Missing registered download attempt')
 
 
-def store_download(path, uid, ident, stamp, sd, output, write, validate, *, expected):
+def store_download(path, uid, ident, stamp, sd, output, write, validate, *, expected, new_event=None):
     """Commit the receipt only after synchronizing and rechecking the verified bytes."""
     root = Path(output).resolve()
     anchor = root.parent
@@ -102,5 +107,5 @@ def store_download(path, uid, ident, stamp, sd, output, write, validate, *, expe
     if details != expected:
         raise ValueError('Stored bytes differ from the verified original')
     sync_directories(attempt, anchor)
-    record_download(path, uid, ident, stamp, sd, dest, details, attempt=attempt)
+    record_download(path, uid, ident, stamp, sd, dest, details, attempt=attempt, new_event=new_event)
     return details

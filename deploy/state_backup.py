@@ -178,6 +178,12 @@ def check_routes(db):
     if db.execute("""SELECT 1 FROM media_cleanup c LEFT JOIN downloads d USING(camera_uid,itemid)
                      WHERE d.size IS NOT c.size""").fetchone():
         raise BackupError('Cleanup receipt disagrees with original')
+    for uid, start, scan, more, failures, due in db.execute(
+            'SELECT camera_uid,start_utc,last_scan_utc,more_clips,failures,next_due FROM ubox_intake'):
+        if (not _canonical_camera_key(uid) or not uid.startswith('ubox:')
+                or any(type(value) is not int for value in (start, scan, more, failures, due))
+                or start <= 0 or scan < start or more not in (0, 1) or failures < 0 or due < 0):
+            raise BackupError('Invalid UBox intake state')
     bindings = {}
     for uid, name, key in db.execute('SELECT * FROM smtp_route_bindings'):
         if (not _canonical_camera_key(uid) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name)

@@ -1,4 +1,4 @@
-"""Standalone rendering/calibration and Schema-v3 queue delivery for video-derived JPEGs."""
+"""Standalone rendering/calibration and Schema-v4 queue delivery for video-derived JPEGs."""
 from __future__ import annotations
 
 import argparse
@@ -313,7 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--json', action='store_true', help='Standalone mode: print sanitized JSON diagnostics')
 
     parser.add_argument('--config', type=Path, help='Queue mode: path to config.toml')
-    parser.add_argument('--queue-db', type=Path, help='Queue mode: path to Schema-v3 SQLite queue')
+    parser.add_argument('--queue-db', type=Path, help='Queue mode: path to Schema-v4 SQLite queue')
     parser.add_argument('--output-dir', type=Path, help='Queue mode: private media root for base JPEGs')
     parser.add_argument('--camera', help='Configured camera alias (required in queue mode and with --footer)')
     parser.add_argument('--route', help='Queue mode: restrict to one enabled SMTP route')

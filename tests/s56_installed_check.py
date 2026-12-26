@@ -224,6 +224,8 @@ class InstalledSmokeTest(unittest.TestCase):
         digest = hashlib.sha256(ORIGINAL.read_bytes()).hexdigest()
 
         self.worker(BASE)
+        self.assertEqual(read_queue('PRAGMA user_version'), [(4,)])
+        self.assertEqual(read_queue('SELECT camera_uid FROM ubox_intake'), [])
         self.assertEqual(read_queue('SELECT et_utc FROM events'), [])
         self.history(CAPTURED + 5, 'sd')
         self.assertEqual(read_queue('SELECT et_utc FROM events'), [])

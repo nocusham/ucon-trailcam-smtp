@@ -247,7 +247,7 @@ def load_profiles(path, *, offline=False):
             raise DeliveryError('Invalid camera name or enabled flag')
         download_limit, reader, camera_zone = camera_download(
             entry.get('download', {}), default_download,
-            active=enabled and provider == 'ucon' and not offline)
+            active=enabled and not offline)
         if name in names or key in camera_keys:
             raise DeliveryError('Duplicate camera name or UID')
         names.add(name)

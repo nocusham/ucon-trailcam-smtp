@@ -257,14 +257,18 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_history_only_fresh_responses_even_if_event_list_fails(self):
         async def refresh(headers):
-            return [{'device_uid':'a','dynamic_info':{'battery':90}}]
+            return [{'device_uid': 'a', 'dynamic_info': {'battery': 90}}]
+
         self.worker.refresh_devices = refresh
         await self.worker.cycle(1000)
         await self.worker.cycle(1060)
-        self.api_error = ApiError('failed',stage='cloud event list',http_status=503)
-        self.assertEqual(await self.worker.cycle(1900),'error')
-        self.assertEqual(await self.worker.cycle(1960),'deferred')
+        self.api_error = ApiError('failed', stage='cloud event list', http_status=503)
+        self.assertEqual(await self.worker.cycle(1900), 'error')
+        self.assertEqual(await self.worker.cycle(1960), 'deferred')
         self.api_error = None
-        self.assertEqual(await self.worker.cycle(2020),'ok')
-        self.assertEqual(self.db.execute('SELECT observed_utc,battery FROM camera_telemetry_history '
-                                        'ORDER BY observed_utc').fetchall(),[(1000,None),(1900,90),(2020,90)])
+        self.assertEqual(await self.worker.cycle(2020), 'ok')
+        history = 'SELECT observed_utc,battery FROM camera_telemetry_history ORDER BY observed_utc'
+        self.assertEqual(self.db.execute(history).fetchall(), [(1000, None), (1900, 90)])
+        # Ucon next refreshes 900 seconds after the successful retry.
+        self.assertEqual(await self.worker.cycle(2920), 'ok')
+        self.assertEqual(self.db.execute(history).fetchall(), [(1000, None), (1900, 90), (2920, 90)])

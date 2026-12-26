@@ -1,11 +1,11 @@
 # Revierwelt video-to-JPEG fallback
 
-**Status.** Core implementation, offline verification, per-camera `[cameras.video_jpeg]` configuration, and live operator acceptance with genuine XEGA XG-23 (`2447.0.19.24`) and WOLFANG WT08 (`2420.0.19.24`) MP4 clips (private TLS inbox and dedicated Revierwelt port 5025 test device) completed on 2026-12-25 for [issue #33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33). The [automatic UBox worker](SERVICE.md#automatic-ubox-clips) has passed offline verification on schema 4. Live mixed-provider acceptance is pending under [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65). [Release roadmap](RELEASE_ROADMAP.md#revierwelt-video-to-jpeg-fallback) · [Issue #32 findings](UBOX_RESEARCH.md#conclusion) · [Acceptance evidence](development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25)
+**Status.** Core implementation, offline verification, per-camera `[cameras.video_jpeg]` configuration, and live operator acceptance with genuine XEGA XG-23 (`2447.0.19.24`) and WOLFANG WT08 (`2420.0.19.24`) MP4 clips (private TLS inbox and dedicated Revierwelt port 5025 test device) completed on 2026-12-25 for [issue #33](https://github.com/nocusham/ucon-trailcam-smtp/issues/33). The [automatic UBox worker](SERVICE.md#automatic-ubox-clips) passed [offline verification](development/TEST_EVIDENCE.md#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26) and [mixed-provider live acceptance](development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26) on schema 4 for [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65). [Release roadmap](RELEASE_ROADMAP.md#revierwelt-video-to-jpeg-fallback) · [Issue #32 findings](UBOX_RESEARCH.md#conclusion) · [Acceptance evidence](development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25)
 
 ## Input and target
 
 - The reference input is an MP4 with HEVC (H.265) video at 2304 × 1296, variable frame rate (~14.6 fps, 10–13 seconds, typically 0.6–1.2 MB) and an AAC audio track that is ignored. Confirmed on genuine clips from both XEGA XG-23 (`2447.0.19.24`) and WOLFANG WT08 (`2420.0.19.24`). [XG-23 reference recording](development/XG23_UBOX_EVIDENCE.md#sd-inventory-event-matching-and-file-integrity)
-- The Linux VM retrieves the clips and sends email with limited CPU and no GPU. Revierwelt imports a single JPEG per message at the recipient address assigned to that camera. Each clip must produce **exactly one JPEG in one email**, even if a route is configured with `mode = "grouped"`.
+- The Linux VM retrieves the clips and sends email with limited CPU and no GPU. Revierwelt imports a single JPEG per message at the configured device address. Cameras can [share a portal device](CONFIGURATION.md#camera-smtp) and use the footer to identify the source. Each clip must produce **exactly one JPEG in one email**, even if a route is configured with `mode = "grouped"`.
 - The owner observed that the portal uses email arrival time as the image time independently of EXIF. The display is full width with zoom and the uploaded image dimensions are retained in the owner's observations. Revierwelt applies its own animal/person detection; in live outdoor 2-panel acceptance, a moving subject present in both panels was detected independently in both panels. [Revierwelt import evidence](development/TEST_EVIDENCE.md#revierwelt-smtp-import-2026-12-02) · [Video-to-JPEG acceptance](development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25)
 
 ## Delivery requirements
@@ -70,5 +70,4 @@ Live verification used genuine HEVC `2304 × 1296` VFR clips from both XEGA XG-2
 
 ## Follow-up scope
 
-- Complete live mixed-provider acceptance for [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) after review of the [offline worker tests](development/TEST_EVIDENCE.md#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26).
-- Optional further threshold calibration once extended night/IR wildlife clips are collected in production testing.
+Longer night and infrared wildlife clips could help refine the motion thresholds.

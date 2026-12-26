@@ -269,14 +269,16 @@ image_footer = { enabled = true }
 # - port: integer 1-65535 (defaults: none=25, starttls=587, tls=465).
 # - security: "starttls" (default), "tls", or "none" (explicitly unencrypted).
 #   Private SMTP credentials require certificate-verified TLS or STARTTLS.
-# - from / to: exactly one bare email address each; recipients must be unique
-#   per camera (case-insensitive) and @revierwelt.de recipients must be globally
-#   unique across all cameras (including disabled blocks).
+# - from / to: one bare address each. Recipients must be unique within each
+#   camera, ignoring case and including disabled routes. Cameras may share
+#   an @revierwelt.de address. Active routes that share it trigger a startup
+#   warning and send images to the same Revierwelt device. Enable the image
+#   footer to distinguish the camera aliases.
 # - username / password_env: optional auth pair referencing a key in .env.
 # - password: literal exception allowed ONLY as password = "mail" for
 #   smtp.revierwelt.de with an @revierwelt.de recipient (and username =
 #   "cam@revierwelt.de" when security = "none"); omit password_env then.
 # - max_message_bytes: optional positive integer (default 10485760, 10 MiB).
-# - mode: "single" (default, required for Revierwelt) or "grouped".
+# - mode: "single" (default) or "grouped". Revierwelt requires "single".
 # - limit: integer 1-10 (default 3), max originals per delivery batch.
 # - image_footer: optional per-route override table, e.g. { enabled = true }.

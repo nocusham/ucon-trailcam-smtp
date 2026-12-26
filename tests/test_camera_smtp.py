@@ -8,7 +8,7 @@ from PIL import Image
 import hashlib
 
 from tests import test_queue_smtp
-from ucon_trailcam_smtp.camera_smtp import Destination, load_profiles, route_batch
+from ucon_trailcam_smtp.camera_smtp import Destination, load_profiles, route_batch, warn_shared_revierwelt
 from ucon_trailcam_smtp.queue_smtp import DeliveryError, process, ready_rows
 
 
@@ -165,6 +165,16 @@ max_message_bytes = 12582912
 
     def test_config_validation(self):
         path = Path(self.fixture.tmp.name) / 'profiles.toml'
+
+        def route(name, recipient, mode='single'):
+            return f'''[[cameras.smtp_routes]]
+name = "{name}"
+host = "smtp.example.invalid"
+from = "s@example.invalid"
+to = "{recipient}"
+mode = "{mode}"
+'''
+
         def entry(name, uid, recipient, mode='single'):
             return f'''[[cameras]]
 name = "{name}"
@@ -173,24 +183,55 @@ uid = "{uid}"
 [cameras.download]
 reader = "native"
 camera_timezone = "UTC"
-[[cameras.smtp_routes]]
-name = "primary"
-host = "smtp.example.invalid"
-from = "s@example.invalid"
-to = "{recipient}"
-mode = "{mode}"
-'''
+''' + route('primary', recipient, mode)
+
         first = entry('one', 'a', 'a@revierwelt.de')
         path.write_text(first + entry('two', 'b', 'r@example.invalid', 'grouped'))
         self.assertEqual([p.routes[0].mode for p in load_profiles(path)], ['single', 'grouped'])
-        for bad in (first + entry('two', 'b', 'A@revierwelt.de'),
-                    first + entry('two', 'a', 'r@example.invalid'),
+        second = entry('two', 'b', 'A@revierwelt.de')
+        path.write_text(first + second)
+        logs = []
+        warn_shared_revierwelt(load_profiles(path), emit=logs.append)
+        self.assertEqual(logs, ['WARNING: Shared Revierwelt recipient configured across cameras: '
+                                'one/primary, two/primary. Deliveries will appear under the same Revierwelt device.'])
+        duplicate = route('other', 'A@revierwelt.de')
+        for enabled in ('true', 'false'):
+            path.write_text(first + duplicate + f'enabled = {enabled}\n')
+            with self.assertRaisesRegex(DeliveryError, 'Duplicate SMTP recipient'):
+                load_profiles(path)
+        for bad in (first + entry('two', 'a', 'r@example.invalid'),
                     entry('one', 'a', 'a@revierwelt.de', 'grouped'),
                     entry('one', 'a', 'a@x.invalid,b@x.invalid'),
                     first + 'password = "secret"\n'):
             path.write_text(bad)
             with self.assertRaises(DeliveryError):
                 load_profiles(path)
+
+    def test_shared_warning_only_includes_active_revierwelt_routes(self):
+        first = camera(replace(self.a, recipient='a@revierwelt.de'))
+        other = replace(self.b, route_name='portal', mode='single', recipient='A@REVIERWELT.DE')
+        disabled = replace(camera(other), enabled=False)
+        paused = camera(self.b, replace(other, enabled=False))
+        emit = Mock()
+        for profiles in ([first, disabled], [first, paused], [camera(self.a), camera(self.b)]):
+            warn_shared_revierwelt(profiles, emit=emit)
+        emit.assert_not_called()
+
+    def test_shared_warning_groups_follow_configuration_order(self):
+        first = replace(self.a, recipient='b@revierwelt.de')
+        second = replace(self.a, route_name='other', recipient='a@revierwelt.de')
+        peer = replace(self.b, mode='single', recipient='A@REVIERWELT.DE')
+        third = replace(first, name='three', uid='third')
+        profiles = [camera(first, second), camera(peer), camera(third)]
+        logs = []
+        warn_shared_revierwelt(profiles, emit=logs.append)
+        self.assertEqual(len(logs), 2)
+        self.assertIn('one/primary, three/primary', logs[0])
+        self.assertIn('one/other, two/primary', logs[1])
+        self.assertNotIn('@', ''.join(logs))
+        selected = []
+        warn_shared_revierwelt(profiles, camera='two', emit=selected.append)
+        self.assertEqual(selected, logs[1:])
 
     def test_public_revierwelt_password_and_exclusive_source(self):
         path = Path(self.fixture.tmp.name) / 'profiles.toml'

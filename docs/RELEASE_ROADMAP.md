@@ -27,15 +27,14 @@ On 2026-12-26, [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) P
 
 [Image footer](IMAGE_FOOTER.md) · [Footer acceptance evidence](development/TEST_EVIDENCE.md#optional-image-footer-acceptance-2026-12-21) · [CLI discovery live smoke evidence](development/TEST_EVIDENCE.md#cli-camera-discovery-live-smoke-test-2026-12-23) · [UBox live smoke evidence](development/TEST_EVIDENCE.md#ubox-account-discovery-live-smoke-test-2026-12-23) · [DL04 mode readback evidence](development/TEST_EVIDENCE.md#dl04-capture-mode-readback-2026-12-23) · [XG-23 & WT08 verification](development/TEST_EVIDENCE.md#xg-23-and-wt08-ubox-capture-and-event-intake-verification-2026-12-23) · [Video-to-JPEG acceptance](development/TEST_EVIDENCE.md#revierwelt-video-to-jpeg-fallback-acceptance-2026-12-25)
 
-**Automatic UBox delivery, 2026-12-26.** Phase 3 of [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) passed offline verification. A fresh schema-4 queue tracks passive device activity, SD scan progress and per-camera retries. The SDK-free reader verifies one MP4 per session and closes before FFmpeg renders the JPEG. The existing per-route SMTP, footer, resolution and retention workflows handle the result. [Phase 3 offline evidence](development/TEST_EVIDENCE.md#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26)
+**Automatic UBox delivery, 2026-12-26.** Phase 3 of [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) passed offline verification and live acceptance. A fresh schema-4 queue tracks passive device activity, SD scan progress and per-camera retries. The SDK-free reader verifies one MP4 per session and closes before FFmpeg renders the JPEG. The existing per-route SMTP, footer, resolution and retention workflows handle the result. [Phase 3 offline evidence](development/TEST_EVIDENCE.md#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26)
 
-Only live mixed-provider acceptance remains for [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65). After PR review, use a fresh disposable Ubuntu VM with separate accounts and recipients. Verify idle behavior, motion, a burst, restarts and provider isolation alongside the DL04. Preserve the approved private DL04 installation and its queue separately.
+The [three-camera live run](development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26) verified the DL04 alongside the XG-23 and WT08. Both destinations received all 12 captures without duplicates across restarts. Idle checks opened no UBox relay sessions. Ucon polling and queued mail continued through a UBox login block. The [private DL04 production decision](#dl04-schema-2-production-decision) is unchanged.
 
 ## Open work
 
 | Work | Tracking |
 | --- | --- |
-| Live mixed-provider acceptance of DL04 photos and automatic UBox video-derived JPEGs | [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) |
 | Plan GitHub repository rename (drop Ucon-only naming) | [#73](https://github.com/nocusham/ucon-trailcam-smtp/issues/73) |
 | Upgrade Pillow pin to 13.1.0 once released to clear GHSA-rr9w-vmjp-9cg9 | [#74](https://github.com/nocusham/ucon-trailcam-smtp/issues/74) |
 | Repository restructuring, German/English user documentation and test-suite streamlining | [#58](https://github.com/nocusham/ucon-trailcam-smtp/issues/58) |

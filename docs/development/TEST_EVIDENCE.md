@@ -207,7 +207,7 @@ Disposable installation `data/` (`0700`) remained empty throughout, and the disp
 
 ## Multi-provider worker foundation and SQLite schema 3 (2026-12-26)
 
-**[Issue #65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 2.** Strictly offline verification on Linux x86-64, CPython 3.12.16 (`ffmpeg` 6.1.1, pinned `Pillow==13.0.0`, zero live cloud, P4P or SMTP calls; Phase 3 remains open for automatic UBox `latest_active_utc` clip intake and SDK-free UBox P4P MP4 reading).
+**[Issue #65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 2.** Offline verification used Linux x86-64, CPython 3.12.16, FFmpeg 6.1.1 and pinned `Pillow==13.0.0` with no live cloud, P4P or SMTP calls. [Phase 3](#automatic-ubox-clip-intake-and-sqlite-schema-4-2026-12-26) added automatic UBox intake and SDK-free MP4 reads.
 
 | Check | Scope | Verified outcome |
 | --- | --- | --- |
@@ -222,7 +222,7 @@ Runtime dependencies (`pyproject.toml`, `deploy/requirements-reference.txt`, `de
 
 ## Automatic UBox clip intake and SQLite schema 4 (2026-12-26)
 
-[Issue #65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 3 was tested on Linux x86-64 with CPython 3.12.16, system FFmpeg 7.1.6 and the unchanged reference pins, including KCP 0.1.6, Pillow 13.0.0 and HTTPX 0.28.1. All device, account and mail peers were synthetic. No live cloud, P4P or SMTP calls were made.
+[Issue #65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 3 first passed offline verification on Linux x86-64 with CPython 3.12.16, system FFmpeg 7.1.6 and the unchanged reference pins, including KCP 0.1.6, Pillow 13.0.0 and HTTPX 0.28.1. All device, account and mail peers in this initial check were synthetic.
 
 | Check | Result |
 | --- | --- |
@@ -234,7 +234,31 @@ Runtime dependencies (`pyproject.toml`, `deploy/requirements-reference.txt`, `de
 | Maintenance | [All four update modes](../../tests/README.md#installation-and-maintenance) passed from `c8d72fd34dd1` to the documentation revision. The default update rejected the schema-3 candidate `ff188a57c96d` before activation. `--rollback-rotation` preserved five acceptances and one uncertain receipt. `--recover` restored the verified program with current state. `--uninstall` preserved the external backup and symlink target. |
 | Repository checks | Relative Markdown targets and anchors, `git diff --check` and a privacy review of the complete change passed. |
 
-The optional package report was omitted under [#74](https://github.com/nocusham/ucon-trailcam-smtp/issues/74). The Pillow pin and dependency checks are unchanged. This verification covers offline behavior only. The remaining #65 gate is a separate live Ucon and UBox acceptance run after review on a fresh disposable Ubuntu VM. The approved private DL04 baseline remains unchanged.
+The optional package report was omitted under [#74](https://github.com/nocusham/ucon-trailcam-smtp/issues/74). The Pillow pin and dependency checks are unchanged.
+
+### Mixed-provider 3-camera live acceptance (2026-12-26)
+
+The operator matched **12/12 captures** one to one with **12 archive emails and 12 Revierwelt portal images**. SQLite recorded **24/24** routes as `accepted`. The operator confirmed the footers and found no duplicates across restarts. The worker retained zero MP4 files and zero `clip_path` entries.
+
+Three cameras ran concurrently on separate Ucon and UBox accounts in a disposable Ubuntu 26.04.1 LTS x86-64 VM with CPython 3.14.4, FFmpeg 8.0.1, httpx 0.28.1, Pillow 13.0.0 and kcp 0.1.6 (`SDK_ABSENT=OK`). Each camera sent single images (`mode = "single"`) with footers to a STARTTLS archive mailbox and one shared Revierwelt test device over unencrypted SMTP on port 5025. All routes shared a 30 s SMTP interval.
+
+The live run used an isolated local build based on `e4a16dfb37b6` that allowed a shared Revierwelt address and warned at startup. The follow-up adds this support to the worker and keeps telemetry history samples at least 900 s apart per camera for both providers, even across restarts. The [telemetry restart test](../../tests/test_ubox_intake.py) verifies the new Ucon limit offline. The approved private DL04 baseline remains `c0873ec95479`.
+
+| Camera and firmware | Capture mode | Four captures per camera |
+| --- | --- | --- |
+| DEATTI DL04 · `2167.0.13.46` | Ucon photo | 5120 × 2880 originals, 277,409–308,860 B before the footer |
+| XEGA XG-23 · `2447.0.19.24` | UBox 10 s PIR video | 917,504–1,114,112 B, 11.065–11.599 s, 156–170 VFR frames, motion score 0.049601–0.159005, 2,770–3,063 ms total FFmpeg processing per clip |
+| WOLFANG WT08 · `2420.0.19.24` | UBox 10 s PIR video | 983,040–1,048,576 B, 10.665–11.398 s, 152–168 VFR frames, motion score 0.050812–0.159929, 2,599–2,816 ms total FFmpeg processing per clip |
+
+All eight UBox clips produced two-panel 2304 × 2596 base JPEGs (1,066,053–1,444,109 B). The 2304 × 2714 attachments with footers measured 600,798–826,239 B at quality 85.
+
+| Check | Live result |
+| --- | --- |
+| Startup, idle and restart | Four cycles covered eight UBox checks with zero relay sessions. |
+| Two-clip burst per UBox camera | Captures were about 79–81 s apart. The gap from session close to the next session was at least 49 s on the XG-23 and 35 s on the WT08. Both exceeded the 30 s minimum. No ambiguity holds occurred. |
+| Provider isolation | A locally persisted UBox `20005` block produced zero UBox cloud requests and zero Ucon failures over eight degraded cycles. SMTP delivered all six pre-staged routes, including four UBox routes. `--resume-login ubox` restored normal operation (exit 0). The worker rejected UBox `history` (exit 1). |
+| Delayed 4G sleep updates | Three bounded post-download scans returned `downloaded=0`. The final standby-to-sleep `latest_active_utc` updates arrived 81 s after P4P logout on the WT08 and 102 s after logout on the XG-23. No sustained wake loop occurred. [Activity and SD scans](../SERVICE.md#activity-and-sd-scans) |
+| SQLite schema 4 and recovery | `quick_check`, `integrity_check` and `foreign_key_check` passed. `create_installation_backup`, `verify_backup`, `check_backup_schema` and `rehearse` all passed with 12 sent events. |
 
 ## Reference runs L1-L3
 

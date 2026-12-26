@@ -98,7 +98,9 @@ async def run(args, *, monitor=None):
     from ucon_trailcam_smtp.camera_smtp import (
         load_profiles,
         route_batch,
-        warn_plaintext, warn_paused,
+        warn_paused,
+        warn_plaintext,
+        warn_shared_revierwelt,
     )
     from ucon_trailcam_smtp.cloud_api import (
         ApiError,
@@ -119,6 +121,7 @@ async def run(args, *, monitor=None):
     if not profiles:
         raise ValueError('No enabled cameras')
     warn_plaintext(profiles)
+    warn_shared_revierwelt(profiles)
     settings = load_alerts(args.config)
     with args.config.open('rb') as source:
         raw = tomllib.load(source)

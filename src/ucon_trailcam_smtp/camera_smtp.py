@@ -223,7 +223,7 @@ def load_profiles(path, *, offline=False):
     default_download = parse_batch_limit(data.get('download'))
     parse_interval(data.get('smtp_pacing'))
     profiles = []
-    names, camera_keys, rw = set(), set(), set()
+    names, camera_keys = set(), set()
     for entry in data['cameras']:
         if not isinstance(entry, dict) or set(entry) - {'name', 'provider', 'uid', 'enabled', 'smtp_routes', 'inactivity_warning',
                                                        'inactivity_days', 'download', 'image_footer', 'video_jpeg'}:
@@ -298,10 +298,6 @@ def load_profiles(path, *, offline=False):
             if security == 'none' and username and not public_revierwelt_route(host, username, [recipient]):
                 raise DeliveryError('Private SMTP credentials require certificate-verified TLS or STARTTLS')
             validate_destination(mode, host, recipient)
-            if recipient.lower().endswith('@revierwelt.de'):
-                if recipient.lower() in rw:
-                    raise DeliveryError('Duplicate Revierwelt recipient')
-                rw.add(recipient.lower())
             if recipient.lower() in recipients:
                 raise DeliveryError('Duplicate SMTP recipient')
             recipients.add(recipient.lower())
@@ -321,6 +317,22 @@ def warn_plaintext(profiles, *, emit=print):
     if names:
         emit(f'WARNING: Unencrypted SMTP configured for: {names}. '
              'Configure certificate-verified TLS or STARTTLS when available.')
+
+
+def warn_shared_revierwelt(profiles, *, emit=print, camera=None):
+    """Group all active routes before filtering warnings for a single camera."""
+    groups = {}
+    for profile in profiles:
+        for route in profile.selected():
+            recipient = route.recipient.lower()
+            if recipient.endswith('@revierwelt.de'):
+                groups.setdefault(recipient, []).append((profile.name, route.route_name))
+    for pairs in groups.values():
+        if len(pairs) < 2 or (camera is not None and all(name != camera for name, _ in pairs)):
+            continue
+        names = ', '.join(f'{name}/{route}' for name, route in pairs)
+        emit(f'WARNING: Shared Revierwelt recipient configured across cameras: {names}. '
+             'Deliveries will appear under the same Revierwelt device.')
 
 
 def warn_paused(db, profiles, days, now, *, emit=print):
@@ -456,6 +468,7 @@ def main():
             if not profiles:
                 raise DeliveryError('Unknown configured camera')
         warn_plaintext(profiles)
+        warn_shared_revierwelt(configured, camera=args.camera)
         tz = ZoneInfo(args.tz)
         begin = int(dt.datetime.combine(args.day, dt.time.min, tzinfo=tz).timestamp())
         end = int(dt.datetime.combine(args.day + dt.timedelta(days=1), dt.time.min, tzinfo=tz).timestamp())

@@ -107,9 +107,11 @@ State backups exclude the venv, logs, program artifact and external historical e
 
 ## DL04 migration
 
-The schema-3 multi-provider build (`user_version = 3`) is a **clean fail-closed cut requiring a new queue and explicit `[[cameras]].provider` entries**. Existing schema-1 (`user_version = 0`) and schema-2 (`user_version = 2`) queues are rejected without mutation; there is no automatic conversion or in-place migration tool. Keep prior installations, private config, media and databases together and unchanged. Resolve outstanding uncertainty with the matching program. Use a separate directory for a new schema-3 installation and configure `provider`, the native reader, camera zone and [named SMTP routes](../docs/CONFIGURATION.md#camera-smtp). Stop prior workers before activating the new one. The new queue has no evidence of old deliveries. Overlapping historical requests can duplicate mail.
+**Use a new queue for schema 4 (`user_version = 4`).** Runtime and maintenance reject schema 1, 2 and 3 queues (versions 0, 2 and 3) without modifying them. There is no migration tool. Preserve the previous installation, configuration, media and database together. Resolve uncertain mail with the matching program. Use a separate directory for the new installation and stop earlier workers before using the same accounts. A new queue has no evidence of earlier deliveries. Overlapping historical requests can duplicate mail.
 
-For later compatible schema-3 updates, verify the private configuration with the candidate checkout and an interpreter containing its dependencies. This offline check makes no provider request and validates cloud credentials strictly for enabled providers (`UCON_*` for enabled `ucon` cameras, `UBOX_*` for enabled `ubox` cameras, both for mixed configurations, with no environment fallback).
+Set `provider`, `reader = "native"`, the verified camera time zone and named SMTP routes for each enabled camera. For automatic UBox delivery, make system FFmpeg available to the worker and check [video processing settings](../docs/CONFIGURATION.md#video-to-jpeg-fallback). Backups validate the UBox camera key, scan timestamps, burst flag and retry counters in addition to the route evidence.
+
+For later compatible schema-4 updates, verify the private configuration with the candidate checkout and an interpreter containing its dependencies. This offline check makes no provider request and validates cloud credentials strictly for enabled providers (`UCON_*` for enabled `ucon` cameras, `UBOX_*` for enabled `ubox` cameras, both for mixed configurations, with no environment fallback).
 
 ```sh
 PYTHONPATH="$PWD/src" "$INSTALL/.venv/bin/python" -B deploy/config_compatibility.py \
@@ -131,7 +133,7 @@ Use a matching trusted source checkout and a maintenance interpreter outside `IN
 
 `--apply`, `--rollback` and `--recover` select the wrapper mode and must come first. Program rollback retains the latest database, configuration, media and automatic/historical SMTP receipts. Restoring an older queue can lose acceptance evidence and risk repeat messages.
 
-Preparation and apply both check the selected program against a fresh snapshot before the first active program path changes. The same guard applies to rollback. The candidate must support the saved schema, the current configuration and existing recipient bindings. Schema-1 and schema-2 programs fail this check against schema-3 state (`deploy/check-update.sh` verifies rejection of the final schema-2 commit `d587b1c0448679fdd15f21d6626720aa4bdb65cf` before activation). Keep the current queue for diagnosis and select a compatible, verified program if recovery is needed. [Compatibility test](../docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)
+Preparation and apply both check the selected program against a fresh snapshot before the first active program path changes. The same guard applies to rollback. The candidate must support the saved schema, the current configuration and existing recipient bindings. The update test rejects the final schema-3 program (`ff188a57c96d`) against schema-4 state before activation. Keep the queue for diagnosis and select a compatible, verified program for recovery. [Compatibility test](../docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)
 
 ### Before first start
 

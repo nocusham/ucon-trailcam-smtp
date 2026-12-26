@@ -36,7 +36,7 @@ def effective_batch_limit(profile, override=None):
 def _cursor(db, camera_key):
     provider, _ = split_camera_key(camera_key)
     if provider != 'ucon':
-        return None  # UBox has no Ucon cloud photo event cursor in Phase 2.
+        return None  # UBox has no Ucon cloud photo event cursor.
     if not table_exists(db, 'cloud_cursors'):
         return None  # Standalone queues do not track cloud polling.
     row = db.execute('SELECT last_end FROM cloud_cursors WHERE camera_uid=?', (camera_key,)).fetchone()
@@ -101,13 +101,22 @@ def exclusive_original(db, uid, ident, stamp, sd, extra=()):
 def delivery_hold(db, row):
     """A managed download needs a later successful poll before its first submission."""
     uid, ident, stamp, raw_meta, sd = row[:5]
-    if not exclusive_original(db, uid, ident, stamp, sd):
-        return 'ambiguous'
     try:
         meta = json.loads(raw_meta)
     except (TypeError, ValueError):
         meta = None
-    if isinstance(meta, dict) and meta.get('source_kind') == 'video_derived':
+    derived = isinstance(meta, dict) and meta.get('source_kind') == 'video_derived'
+    if (derived and uid.startswith('ubox:') and ident == f'ubox-sd-{stamp}'
+            and type(stamp) is int and type(sd) is int and stamp == sd
+            and meta.get('type') == 4 and isinstance(meta.get('video_derived'), dict)
+            and 'clip_path' not in meta['video_derived']):
+        # These events originate on SD. An adjacent SD second is a distinct
+        # clip, while a second identity at the same timestamp remains unsafe.
+        known = known_captures(db, uid, sd, sd + 1)
+        return None if known == {ident: stamp} else 'ambiguous'
+    if not exclusive_original(db, uid, ident, stamp, sd):
+        return 'ambiguous'
+    if derived:
         return None
     cursor = _cursor(db, uid)
     if cursor is not None:

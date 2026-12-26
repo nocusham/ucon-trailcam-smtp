@@ -48,6 +48,9 @@ def init_intake(db, camera_keys, now):
         db.execute(DDL['cloud_cursors'])
         db.executemany('INSERT OR IGNORE INTO cloud_cursors VALUES (?,?,?)',
                        [(key, now, now) for key in ucon_keys])
+        db.execute(DDL['ubox_intake'])
+        db.executemany('INSERT OR IGNORE INTO ubox_intake (camera_uid,start_utc,last_scan_utc) VALUES (?,?,?)',
+                       [(key, now, now) for key, prov in parsed if prov == 'ubox'])
 
 
 def login_blocked(db, provider=DEFAULT_PROVIDER):
@@ -141,6 +144,43 @@ class Intake:
                             (failures + 1, now + delay, self.provider))
         return failures + 1, delay
 
+    def _selected(self, devices):
+        result = {}
+        for key in self.uids:
+            uid = split_camera_key(key)[1]
+            matches = [d for d in devices if isinstance(d, dict) and d.get('device_uid') == uid]
+            if len(matches) == 1:
+                result[key] = matches[0]
+        return result
+
+    def _history(self, selected, now):
+        # UBox activity needs every poll. Limit the historical series per
+        # camera, even after a restart or an extra post-session observation.
+        if self.provider == 'ubox':
+            selected = {key: device for key, device in selected.items()
+                        if not self.db.execute('SELECT 1 FROM camera_telemetry_history '
+                                               'WHERE camera_uid=? AND observed_utc>? LIMIT 1',
+                                               (key, now - REFRESH_SECONDS)).fetchone()}
+        if selected:
+            record_history(self.db, list(selected), list(selected.values()), now)
+
+    async def refresh_now(self):
+        """Refresh UBox activity once on the current authenticated session."""
+        if self.provider != 'ubox' or self.session is None or self.refresh_devices is None:
+            raise ValueError('No active UBox session')
+        session_ref, _ = self.session
+        devices = await self.refresh_devices(session_ref)
+        if not isinstance(devices, list):
+            raise self.api_error('Invalid device list', stage='device discovery', diagnostic_kind='invalid_schema')
+        selected = self._selected(devices)
+        self.session = (session_ref, devices)
+        self.ready_uids.intersection_update(selected)
+        now = int(time.time())
+        self._history(selected, now)
+        if self.on_devices is not None:
+            self.on_devices(list(selected.values()), now, set())
+        return devices
+
     async def cycle(self, now):
         db = self.db
         self.ready_uids.clear()
@@ -162,19 +202,17 @@ class Intake:
                 observe(db, 'login', self.provider, healthy=True, now=now)
             session_ref, devices = self.session
             if (not fresh_devices and self.refresh_devices is not None
-                    and (self.last_refresh is None or now - self.last_refresh >= REFRESH_SECONDS)):
+                    and (self.provider == 'ubox' or self.last_refresh is None
+                         or now - self.last_refresh >= REFRESH_SECONDS)):
                 devices = await self.refresh_devices(session_ref)
                 self.session = (session_ref, devices)
                 fresh_devices = True
             if not isinstance(devices, list):
                 raise self.api_error('device discovery: invalid list', stage='device discovery', diagnostic_kind='invalid_schema')
             auth_headers = session_ref.headers if hasattr(session_ref, 'headers') else session_ref
-            raw_by_key = {key: split_camera_key(key)[1] for key in self.uids}
-            matches = {key: [d for d in devices if isinstance(d, dict) and d.get('device_uid') == raw_uid]
-                       for key, raw_uid in raw_by_key.items()}
-            selected = {key: found[0] for key, found in matches.items() if len(found) == 1}
-            if fresh_devices and selected:
-                record_history(db, list(selected), list(selected.values()), now)
+            selected = self._selected(devices)
+            if fresh_devices:
+                self._history(selected, now)
             last_camera_error = None
             for key in self.uids:
                 try:
@@ -182,7 +220,7 @@ class Intake:
                         raise self.api_error('Configured camera missing or ambiguous', stage='device discovery',
                                              diagnostic_kind='camera_selection')
                     if self.query is not None:
-                        if await self.poll_camera(auth_headers, key, raw_by_key[key], now):
+                        if await self.poll_camera(auth_headers, key, selected[key]['device_uid'], now):
                             covered.add(key)
                 except self.api_error as exc:
                     if getattr(exc, 'http_status', None) == 401 or getattr(exc, 'stage', None) == 'login':
@@ -292,6 +330,9 @@ async def run(args):
                     if prov == 'ucon':
                         photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
                                             "AND json_extract(metadata_json,'$.type')=1", (p.queue_key, now)).fetchone()
+                    else:
+                        from ucon_trailcam_smtp.ubox_download import sync_ubox_activity
+                        sync_ubox_activity(db, p.queue_key, device, now)
                     status = record_snapshot(db, p.queue_key, device, now, enabled=p.inactivity_warning,
                                              days=p.inactivity_days, photo_utc=photo,
                                              coverage_end=now if p.queue_key in covered else None)

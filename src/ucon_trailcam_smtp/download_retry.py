@@ -115,11 +115,16 @@ def sync_download_health(db, uid, now, threshold, *, active=None):
     count = sum(r[2] for r in qualifying)
     with db:
         db.execute('BEGIN IMMEDIATE')
-        old = db.execute("SELECT recovered_at FROM health_incidents WHERE category='camera' AND scope=?", (uid,)).fetchone()
-        if old is None or old[0] is not None:
-            db.execute("INSERT OR REPLACE INTO health_incidents VALUES ('camera',?,?,?,?,NULL,0,NULL,NULL,NULL)",
-                       (uid, first, last, count))
-        else:
-            db.execute("UPDATE health_incidents SET first_failure=MIN(first_failure,?),"
-                       "last_failure=MAX(last_failure,?),failures=MAX(failures,?) WHERE category='camera' AND scope=?",
-                       (first, last, count, uid))
+        record_camera_incident(db, uid, first, last, count)
+
+
+def record_camera_incident(db, uid, first, last, count):
+    """Project a threshold-qualified failure series inside the caller's transaction."""
+    old = db.execute("SELECT recovered_at FROM health_incidents WHERE category='camera' AND scope=?", (uid,)).fetchone()
+    if old is None or old[0] is not None:
+        db.execute("INSERT OR REPLACE INTO health_incidents VALUES ('camera',?,?,?,?,NULL,0,NULL,NULL,NULL)",
+                   (uid, first, last, count))
+    else:
+        db.execute("UPDATE health_incidents SET first_failure=MIN(first_failure,?),"
+                   "last_failure=MAX(last_failure,?),failures=MAX(failures,?) WHERE category='camera' AND scope=?",
+                   (first, last, count, uid))

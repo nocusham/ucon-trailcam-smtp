@@ -194,11 +194,11 @@ image_footer = { enabled = true }
 #
 # [download]:
 # - batch_limit: integer 1-100 (default 3), maximum remote originals per
-#   historical export. Automatic DL04 downloads read one original per camera
+#   historical export. The worker reads at most one DL04 original or UBox clip per camera
 #   per cycle.
 #
 # [download_retry]:
-# - initial_minutes: integer 1-1440 (default 5), first retry delay.
+# - initial_minutes: integer 1-1440 (default 5), retry base interval.
 # - max_minutes: integer initial_minutes-1440 (default 360), max backoff cap.
 #
 # [retention]:
@@ -230,8 +230,8 @@ image_footer = { enabled = true }
 # - provider: mandatory "ucon" or "ubox" (no silent default).
 #   Use "ucon" for Ucon DL04 photo cameras (requires UCON_ACCOUNT/UCON_PASSWORD).
 #   Use "ubox" for UBox cameras (requires UBOX_ACCOUNT/UBOX_PASSWORD when enabled).
-#   In Phase 2, enabled UBox cameras support cloud telemetry, inactivity alerts,
-#   and manual video-jpeg queue delivery; automatic UBox clip download is Phase 3.
+#   UBox checks device activity every cycle. With --download the worker reads
+#   a due SD clip and renders a JPEG using system FFmpeg and [cameras.video_jpeg].
 # - uid: stable raw device UID from `devices`; unique per (provider, uid).
 #   The same raw UID is allowed under ucon and ubox with distinct name aliases.
 # - enabled: boolean (default true); disabled templates stay validated on load.
@@ -240,7 +240,7 @@ image_footer = { enabled = true }
 # - inactivity_days: integer 1-365 (default 7).
 #
 # [cameras.download]:
-# - reader: "native" required for enabled Ucon DL04 cameras.
+# - reader: "native" required for enabled Ucon DL04 and UBox cameras.
 # - camera_timezone: valid IANA time zone name matching the camera clock.
 # - batch_limit: optional integer 1-100 overriding global [download].batch_limit.
 #
@@ -248,7 +248,7 @@ image_footer = { enabled = true }
 # - enabled: boolean (default false); appends status strip to email copies only.
 # - timezone: optional IANA override (falls back to camera_timezone, then timezone).
 #
-# [cameras.video_jpeg] (used by video-jpeg for video-derived JPEGs; defaults shown):
+# [cameras.video_jpeg] (automatic UBox clips and manual video-jpeg, defaults shown):
 # - max_panels: integer 1-3 (default 2).
 # - separator_px: integer 2-4 (default 4).
 # - min_score: float 0.0-1.0 (default 0.003).

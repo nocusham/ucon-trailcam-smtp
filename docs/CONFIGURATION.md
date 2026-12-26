@@ -24,10 +24,10 @@ timezone = "Europe/Berlin"
 | `[[cameras]].inactivity_days` | Integer | `7` | 1–365 days since activity. |
 | `[download].batch_limit` | Integer | `3` | 1–100 remote originals per historical export. |
 | `[cameras.download].batch_limit` | Integer | Value of `[download].batch_limit` | Optional per-camera override, same range. |
-| `[cameras.download].reader` | String | Required for enabled Ucon cameras | Set to `"native"` for the DEATTI DL04 in photo mode. UBox Phase-2 profiles do not open DL04 relays. |
-| `[cameras.download].camera_timezone` | String | Required for the native reader | IANA zone the camera used to name SD photos at capture. |
+| `[cameras.download].reader` | String | Required for every enabled camera | Set to `"native"` for Ucon DL04 photos and UBox video clips. |
+| `[cameras.download].camera_timezone` | String | Required for the native reader | Verified IANA zone of the camera clock. Used for DL04 SD filename checks and UBox JPEG naming. |
 
-During initial setup, run `ucon-trailcam-smtp devices --secrets-file "$INSTALL/config/.env" --toml` (or add `--provider ubox` for a UBox account, with workers stopped and the matching provider app closed) to generate schema-3 `[[cameras]]` templates with explicit `provider` and `enabled = false`, then review aliases, `camera_timezone` and `[[cameras.smtp_routes]]` before enabling a camera. For UBox cameras in Phase 2 of [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65), cloud telemetry, inactivity alerts and manual `video-jpeg` + `--send` delivery work against the schema-3 queue, while automatic UBox SD clip download follows in Phase 3; keep `enabled = false` unless you intend to run those Phase-2 capabilities. [Account camera discovery](SERVICE.md#account-camera-discovery)
+Stop the worker and close the app for the selected account. Run `ucon-trailcam-smtp devices --secrets-file "$INSTALL/config/.env" --toml` with `--provider ucon` or `--provider ubox` to generate disabled schema-4 templates. Review each alias, clock zone and SMTP route before enabling a camera. For UBox, also check `[cameras.video_jpeg]` and make system `ffmpeg` available to the worker. Use a fresh queue. [Account camera discovery](SERVICE.md#account-camera-discovery) · [Automatic UBox clips](SERVICE.md#automatic-ubox-clips)
 
 The public template [`config/config.example.toml`](../config/config.example.toml) keeps clean, uncommented TOML blocks at the top — compact global sections plus three camera examples (enabled single-route `ucon-camera-1`, disabled dual-route `ucon-camera-2`, and disabled dual-route `ubox-camera-1` with `[cameras.video_jpeg]` defaults) — followed by a separated `# Reference: Configuration Options` appendix at the bottom of the file so automated checks parse every example block without inline prose.
 
@@ -53,7 +53,7 @@ Confirm the clock zone independently. Use a named zone such as `Europe/Berlin` o
 
 The worker (including poll-only and mail-only runs), cloud intake, configured cloud probe, camera SMTP submission and `history` (including preview) check all enabled profiles before network access. The update compatibility check uses the same parser. Offline `resolve` and a local `camera_smtp.py` preview can inspect legacy profiles with the old reader or no reader. Profile-independent tools such as `queue_smtp.py` have no reader setting. No command rewrites the private configuration to migrate it. [Offline preflight and program rollback](../deploy/README.md#dl04-migration)
 
-The worker reserves at most one due original per camera per cycle. Its `--batch-limit` option remains accepted for existing command lines. For `history --download` the remote limit comes from `--batch-limit`, then `[cameras.download].batch_limit`, then `[download].batch_limit`, then 3. Larger selections stop before the first wake. Revalidated local copies cost no relay sessions. Plan one possible wake workflow per missing file. The SMTP limit and the [cloud and delivery checks](SERVICE.md#dl04-downloads-and-rollback) apply independently.
+The worker reserves at most one due original or clip per camera per cycle. Its `--batch-limit` option remains accepted for existing command lines. For `history --download` the remote limit comes from `--batch-limit`, then `[cameras.download].batch_limit`, then `[download].batch_limit`, then 3. Larger selections stop before the first wake. Revalidated local copies cost no relay sessions. Plan one possible wake workflow per missing file. The SMTP limit and the [cloud and delivery checks](SERVICE.md#dl04-downloads-and-rollback) apply independently.
 
 ### Image footer
 
@@ -72,7 +72,7 @@ The service validates these settings even when disabled. Unknown keys and invali
 
 ### Video-to-JPEG fallback
 
-For video-only cameras (such as UBox XEGA XG-23 and WOLFANG WT08), optional `[cameras.video_jpeg]` settings under `[[cameras]]` configure the Revierwelt video-to-JPEG fallback. Omit the table to keep defaults; DL04 original-photo workflows ignore it.
+The UBox worker and manual `video-jpeg` command use the same optional `[cameras.video_jpeg]` settings. Omit the table to keep the defaults. The DL04 photo reader ignores these options. The worker uses the SD timestamp for capture time, the current device snapshot for battery and a dated signal observation for the optional footer.
 
 | Key | Type | Default | Values and effect |
 | --- | --- | --- | --- |
@@ -184,13 +184,13 @@ An enabled unencrypted camera route produces a warning at worker startup. A stan
 | `[alerts.smtp].port` | Integer | 587 for STARTTLS, 465 for TLS | 1–65535. |
 | `[alerts.smtp].username`, `password_env` | String | Empty | Set both for authentication. `password_env` is a credential key. |
 
-The `[alerts.smtp]` table may be omitted while alerts are disabled. If provided, it is validated even with `enabled = false`. Camera activity uses passive device-list observations, with a nominal 900-second device refresh. There is no standalone `[telemetry]` section. See [alert behavior](ALERTS.md) and `retention.telemetry_days` below.
+The `[alerts.smtp]` table may be omitted while alerts are disabled. If provided, it is validated even with `enabled = false`. Ucon normally refreshes the device list every 900 seconds. UBox checks on each eligible cycle and after the final clip in a burst. UBox telemetry history records at most one sample per camera every 900 seconds. There is no standalone `[telemetry]` section. See [alert behavior](ALERTS.md) and `retention.telemetry_days` below.
 
 ## Retry, pacing and local logging
 
 | Table and key | Type | Default | Values and effect |
 | --- | --- | --- | --- |
-| `[download_retry].initial_minutes` | Integer | `5` | 1 through `max_minutes`. Initial original-download retry delay. |
+| `[download_retry].initial_minutes` | Integer | `5` | 1 through `max_minutes`. Initial DL04 delay. For UBox, multiply this interval by two for the first failure and double again on each subsequent failure up to the cap. |
 | `[download_retry].max_minutes` | Integer | `360` | `initial_minutes` through 1,440. Caps exponential download backoff. |
 | `[smtp_pacing].interval_seconds` | Integer | `30` | 1–3,600 seconds, minimum between attempts in the same queue. It persists across restarts. |
 | `[logging].max_mib` | Integer | `5` | 1–100 MiB for new or actively written local log files. |

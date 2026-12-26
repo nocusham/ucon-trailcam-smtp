@@ -929,9 +929,9 @@ class DevicesCliTests(unittest.TestCase):
         self.assert_no_secrets(stdout, stderr)
         self.assertIn('close the UBox app', stderr)
         self.assertIn('Keep this output private', stderr)
-        self.assertIn('#65 Phase 3', stderr)
+        self.assertIn('Automatic UBox video-to-JPEG', stderr)
         self.assertIn('# UBox device name: XEGA Wald', stdout)
-        self.assertIn('# Keep enabled = false until automatic clip download lands in #65 Phase 3', stdout)
+        self.assertIn('# Automatic UBox video-to-JPEG', stdout)
         self.assertNotIn('Reminder:', stdout)
 
         parsed = tomllib.loads(stdout)
@@ -1094,7 +1094,7 @@ class DevicesCliTests(unittest.TestCase):
         self.assertEqual(code_s, 0)
         mock_fetch.assert_awaited_once_with(SECRET_UBOX_ACCOUNT, SECRET_UBOX_PASSWORD, provider='ubox')
         self.assertIn('UBOX-PROMPT-01', out_s.getvalue())
-        self.assertIn('#65 Phase 3', err_s.getvalue())
+        self.assertIn('Automatic UBox video-to-JPEG', err_s.getvalue())
         self.assert_no_secrets(out_s.getvalue(), err_s.getvalue())
 
 

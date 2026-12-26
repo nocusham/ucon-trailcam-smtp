@@ -11,8 +11,8 @@ REF_PY="${1:?Usage: bash deploy/check-update.sh /absolute/path/to/reference/pyth
 MODE="${2:-}"
 [[ ( "$#" -le 2 || "$#" == 4 ) && ( -z "$MODE" || "$MODE" == --rollback-rotation || "$MODE" == --uninstall || "$MODE" == --recover ) ]]
 [[ "$REF_PY" == /* && -x "$REF_PY" ]]
-OLD="${3:-$(git -C "$ROOT" log --reverse -S 'SCHEMA_VERSION = 3' --format=%H -- src/ucon_trailcam_smtp/queue_schema.py | head -n 1)}"
-INCOMPATIBLE="d587b1c0448679fdd15f21d6626720aa4bdb65cf"
+OLD="${3:-$(git -C "$ROOT" log --reverse -S 'SCHEMA_VERSION = 4' --format=%H -- src/ucon_trailcam_smtp/queue_schema.py | head -n 1)}"
+INCOMPATIBLE="ff188a57c96d9b6477bb99e0635e910342df2ada"
 NEW="${4:-$(git -C "$ROOT" rev-parse HEAD)}"
 [[ "$OLD" =~ ^[0-9a-f]{40}$ && "$NEW" =~ ^[0-9a-f]{40}$ && "$OLD" != "$NEW" ]]
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ucon-update-check.XXXXXXXX")"
@@ -67,9 +67,9 @@ echo "=== Seed exclusively synthetic state ==="
     "$PY" -I -B "$MAINT/deploy/check_update_fixture.py" seed "$TARGET"
 )
 sha256sum "$TARGET/config/config.toml" "$TARGET/config/.env" "$TARGET/data/events.sqlite3" "$TARGET/media/first.jpg" "$TARGET/install-info.json" "$TARGET/artifacts/current.zip" > "$WORK/before-prepare.sha256"
-# Exercise the last reviewed schema-2 program separately. Check its schema
+# Exercise the last reviewed schema-3 program separately. Check its schema
 # reader in isolation so a TOML rejection cannot hide a false pass.
-echo "=== Reject the incompatible schema-2 program before activation ==="
+echo "=== Reject the incompatible schema-3 program before activation ==="
 build_bundle "$INCOMPATIBLE" incompatible
 (
     cd "$WORK/incompatible-source"
@@ -85,14 +85,14 @@ with closing(read_db(Path(sys.argv[1]))) as db:
     except BackupError:
         pass
     else:
-        raise SystemExit('Schema-2 check unexpectedly passed')
+        raise SystemExit('Schema-3 check unexpectedly passed')
 PY_CHECK
 )
 rejected="$TARGET/backups/update-incompatible"
 if PYTHON="$REF_PY" bash "$MAINT/update.sh" --directory "$TARGET" --bundle "$WORK/incompatible.zip" \
         --commit "$INCOMPATIBLE" --sha256 "$(sha256sum "$WORK/incompatible.zip" | cut -d ' ' -f 1)" \
         --destination "$rejected" > "$WORK/incompatible.log" 2>&1; then
-    echo "Unexpected acceptance of a schema-2 program." >&2
+    echo "Unexpected acceptance of a schema-3 program." >&2
     exit 1
 fi
 grep -q 'Unexpected SQLite schema version' "$WORK/incompatible.log"

@@ -1,4 +1,4 @@
-"""Sequential Ucon service, explicit opt-in for each network action."""
+"""Sequential multi-provider service, explicit opt-in for each network action."""
 import argparse
 import asyncio
 import logging
@@ -52,7 +52,7 @@ async def download_one(db, args, profile, devices, policy, settings, *, automati
     from ucon_trailcam_smtp.camera_selection import relay_credentials, select_device
 
     if profile.provider != 'ucon':
-        raise ValueError('Automatic relay download supports only Ucon cameras in Phase 2')
+        raise ValueError('The DL04 reader requires a Ucon camera')
     now = int(time.time())
     key = profile.queue_key
     raw_uid = profile.uid
@@ -161,6 +161,9 @@ async def run(args, *, monitor=None):
                     if prov == 'ucon':
                         photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
                                             "AND json_extract(metadata_json,'$.type')=1", (p.queue_key, now)).fetchone()
+                    else:
+                        from ucon_trailcam_smtp.ubox_download import sync_ubox_activity
+                        sync_ubox_activity(db, p.queue_key, device, now)
                     status = record_snapshot(db, p.queue_key, device, now, enabled=p.inactivity_warning,
                                              days=p.inactivity_days, photo_utc=photo,
                                              coverage_end=now if p.queue_key in covered else None)
@@ -230,6 +233,16 @@ async def run(args, *, monitor=None):
                     refresh_devices=refresh, on_devices=make_on_devices(prov),
                     automatic_days=retention.automatic_days,
                 )
+
+            async def download(profile, devices):
+                if profile.provider == 'ubox':
+                    from ucon_trailcam_smtp.ubox_download import download_ubox_one
+                    return await download_ubox_one(
+                        db, args, profile, devices, policy, settings, automatic_days=retention.automatic_days,
+                        refresh_devices=intakes['ubox'].refresh_now)
+                return await download_one(db, args, profile, devices, policy, settings,
+                                          automatic_days=retention.automatic_days, **measurements)
+
             measurements = monitor.measurements() if monitor is not None else {}
             cycle = failed = 0
             next_cleanup = 0
@@ -264,9 +277,7 @@ async def run(args, *, monitor=None):
                     clouds={prov: (lambda p=prov: intakes[p].cycle(int(time.time()))) for prov in active_providers},
                     devices=lambda prov: intakes[prov].session[1],
                     relay_keys=lambda prov: intakes[prov].ready_uids,
-                    download=lambda p, d: download_one(db, args, p, d, policy, settings,
-                                                       automatic_days=retention.automatic_days,
-                                                       **measurements),
+                    download=download,
                     deliver=deliver, alerts=alarms, download_enabled=download_enabled,
                 )
                 if monitor is not None:
@@ -302,8 +313,8 @@ def main(argv=None):
     mode.add_argument('--loop', action='store_true')
     parser.add_argument('--interval', type=int, default=60)
     parser.add_argument('--batch-limit', type=int, default=None,
-                        help='Compatibility option (1–100). The DL04 reads at most one original per camera per cycle.')
-    parser.add_argument('--download', action='store_true', help='Read verified DL04 originals from SD.')
+                        help='Compatibility option (1–100). Read at most one item per camera per cycle.')
+    parser.add_argument('--download', action='store_true', help='Read DL04 originals or render UBox SD clips as JPEGs.')
     parser.add_argument('--send', action='store_true')
     parser.add_argument('--send-alerts', action='store_true')
     parser.add_argument('--resume-login', action='append', choices=PROVIDERS, default=None,

@@ -330,7 +330,10 @@ def hold_oversize(db, oversize, limit, *, name, apply, emit):
                     raise DeliveryError('Identity changed before size hold')
                 route_state.change_state(db, row[0], row[1], name, 'open', 'smtp_oversize')
     for row, size in oversize:
-        retained = 'Clip retained.' if is_video_derived_row(row) else 'Original retained.'
+        retained = 'Original retained.'
+        if is_video_derived_row(row):
+            metadata = json.loads(row[3])['video_derived']
+            retained = 'Clip retained.' if metadata.get('clip_path') else 'Base JPEG retained.'
         emit(f'SMTP size hold: capture_utc={row[2]}; message_bytes={size}; limit_bytes={limit}. {retained}')
 
 

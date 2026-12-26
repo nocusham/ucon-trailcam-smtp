@@ -24,8 +24,9 @@ bash deploy/check-package.sh "$REF_PY"
 | --- | --- |
 | Runtime, receipt transitions, retry and retention | The active `tests/test_*.py` suite. Network boundaries use stubs or mock transports, and the socket traffic test uses a self-cleaning UDP loopback. |
 | Optional image footer | [Synthetic JPEGs and clocks](test_image_footer.py), [MIME and receipts](test_footer_delivery.py), [worker and historical retries](test_native_download.py), [configuration](test_config_templates.py) and [update compatibility](test_config_compatibility.py). |
-| Revierwelt video-to-JPEG fallback | [Motion scoring, VFR decoding, stacking and explicit HEVC + AAC test](test_video_jpeg.py), [Schema-v3 delivery, footer, MIME stepdown and CLI](test_video_delivery.py), [update compatibility](test_config_compatibility.py) and [CLI help](test_cli_help.py). |
-| Multi-provider foundation (Schema 3) | [Schema-3 DDL/CHECK/backup, explicit `provider`, provider-selective credentials, `config.example.toml`, `ProviderSession.api_origin`, failure isolation, identical raw UIDs, `history`, `resolve`, `video-jpeg`, retention and FFmpeg scrubbing](test_multi_provider.py). |
+| Revierwelt video-to-JPEG fallback | [Motion scoring, VFR decoding, stacking and explicit HEVC + AAC test](test_video_jpeg.py), [Schema-4 delivery, footer, MIME stepdown and CLI](test_video_delivery.py), [update compatibility](test_config_compatibility.py) and [CLI help](test_cli_help.py). |
+| Multi-provider foundation (Schema 4) | [Schema-4 DDL/CHECK/backup, explicit `provider`, provider-selective credentials, `config.example.toml`, `ProviderSession.api_origin`, failure isolation, identical raw UIDs, `history`, `resolve`, `video-jpeg`, retention and FFmpeg scrubbing](test_multi_provider.py). |
+| UBox automatic clips | [In-memory KCP, request vectors and MP4 checks](test_ubox_relay.py) and [activity, FFmpeg, footer, delivery, failure isolation and retention](test_ubox_intake.py). Install system FFmpeg to run the video cases. |
 | Internal camera interface and Ucon account | [Reader and account tests](#camera-interface-without-the-sdk) and [fixed request vectors](test_account_requests.py) check account requests, device selection and response handling. |
 | DL04 session, discovery, shared P4P relay and checkout probe | [Shared P4P relay tests](test_p4p_relay.py), [in-memory KCP peers](test_dl04_relay.py), [relay directory tests](test_dl04_discovery.py), [probe tests](test_dl04_session_probe.py) and [fixed synthetic vectors](test_dl04_vectors.py) check endpoint validation, per-slot directory ports, multi-relay wake, datagrams, binding and SD request bytes. |
 | DL04 SD inventories and motion originals | [Native KCP and page tests](test_dl04_sd.py) and [original block tests](test_dl04_original.py) cover pagination, deferred totals, native transfers and fail-closed validation. |
@@ -64,19 +65,22 @@ The [simulations](test_camera_interface.py) use single and repeated pages, whole
 
 ## Installation and maintenance
 
-Use a clean checkout with at least two schema-3 commits, a non-root Linux user and an absolute `REF_PY` pointing to a supported interpreter outside any installation. The scripts use private temporary directories, create disposable installations and can download dependencies. By default `deploy/check-update.sh` picks the first schema-3 commit as `OLD`, `HEAD` as `NEW`, and runs a negative compatibility check against the final schema-2 commit `d587b1c0448679fdd15f21d6626720aa4bdb65cf`. No live camera, provider or mail account is needed.
+Use a clean checkout with at least two schema-4 commits, a non-root Linux user and an absolute `REF_PY` pointing to a supported interpreter outside any installation. The scripts use private temporary directories, create disposable installations and can download dependencies. By default `deploy/check-update.sh` picks the first schema-4 commit as `OLD`, `HEAD` as `NEW`, and runs a negative compatibility check against the final schema-3 commit `ff188a57c96d9b6477bb99e0635e910342df2ada`. No live camera, provider or mail account is needed.
 
 ```sh
 set -eu
 umask 077
 test -x "$REF_PY"
-OLD=$(git log --reverse -S 'SCHEMA_VERSION = 3' --format=%H -- src/ucon_trailcam_smtp/queue_schema.py | head -n 1)
+OLD=$(git log --reverse -S 'SCHEMA_VERSION = 4' --format=%H -- src/ucon_trailcam_smtp/queue_schema.py | head -n 1)
 NEW=$(git rev-parse HEAD)
 test "$OLD" != "$NEW"
 test -z "$(git status --porcelain)"
 bash deploy/check-package.sh "$REF_PY"
 bash deploy/check-install.sh "$REF_PY"
-bash deploy/check-update.sh "$REF_PY" --rollback-rotation "$OLD" "$NEW"
+bash deploy/check-update.sh "$REF_PY"
+bash deploy/check-update.sh "$REF_PY" --rollback-rotation
+bash deploy/check-update.sh "$REF_PY" --recover
+bash deploy/check-update.sh "$REF_PY" --uninstall
 ```
 
-The disposable installation script runs the [local source builder](../deploy/build-local.sh), checks the digest and private ZIP permissions and exercises overwrite refusal. The [installed check](s56_installed_check.py) runs outside the checkout with synthetic cloud, reader and SMTP boundaries. It verifies one managed read, two independent deliveries across worker restarts, unchanged archive bytes and the checksum of a separate labelled copy. The [maintenance fixture](../deploy/check_update_fixture.py) checks rejection of an incompatible schema-2 program, canonical schema-3 keys, current receipts, uncertainty, pacing and retained originals through two updates and two program rollbacks. See [step 10 evidence](../docs/development/TEST_EVIDENCE.md#sdk-removal) and the [operator migration](../deploy/README.md#dl04-migration).
+The disposable installation script runs the [local source builder](../deploy/build-local.sh), checks the digest and private ZIP permissions and exercises overwrite refusal. The [installed check](s56_installed_check.py) runs outside the checkout with synthetic cloud, reader and SMTP boundaries. It verifies one managed read, two independent deliveries across worker restarts, unchanged archive bytes and the checksum of a separate labelled copy. The [maintenance fixture](../deploy/check_update_fixture.py) checks rejection of an incompatible schema-3 program, canonical schema-4 keys and UBox scan state, current receipts, uncertainty, pacing and retained originals through two updates and two program rollbacks. See [step 10 evidence](../docs/development/TEST_EVIDENCE.md#sdk-removal) and the [operator migration](../deploy/README.md#dl04-migration).

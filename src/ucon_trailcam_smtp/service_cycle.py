@@ -1,7 +1,7 @@
 """One sequential service cycle; callbacks isolate network and local operations."""
 import sqlite3
 
-from ucon_trailcam_smtp.cloud_providers import PROVIDERS
+from ucon_trailcam_smtp.cloud_providers import PROVIDERS, get_provider
 from ucon_trailcam_smtp.safe_diagnostics import error_fields
 
 
@@ -56,7 +56,7 @@ async def run_cycle(profiles, *, cloud, devices, download, deliver, alerts,
 
 async def run_provider_cycle(profiles, *, clouds, devices, download, deliver, alerts,
                              download_enabled, relay_keys=None, emit=print):
-    """Run each enabled provider independently; never open a DL04 relay for UBox."""
+    """Gate downloads on each provider independently, then dispatch alarms and images."""
     active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in profiles))
     statuses = {}
     failed = False
@@ -70,22 +70,20 @@ async def run_provider_cycle(profiles, *, clouds, devices, download, deliver, al
             statuses[prov] = 'error'
         failed |= statuses[prov] != 'ok'
     if download_enabled:
-        ucon_status = statuses.get('ucon')
-        ucon_ready = relay_keys('ucon') if (relay_keys is not None and ucon_status in ('ok', 'partial')) else None
-        deferred_ucon_logged = False
+        ready = {}
+        for prov in active_providers:
+            if statuses.get(prov) in ('ok', 'partial'):
+                ready[prov] = relay_keys(prov) if relay_keys is not None else None
+            else:
+                emit(f'Cloud not ready; defer {get_provider(prov).display_name} camera downloads.')
         for p in profiles:
-            if p.provider == 'ubox':
-                emit(f'Camera {p.name}: UBox SD clip download is pending Phase 3; no relay.')
+            if p.provider not in ready:
                 continue
-            if ucon_status not in ('ok', 'partial'):
-                if not deferred_ucon_logged:
-                    emit('Cloud not ready; defer Ucon camera downloads.')
-                    deferred_ucon_logged = True
-                continue
-            if ucon_ready is not None and p.queue_key not in ucon_ready:
+            eligible = ready[p.provider]
+            if eligible is not None and p.queue_key not in eligible:
                 continue
             try:
-                failed |= bool(await download(p, devices('ucon')))
+                failed |= bool(await download(p, devices(p.provider)))
             except sqlite3.Error:
                 raise
             except Exception as exc:

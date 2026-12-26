@@ -1,8 +1,10 @@
 # Health alerts
 
-The worker records incidents for login, cloud API, repeated failures to download a known original and optional inactivity. `login` and `api` incidents are tracked and announced per provider (`Ucon` or `UBox`), while `camera` and `inactivity` incidents are keyed by canonical `{provider}:{uid}` identity and announced using only the local camera alias. The [configuration reference](CONFIGURATION.md#alarms-and-telemetry) lists thresholds, retry intervals and route requirements. To enable alert mail, both `[alerts].enabled` and the worker flag `--send-alerts` are required.
+The worker tracks login and cloud API errors, repeated camera failures and optional inactivity warnings. Camera failures cover DL04 downloads and UBox clip transfers or decoding. `login` and `api` incidents are tracked and announced per provider (`Ucon` or `UBox`), while `camera` and `inactivity` incidents are keyed by canonical `{provider}:{uid}` identity and announced using only the local camera alias. The [configuration reference](CONFIGURATION.md#alarms-and-telemetry) lists thresholds, retry intervals and route requirements. To enable alert mail, both `[alerts].enabled` and the worker flag `--send-alerts` are required.
 
 Most thresholds require failed observations spanning the configured duration. A confirmed login rejection with code `20005` is recorded as a persistent login block for that provider only and can mature as an alert without more login checks or blocking the other provider. Correct credentials before explicitly resuming login with `--resume-login ucon` or `--resume-login ubox`. Alarm dispatch uses the same queue-level pacing record as image sending, and due alarms are considered first. Recovery notices require a previously announced incident and the recovery setting.
+
+UBox keeps pending activity across failures. At least two failures spanning `camera_hours` open a camera incident. A successful scan, including a complete scan with no new clips, clears the active failure state. An idle poll alone cannot establish recovery.
 
 ## Camera activity
 

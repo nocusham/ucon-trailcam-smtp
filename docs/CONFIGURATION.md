@@ -16,17 +16,20 @@ timezone = "Europe/Berlin"
 
 | Table and key | Type | Default or requirement | Values and effect |
 | --- | --- | --- | --- |
-| `[[cameras]].name` | String | Required | Unique local alias, 1–64 ASCII letters, digits, `_` or `-`. Used for CLI selection and subjects. |
-| `[[cameras]].uid` | String | Required | Unique stable account device UID. Use `ucon-trailcam-smtp devices` (or `--provider ubox`, plus `--toml`) to discover account UIDs and generate disabled starter blocks. Array indices are legacy diagnostic selectors. |
+| `[[cameras]].name` | String | Required | Globally unique local alias, 1–64 ASCII letters, digits, `_` or `-`. Used for CLI selection and subjects. |
+| `[[cameras]].provider` | String | Required | Explicit cloud provider: `"ucon"` or `"ubox"`. No implicit default; missing or unknown values are rejected fail-closed even on `enabled = false` blocks. |
+| `[[cameras]].uid` | String | Required | Stable account device UID. `(provider, uid)` must be unique — the same raw UID under `ucon` and `ubox` is allowed with distinct `name` aliases and isolated via canonical `{provider}:{uid}` queue keys. Use `ucon-trailcam-smtp devices` (or `--provider ubox`, plus `--toml`) to discover account UIDs and generate disabled starter blocks. Array indices are legacy diagnostic selectors. |
 | `[[cameras]].enabled` | Boolean | `true` | Includes the camera in configured service and configured selection. Historical resolution can inspect disabled profiles. |
 | `[[cameras]].inactivity_warning` | Boolean | `false` | Allows inactivity monitoring for this camera. Mail requires current cloud-reported activity evidence. [Alarm rules](ALERTS.md#camera-activity) |
 | `[[cameras]].inactivity_days` | Integer | `7` | 1–365 days since activity. |
 | `[download].batch_limit` | Integer | `3` | 1–100 remote originals per historical export. |
 | `[cameras.download].batch_limit` | Integer | Value of `[download].batch_limit` | Optional per-camera override, same range. |
-| `[cameras.download].reader` | String | Required for enabled cameras | Set to `"native"` for the DEATTI DL04 in photo mode. |
+| `[cameras.download].reader` | String | Required for enabled Ucon cameras | Set to `"native"` for the DEATTI DL04 in photo mode. UBox Phase-2 profiles do not open DL04 relays. |
 | `[cameras.download].camera_timezone` | String | Required for the native reader | IANA zone the camera used to name SD photos at capture. |
 
-During initial setup, run `ucon-trailcam-smtp devices --secrets-file "$INSTALL/config/.env" --toml` (or add `--provider ubox` for a UBox account, with workers stopped and the matching provider app closed) to generate schema-2 `[[cameras]]` templates with `enabled = false`, then review aliases, `camera_timezone` and `[[cameras.smtp_routes]]` before enabling a Ucon camera. Keep `enabled = false` for UBox cameras until multi-provider worker support and automatic UBox clip intake land in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phases 2–3. [Account camera discovery](SERVICE.md#account-camera-discovery)
+During initial setup, run `ucon-trailcam-smtp devices --secrets-file "$INSTALL/config/.env" --toml` (or add `--provider ubox` for a UBox account, with workers stopped and the matching provider app closed) to generate schema-3 `[[cameras]]` templates with explicit `provider` and `enabled = false`, then review aliases, `camera_timezone` and `[[cameras.smtp_routes]]` before enabling a camera. For UBox cameras in Phase 2 of [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65), cloud telemetry, inactivity alerts and manual `video-jpeg` + `--send` delivery work against the schema-3 queue, while automatic UBox SD clip download follows in Phase 3; keep `enabled = false` unless you intend to run those Phase-2 capabilities. [Account camera discovery](SERVICE.md#account-camera-discovery)
+
+The public template [`config/config.example.toml`](../config/config.example.toml) keeps clean, uncommented TOML blocks at the top — compact global sections plus three camera examples (enabled single-route `ucon-camera-1`, disabled dual-route `ucon-camera-2`, and disabled dual-route `ubox-camera-1` with `[cameras.video_jpeg]` defaults) — followed by a separated `# Reference: Configuration Options` appendix at the bottom of the file so automated checks parse every example block without inline prose.
 
 ### DL04 reader selection
 
@@ -95,6 +98,7 @@ timezone = "Europe/Berlin"
 
 [[cameras]]
 name = "Waldkamera"
+provider = "ucon"
 uid = "REPLACE_WITH_CAMERA_UID"
 image_footer = { enabled = false }
 

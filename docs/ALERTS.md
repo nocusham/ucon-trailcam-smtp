@@ -1,12 +1,12 @@
 # Health alerts
 
-The worker records incidents for login, cloud API, repeated failures to download a known original and optional inactivity. The [configuration reference](CONFIGURATION.md#alarms-and-telemetry) lists thresholds, retry intervals and route requirements. To enable alert mail, both `[alerts].enabled` and the worker flag `--send-alerts` are required.
+The worker records incidents for login, cloud API, repeated failures to download a known original and optional inactivity. `login` and `api` incidents are tracked and announced per provider (`Ucon` or `UBox`), while `camera` and `inactivity` incidents are keyed by canonical `{provider}:{uid}` identity and announced using only the local camera alias. The [configuration reference](CONFIGURATION.md#alarms-and-telemetry) lists thresholds, retry intervals and route requirements. To enable alert mail, both `[alerts].enabled` and the worker flag `--send-alerts` are required.
 
-Most thresholds require failed observations spanning the configured duration. A confirmed login rejection with code `20005` is recorded as a persistent login block and can mature as an alert without more login checks. Correct credentials before explicitly resuming login. Alarm dispatch uses the same queue-level pacing record as image sending, and due alarms are considered first. Recovery notices require a previously announced incident and the recovery setting.
+Most thresholds require failed observations spanning the configured duration. A confirmed login rejection with code `20005` is recorded as a persistent login block for that provider only and can mature as an alert without more login checks or blocking the other provider. Correct credentials before explicitly resuming login with `--resume-login ucon` or `--resume-login ubox`. Alarm dispatch uses the same queue-level pacing record as image sending, and due alarms are considered first. Recovery notices require a previously announced incident and the recovery setting.
 
 ## Camera activity
 
-Device-list refreshes populate battery, signal, online, activity and charging observations if the provider supplies usable values. Inactivity mail requires the per-camera warning setting and fresh, successful cloud-reported activity evidence. The photo-based fallback contributes telemetry observations only. An inactivity notice describes missing recent activity, not a verified offline camera. Telemetry history is subject to its own retention rule. [Retention](CONFIGURATION.md#retention)
+Device-list refreshes populate battery, signal, online (including validated integer `0–999` values), activity and charging observations if the provider supplies usable values. Inactivity mail requires the per-camera warning setting and fresh, successful cloud-reported activity evidence from a healthy cycle for that camera's provider. The photo-based fallback contributes telemetry observations only. An inactivity notice describes missing recent activity, not a verified offline camera. Telemetry history is subject to its own retention rule. [Retention](CONFIGURATION.md#retention)
 
 ## Delivery evidence
 

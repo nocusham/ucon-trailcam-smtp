@@ -21,6 +21,7 @@ from ucon_trailcam_smtp.camera_smtp import (
     named_zone,
     route_batch,
     warn_plaintext,
+    warn_shared_revierwelt,
 )
 from ucon_trailcam_smtp.camera_telemetry import CameraObservation, init_telemetry, record_history
 from ucon_trailcam_smtp.cloud_image import MAX_ORIGINAL_BYTES, validate_original
@@ -177,6 +178,7 @@ def _run_queue_mode(args, *, emit) -> int:
     if not all_routes or not selected_routes:
         raise DeliveryError('Selected camera has no enabled SMTP routes')
     warn_plaintext([profile], emit=emit)
+    warn_shared_revierwelt(configured, camera=profile.name, emit=emit)
     with args.config.open('rb') as source:
         interval = parse_interval(tomllib.load(source).get('smtp_pacing'))
     if args.smtp_interval is not None:

@@ -52,12 +52,22 @@ The command uses the selected provider's [fixed login origin and allowed API hos
 
 ## Automatic UBox clips
 
-Use a fresh schema-4 queue, a verified camera clock zone and `reader = "native"`. Install system FFmpeg with a decoder for the camera's video format. Review the [video settings](CONFIGURATION.md#video-to-jpeg-fallback) and enable only the intended routes. Mixed-provider live acceptance is still pending.
+Use a fresh schema-4 queue, a verified camera clock zone and `reader = "native"`. Install system FFmpeg with a decoder for the camera's video format. Review the [video settings](CONFIGURATION.md#video-to-jpeg-fallback) and enable only the intended routes.
+
+### UBox recording mode
+
+Choose **motion-triggered PIR video** in the UBox app. The worker supports 5 s, 10 s and 20 s clips. We recommend **10 s** for two-panel frame selection and a better chance of completing the transfer within 45 s on a weak 4G signal.
+
+**Leave 24/7 full-time recording (*Vollzeitvideo*) off.** It prevents PIR sleep, drains the battery and increases cellular data use. Its multi-minute segments can exceed the worker's limits. The worker rejects clips over 1,800 decoded frames (about 2 minutes at 15 fps) or 32 MiB and stops a P4P transfer at the 45 s deadline.
+
+### Activity and SD scans
 
 1. The first valid `dynamic_info.latest_active_utc` sets the camera baseline. UBox checks the authenticated device list every eligible cycle. Startup, unchanged activity and restarts without pending work send zero P4P packets. Polling alone can record pending work.
 2. With `--download`, new activity or a known backlog can open one read-only session if retry timing and at least one active destination allow it. The scan starts no earlier than intake startup, the age cutoff or 15 minutes before the last scan, whichever is latest. It ends 60 seconds beyond the cycle time. The oldest eligible clip wins. A burst drains one clip per cycle with at least 30 seconds between sessions.
 3. The worker closes the relay before running FFmpeg. It removes the private temporary MP4 after processing. With `--send`, the derived JPEG can go out immediately in the same cycle, subject to alarm priority, pacing and route holds. An uncertain destination stays blocked until [resolution](#historical-delivery-and-resolution).
-4. After the last clip or an empty list, a best-effort device refresh updates the baseline. A delayed activity timestamp through 30 seconds after closure counts as a session echo. Genuine motion in that window can go unnoticed until later activity triggers another overlapping scan. A timestamp is a hint and cannot guarantee complete SD coverage.
+4. After the last clip or an empty list, a best-effort device refresh updates the baseline. The worker treats activity timestamps through 30 s after logout as session echoes. Keeping `SELF_ACTIVITY_GRACE_S` at 30 s lets later motion trigger a prompt check. A clip recorded during that window stays on SD and can be picked up on the next trigger. The overlapping scan covers `[last_scan_utc - 900 s, now + 60 s)`, subject to the intake start and age cutoff. Activity hints cannot guarantee complete coverage.
+
+The [tested XEGA XG-23 and WOLFANG WT08](development/TEST_EVIDENCE.md#mixed-provider-3-camera-live-acceptance-2026-12-26) can send a final 4G `latest_active_utc` update as they go from standby to sleep, about 80–110 s after P4P logout. This falls outside the 30 s window. In the live run it triggered at most one extra, bounded SD check (`downloaded=0`) per download. The cameras then settled without a wake loop.
 
 A failed transfer or decode retains pending work and uses `[download_retry]` backoff. Repeated failures spanning `camera_hours` qualify for a camera alert. `history` remains Ucon-only. Manual [video delivery](REVIERWELT_VIDEO_TO_JPEG.md) and offline `resolve` support both providers.
 

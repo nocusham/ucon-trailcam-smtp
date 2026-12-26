@@ -72,6 +72,8 @@ The service validates these settings even when disabled. Unknown keys and invali
 
 ### Video-to-JPEG fallback
 
+Set the UBox app to [motion-triggered PIR video](SERVICE.md#ubox-recording-mode). We recommend 10 s clips for two panels and weak 4G signals. Leave full-time recording off.
+
 The UBox worker and manual `video-jpeg` command use the same optional `[cameras.video_jpeg]` settings. Omit the table to keep the defaults. The DL04 photo reader ignores these options. The worker uses the SD timestamp for capture time, the current device snapshot for battery and a dated signal observation for the optional footer.
 
 | Key | Type | Default | Values and effect |
@@ -135,7 +137,9 @@ limit = 1
 image_footer = { enabled = true }
 ```
 
-Replace the placeholders in private files. Put `SMTP_ARCHIVE_PASSWORD` in the private credential file. The second route uses the published account and sends unencrypted mail. Each SMTP message goes to exactly one address. Compare the entire ASCII recipient without regard to case. Preserve dots and plus tags. Recipients must be unique within a camera. Revierwelt recipients must be unique across all cameras. These rules include disabled cameras and routes. Strings must be free of surrounding whitespace and control characters.
+Replace the placeholders in private files. Put `SMTP_ARCHIVE_PASSWORD` in the private credential file. The second route uses the published account and sends unencrypted mail. Each message goes to one address. The worker compares the entire ASCII address without regard to case and preserves dots and plus tags. Strings must be free of surrounding whitespace and control characters.
+
+Use a distinct `@revierwelt.de` address per camera for separate portal devices. Cameras may share an address to put their images under the same Revierwelt device. When two or more active cameras share it, the startup warning lists only their camera and route names. Enable the [image footer](#image-footer) to distinguish the cameras by alias. Delivery receipts remain separate for each camera.
 
 | Key | Type | Default or requirement | Values and effect |
 | --- | --- | --- | --- |
@@ -145,11 +149,11 @@ Replace the placeholders in private files. Put `SMTP_ARCHIVE_PASSWORD` in the pr
 | `host` | String | Required | Host name or IP without URL scheme, using ASCII letters, digits, dots, colons or hyphens. |
 | `security` | String | `"starttls"` | `"starttls"`, `"tls"` or explicit `"none"`. Private SMTP credentials require certificate-verified TLS. `none` is available for unauthenticated relays and the published Revierwelt account and matching recipient route. |
 | `port` | Integer | 587 for STARTTLS, 465 for TLS, 25 for `none` | 1–65535. |
-| `from`, `to` | String | Required | One bare address per field. |
+| `from`, `to` | String | Required | One bare address per field. Recipients must be unique within each camera, even for disabled routes or cameras. Different cameras may share a recipient. |
 | `username` | String | Empty | When set, requires exactly one password source. Leave all three authentication fields empty or absent for unauthenticated SMTP. |
 | `password_env` | String | Empty | Credential key matching `[A-Za-z_][A-Za-z0-9_]*`. Resolved through the [credential loader](CREDENTIALS.md). |
 | `password` | String | Empty | Literal exception for the documented public Revierwelt credential only, restricted to its SMTP host and recipient domain. |
-| `mode` | String | `"single"` | `"single"` sends one image. `"grouped"` groups images for one camera. Revierwelt requires single-image mode and distinct recipient addresses across profiles. |
+| `mode` | String | `"single"` | `"single"` sends one image. `"grouped"` groups images for one camera. Revierwelt always requires `mode = "single"`. |
 | `limit` | Integer | `3` | 1–10 eligible originals per SMTP selection. In grouped mode this caps images per message. Paced single-image dispatch sends at most one per call. |
 | `max_message_bytes` | Integer | `10485760` (10 MiB) | Positive per-route limit for the full serialized SMTP message, including headers, body and Base64-encoded attachments. A lower SMTP `SIZE` advertisement takes precedence. The original JPEG file limit is 16 MiB. |
 
@@ -184,7 +188,9 @@ An enabled unencrypted camera route produces a warning at worker startup. A stan
 | `[alerts.smtp].port` | Integer | 587 for STARTTLS, 465 for TLS | 1–65535. |
 | `[alerts.smtp].username`, `password_env` | String | Empty | Set both for authentication. `password_env` is a credential key. |
 
-The `[alerts.smtp]` table may be omitted while alerts are disabled. If provided, it is validated even with `enabled = false`. Ucon normally refreshes the device list every 900 seconds. UBox checks on each eligible cycle and after the final clip in a burst. UBox telemetry history records at most one sample per camera every 900 seconds. There is no standalone `[telemetry]` section. See [alert behavior](ALERTS.md) and `retention.telemetry_days` below.
+The `[alerts.smtp]` table may be omitted while alerts are disabled. If provided, it is validated even with `enabled = false`.
+
+Ucon normally refreshes the device list every 900 seconds. UBox checks on each eligible cycle and after the final clip in a burst. Fresh observations update the current `camera_telemetry` snapshot. For both Ucon and UBox, the worker stores at most one `camera_telemetry_history` sample per camera every 900 seconds, even across restarts. There is no standalone `[telemetry]` section. See [alert behavior](ALERTS.md) and `retention.telemetry_days` below.
 
 ## Retry, pacing and local logging
 

@@ -309,9 +309,14 @@ class WorkerTests(unittest.TestCase):
 
     def test_telemetry_waits_900_seconds_even_across_restarts(self):
         self.worker((T, T), (T+60, T), (T+120, T))
-        self.worker((T+899, T), (T+900, T))
-        self.assertEqual(self.rows("SELECT observed_utc FROM camera_telemetry_history WHERE camera_uid LIKE 'ubox:%'"),
-                         [(T,), (T+900,)])
+        self.worker((T+899, T))
+        history = 'SELECT camera_uid,observed_utc FROM camera_telemetry_history ORDER BY camera_uid,observed_utc'
+        self.assertEqual(self.rows(history), [(UBOX_KEY, T), (UCON_KEY, T)])
+        self.assertEqual(self.rows('SELECT camera_uid,observed_utc FROM camera_telemetry ORDER BY camera_uid'),
+                         [(UBOX_KEY, T+899), (UCON_KEY, T+899)])
+        self.worker((T+900, T))
+        self.assertEqual(self.rows(history), [(UBOX_KEY, T), (UBOX_KEY, T+900),
+                                              (UCON_KEY, T), (UCON_KEY, T+900)])
         self.directory.assert_not_awaited()
 
     def test_timeout_backoff_alert_and_recovery(self):

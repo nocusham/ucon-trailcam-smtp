@@ -154,13 +154,11 @@ class Intake:
         return result
 
     def _history(self, selected, now):
-        # UBox activity needs every poll. Limit the historical series per
-        # camera, even after a restart or an extra post-session observation.
-        if self.provider == 'ubox':
-            selected = {key: device for key, device in selected.items()
-                        if not self.db.execute('SELECT 1 FROM camera_telemetry_history '
-                                               'WHERE camera_uid=? AND observed_utc>? LIMIT 1',
-                                               (key, now - REFRESH_SECONDS)).fetchone()}
+        # Consult persisted samples so restarts and extra polls respect the same interval.
+        selected = {key: device for key, device in selected.items()
+                    if not self.db.execute('SELECT 1 FROM camera_telemetry_history '
+                                           'WHERE camera_uid=? AND observed_utc>? LIMIT 1',
+                                           (key, now - REFRESH_SECONDS)).fetchone()}
         if selected:
             record_history(self.db, list(selected), list(selected.values()), now)
 

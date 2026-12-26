@@ -43,7 +43,7 @@ def run(args, *, emit=print, now=None):
     if len(matches)!=1:
         emit('Unknown or ambiguous configured camera.')
         return 1
-    uid = matches[0].uid
+    uid = matches[0].queue_key
     mode = 'rw' if args.decision else 'ro'
     with batch_lock(args.queue_db), closing(sqlite3.connect(
             args.queue_db.resolve().as_uri()+'?mode='+mode,uri=True)) as db:

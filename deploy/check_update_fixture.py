@@ -43,7 +43,7 @@ ROUTE = dict(route_name='archiv', recipient='recipient@example.invalid', host='s
 
 
 def append(root, db, name, stamp, *, uncertain=False):
-    uid = 'held' if uncertain else 'fixture'
+    uid = 'ucon:held' if uncertain else 'ucon:fixture'
     path = root/'media'/f'{name}.jpg'
     assert not path.exists()
     Image.new('RGB',(16,16),(stamp % 255,50,100)).save(path,format='JPEG')
@@ -75,7 +75,7 @@ def seed(root):
     queue = root/'data/events.sqlite3'
     assert not queue.exists()
     with closing(open_queue(queue)) as db:
-        init_intake(db,['fixture'],100)
+        init_intake(db,['ucon:fixture'],100)
         init_telemetry(db)
         init_retry(db)
         append(root,db,'first',100)
@@ -137,18 +137,18 @@ def append_next(root, step):
             # Another camera can still submit while this one is held.
             append(root, db, 'uncertain', 350, uncertain=True)
             with db:
-                db.execute("INSERT INTO smtp_pacing VALUES (1,?,'held','archiv')", (360 * 10**9,))
-                route_state.create_event(db, 'held', 'retry', 340, '{"type":1}',
+                db.execute("INSERT INTO smtp_pacing VALUES (1,?,'ucon:held','archiv')", (360 * 10**9,))
+                route_state.create_event(db, 'ucon:held', 'retry', 340, '{"type":1}',
                                          [('archive', 'archive@example.invalid')])
-                db.execute("INSERT INTO download_retries VALUES ('held','retry',345,645,1,345,345,345,'missing')")
+                db.execute("INSERT INTO download_retries VALUES ('ucon:held','retry',345,645,1,345,345,345,'missing')")
         check_holds(db)
 
 
 def check_holds(db):
     from ucon_trailcam_smtp.automatic_receipts import list_uncertain
     from ucon_trailcam_smtp.history_receipts import camera_uncertain
-    assert camera_uncertain(db, 'held') and not camera_uncertain(db, 'fixture')
-    group, = list_uncertain(db, 'held')
+    assert camera_uncertain(db, 'ucon:held') and not camera_uncertain(db, 'ucon:fixture')
+    group, = list_uncertain(db, 'ucon:held')
     assert (group.message_id, group.started_utc, group.items) == (
         '<uncertain@example.invalid>', 360, (('uncertain', 350),))
     assert json.loads(group.route_json) == dict(ROUTE, items=[['uncertain', 350]])

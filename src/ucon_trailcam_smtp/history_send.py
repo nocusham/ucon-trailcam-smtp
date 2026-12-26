@@ -47,9 +47,9 @@ def _credentials(profile, secrets):
 
 
 def _available(db, profile, now):
-    if camera_uncertain(db, profile.uid, profile.recipient):
+    if camera_uncertain(db, profile.queue_key, profile.recipient):
         raise ValueError('Route has unresolved SMTP outcome')
-    if not retry_due(db, profile.uid, profile.route_name, now):
+    if not retry_due(db, profile.queue_key, profile.route_name, now):
         raise ValueError('SMTP route cooldown active')
 
 
@@ -130,7 +130,7 @@ class _RoutePlan:
         self.route = profile.route()
         self.footer = FooterBatch(profile.footer_timezone)
         self.observation = observation
-        self.limit = effective_limit(db, profile.uid, self.route, profile.max_message_bytes)
+        self.limit = effective_limit(db, profile.queue_key, self.route, profile.max_message_bytes)
         self.emit = emit
         self.skipped = False
         self.chunks = deque()
@@ -180,7 +180,7 @@ class _RoutePlan:
 
     def dispatch(self, reserve_group, send_message, password, now):
         p = self.profile
-        uid, name = p.uid, p.route_name
+        uid, name = p.queue_key, p.route_name
         initial_limit = self.limit
         while self.chunks:
             if camera_uncertain(self.db, uid, p.recipient) or not retry_due(self.db, uid, name, now()):
@@ -233,7 +233,7 @@ class _RoutePlan:
 
 
 def _preflight_export(db, jobs, records, observation, resend, allow_unknown, emit):
-    uid = jobs[0][0].uid
+    uid = jobs[0][0].queue_key
     observation = latest_camera_observation(db, uid, observation)
     rows = [_row(rec) for rec in records]
     plans = []
@@ -263,9 +263,9 @@ def _preflight_export(db, jobs, records, observation, resend, allow_unknown, emi
 def send_routes(db, jobs, root, pacer, send_message, *, resend=False, allow_unknown=False, observed=(),
                 sleep=time.sleep, now=lambda: int(time.time()), emit=print, observation=None):
     """Check all routes against one export before reserving any SMTP attempt."""
-    if not jobs or any(profile.uid != jobs[0][0].uid for profile, _ in jobs):
+    if not jobs or any(profile.queue_key != jobs[0][0].queue_key for profile, _ in jobs):
         raise ValueError('Historical delivery requires routes for one camera')
-    uid = jobs[0][0].uid
+    uid = jobs[0][0].queue_key
     records = records_from_export(root, uid)
     by_id = {r['itemid']: r for r in records}
     known = list(observed) + [(r['itemid'], r['et_utc']) for r in records]

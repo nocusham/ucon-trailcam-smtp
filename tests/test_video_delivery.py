@@ -37,6 +37,7 @@ CONFIG_TOML = """timezone = "UTC"
 
 [[cameras]]
 name = "Cam_Video_1"
+provider = "ubox"
 uid = "ubox-cam-1"
 [cameras.download]
 reader = "native"
@@ -172,12 +173,12 @@ class VideoDeliveryTests(unittest.TestCase):
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             route_state.create_event(
-                self.db, route.uid, ident, stamp,
+                self.db, route.queue_key, ident, stamp,
                 json.dumps(event, ensure_ascii=False),
                 [(route.route_name, route.recipient)],
             )
         details = digest_file(jpg_path, validate_original)
-        record_download(self.queue, route.uid, ident, stamp, stamp, jpg_path, details)
+        record_download(self.queue, route.queue_key, ident, stamp, stamp, jpg_path, details)
         return jpg_path
 
     def _run_route(self, route=None, *, send: bool = True, observations=None) -> int:
@@ -198,7 +199,7 @@ class VideoDeliveryTests(unittest.TestCase):
 
     def test_footer_off_and_on_matrix_1_2_3_panels(self):
         record_history(
-            self.db, [self.route.uid],
+            self.db, [self.route.queue_key],
             [{'device_uid': self.route.uid, 'dynamic_info': {'signal': 0}}],
             900,
         )
@@ -314,7 +315,7 @@ class VideoDeliveryTests(unittest.TestCase):
         self.assertEqual(self._run_route(), 0)
         self.assertEqual(self.sent.call_count, 2)
         self.assertLessEqual(message_bytes(self.sent.call_args_list[1].args[0]), advertised)
-        self.assertEqual(effective_limit(self.db, self.route.uid, self.route.route(), 10_000_000), advertised)
+        self.assertEqual(effective_limit(self.db, self.route.queue_key, self.route.route(), 10_000_000), advertised)
         vr, = self._receipt('resize_me')['video_derived']
         self.assertLess(vr['quality'], 85)
 
@@ -358,7 +359,7 @@ class VideoDeliveryTests(unittest.TestCase):
         # Restart blocks resend while uncertain.
         self.assertEqual(self._run_route(), 1)
         self.assertEqual(self.sent.call_count, 3)
-        group, = automatic_receipts.list_uncertain(self.db, self.route.uid)
+        group, = automatic_receipts.list_uncertain(self.db, self.route.queue_key)
         self.assertEqual(automatic_receipts.resolve_uncertain(
             self.db, group, 'accepted', group.started_utc, 'operator-inbox-check'), 1)
         self.assertEqual(self._run_route(), 0)

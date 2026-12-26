@@ -1,4 +1,4 @@
-"""Standalone rendering/calibration and Schema-v2 queue delivery for video-derived JPEGs."""
+"""Standalone rendering/calibration and Schema-v3 queue delivery for video-derived JPEGs."""
 from __future__ import annotations
 
 import argparse
@@ -170,6 +170,7 @@ def _run_queue_mode(args, *, emit) -> int:
     if len(matches) != 1:
         raise DeliveryError('Unknown or ambiguous configured camera')
     profile = matches[0]
+    camera_key = profile.queue_key
     cfg = _config_from_args(args, profile.video_jpeg)
     all_routes = profile.selected()
     selected_routes = profile.selected(args.route)
@@ -197,18 +198,18 @@ def _run_queue_mode(args, *, emit) -> int:
         if args.signal is not None:
             obs_utc = args.signal_observed_utc if args.signal_observed_utc is not None else args.capture_utc
             record_history(
-                db, [profile.uid],
+                db, [camera_key],
                 [{'device_uid': profile.uid, 'dynamic_info': {'signal': args.signal}}],
                 obs_utc,
             )
 
         existing = db.execute(
             'SELECT et_utc, metadata_json FROM events WHERE camera_uid=? AND itemid=?',
-            (profile.uid, clip_id),
+            (camera_key, clip_id),
         ).fetchone()
         has_download = bool(db.execute(
             'SELECT 1 FROM downloads WHERE camera_uid=? AND itemid=?',
-            (profile.uid, clip_id),
+            (camera_key, clip_id),
         ).fetchone())
 
         diagnostics = None
@@ -224,7 +225,7 @@ def _run_queue_mode(args, *, emit) -> int:
 
         if existing is None or not has_download:
             scene, diagnostics = render_clip_scene(
-                resolved_clip, config=cfg, scrub_tokens=(profile.uid, profile.name),
+                resolved_clip, config=cfg, scrub_tokens=(profile.uid, camera_key, profile.name),
             )
             try:
                 base_name = video_attachment_filename(
@@ -261,7 +262,7 @@ def _run_queue_mode(args, *, emit) -> int:
                 with db:
                     db.execute('BEGIN IMMEDIATE')
                     route_state.create_event(
-                        db, profile.uid, clip_id, args.capture_utc, raw_json,
+                        db, camera_key, clip_id, args.capture_utc, raw_json,
                         [(r.route_name, r.recipient) for r in all_routes],
                     )
 
@@ -271,7 +272,7 @@ def _run_queue_mode(args, *, emit) -> int:
                 return dest
 
             store_download(
-                args.queue_db, profile.uid, clip_id,
+                args.queue_db, camera_key, clip_id,
                 args.capture_utc, args.capture_utc, args.output_dir,
                 write_base, validate_original, expected=expected,
             )
@@ -292,7 +293,7 @@ def _run_queue_mode(args, *, emit) -> int:
         )
         route_states = dict(db.execute(
             'SELECT route_name, state FROM event_routes WHERE camera_uid=? AND itemid=?',
-            (profile.uid, clip_id),
+            (camera_key, clip_id),
         ).fetchall())
         status_summary = ','.join(f'{k}:{v}' for k, v in sorted(route_states.items())) or 'none'
         if diagnostics is not None:
@@ -312,7 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--json', action='store_true', help='Standalone mode: print sanitized JSON diagnostics')
 
     parser.add_argument('--config', type=Path, help='Queue mode: path to config.toml')
-    parser.add_argument('--queue-db', type=Path, help='Queue mode: path to Schema-v2 SQLite queue')
+    parser.add_argument('--queue-db', type=Path, help='Queue mode: path to Schema-v3 SQLite queue')
     parser.add_argument('--output-dir', type=Path, help='Queue mode: private media root for base JPEGs')
     parser.add_argument('--camera', help='Configured camera alias (required in queue mode and with --footer)')
     parser.add_argument('--route', help='Queue mode: restrict to one enabled SMTP route')

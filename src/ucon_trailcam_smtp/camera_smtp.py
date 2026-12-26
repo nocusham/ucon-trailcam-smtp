@@ -11,6 +11,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ucon_trailcam_smtp import queue_schema, route_state
+from ucon_trailcam_smtp.cloud_providers import DEFAULT_PROVIDER, camera_key, get_provider
 from ucon_trailcam_smtp.history_receipts import camera_uncertain
 from ucon_trailcam_smtp.local_credentials import read_secret_values
 from ucon_trailcam_smtp.mail_subject import DEFAULT_TIMEZONE
@@ -86,6 +87,11 @@ class Destination:
     timezone: str = DEFAULT_TIMEZONE
     camera_timezone: str | None = None
     image_footer: ImageFooter = ImageFooter()
+    provider: str = DEFAULT_PROVIDER
+
+    @property
+    def queue_key(self) -> str:
+        return camera_key(self.provider, self.uid)
 
     @property
     def footer_timezone(self):
@@ -112,6 +118,11 @@ class Camera:
     camera_timezone: str | None
     image_footer: ImageFooter
     video_jpeg: VideoJpegSettings = VideoJpegSettings()
+    provider: str = DEFAULT_PROVIDER
+
+    @property
+    def queue_key(self) -> str:
+        return camera_key(self.provider, self.uid)
 
     def selected(self, name=None):
         routes = [r for r in self.routes if self.enabled and r.enabled
@@ -212,12 +223,21 @@ def load_profiles(path, *, offline=False):
     default_download = parse_batch_limit(data.get('download'))
     parse_interval(data.get('smtp_pacing'))
     profiles = []
-    names, uids, rw = set(), set(), set()
+    names, camera_keys, rw = set(), set(), set()
     for entry in data['cameras']:
-        if not isinstance(entry, dict) or set(entry) - {'name', 'uid', 'enabled', 'smtp_routes', 'inactivity_warning',
+        if not isinstance(entry, dict) or set(entry) - {'name', 'provider', 'uid', 'enabled', 'smtp_routes', 'inactivity_warning',
                                                        'inactivity_days', 'download', 'image_footer', 'video_jpeg'}:
             raise DeliveryError('Unknown camera option')
+        raw_provider = entry.get('provider')
+        try:
+            provider = get_provider(raw_provider).name
+        except ValueError:
+            raise DeliveryError('Invalid or missing camera provider') from None
         name, uid = string(entry, 'name'), string(entry, 'uid')
+        try:
+            key = camera_key(provider, uid)
+        except ValueError:
+            raise DeliveryError('Invalid camera UID') from None
         enabled = entry.get('enabled', True)
         inactivity_warning = entry.get('inactivity_warning', False)
         inactivity_days = entry.get('inactivity_days', 7)
@@ -226,11 +246,12 @@ def load_profiles(path, *, offline=False):
         if type(enabled) is not bool or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
             raise DeliveryError('Invalid camera name or enabled flag')
         download_limit, reader, camera_zone = camera_download(
-            entry.get('download', {}), default_download, active=enabled and not offline)
-        if name in names or uid in uids:
+            entry.get('download', {}), default_download,
+            active=enabled and provider == 'ucon' and not offline)
+        if name in names or key in camera_keys:
             raise DeliveryError('Duplicate camera name or UID')
         names.add(name)
-        uids.add(uid)
+        camera_keys.add(key)
         footer = parse_image_footer(entry.get('image_footer', {}))
         video_jpeg = parse_video_jpeg(entry.get('video_jpeg', {}))
         raw_routes = entry.get('smtp_routes')
@@ -286,11 +307,12 @@ def load_profiles(path, *, offline=False):
             recipients.add(recipient.lower())
             routes.append(Destination(name, uid, active, host, port, security, sender, recipient,
                                       username, password_env, mode, limit, route_name, password,
-                                      max_message_bytes, timezone, camera_zone, effective))
+                                      max_message_bytes, timezone, camera_zone, effective, provider=provider))
         if enabled and not any(r.enabled for r in routes):
             raise DeliveryError('Enabled camera requires an enabled SMTP route')
         profiles.append(Camera(name, uid, enabled, tuple(routes), inactivity_warning, inactivity_days,
-                               download_limit, timezone, reader, camera_zone, footer, video_jpeg))
+                               download_limit, timezone, reader, camera_zone, footer, video_jpeg,
+                               provider=provider))
     return profiles
 
 
@@ -302,9 +324,9 @@ def warn_plaintext(profiles, *, emit=print):
 
 
 def warn_paused(db, profiles, days, now, *, emit=print):
-    active = {(p.uid, r.route_name) for p in profiles for r in p.selected()}
-    aliases = {p.uid: p.name for p in profiles}
-    present = {(p.uid, r.route_name) for p in profiles for r in p.routes}
+    active = {(p.queue_key, r.route_name) for p in profiles for r in p.selected()}
+    aliases = {p.queue_key: p.name for p in profiles}
+    present = {(p.queue_key, r.route_name) for p in profiles for r in p.routes}
     rows = db.execute("""SELECT camera_uid,route_name,
         SUM(r.state='open'), MIN(CASE WHEN r.state='open' THEN et_utc END),
         SUM(r.state='uncertain'),SUM(r.state='smtp_oversize')
@@ -341,18 +363,18 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
     for p in selected:
         label = f'{p.name}/{p.route_name}'
         held, = db.execute("SELECT COUNT(*) FROM event_routes WHERE camera_uid=? AND route_name=? "
-                           "AND state='smtp_oversize'", (p.uid, p.route_name)).fetchone()
+                           "AND state='smtp_oversize'", (p.queue_key, p.route_name)).fetchone()
         if held:
             emit(f'Camera {label}: SMTP size holds={held}; originals retained.')
-        if not preview_sent and camera_uncertain(db, p.uid, p.recipient):
+        if not preview_sent and camera_uncertain(db, p.queue_key, p.recipient):
             emit(f'Camera {label}: blocked by uncertain delivery; no SMTP')
             failed = True
             continue
-        if send_enabled and not retry_due(db, p.uid, p.route_name, int(time.time())):
+        if send_enabled and not retry_due(db, p.queue_key, p.route_name, int(time.time())):
             emit(f'Camera {label}: SMTP retry not due; deferred.')
             continue
         limit = 1 if send_enabled and pacer and p.mode == 'single' else p.limit
-        items = ready_rows(db, begin, end, limit, state, camera_uid=p.uid, route_name=p.route_name,
+        items = ready_rows(db, begin, end, limit, state, camera_uid=p.queue_key, route_name=p.route_name,
                            for_delivery=send_enabled, emit=emit)
         if not items:
             continue
@@ -366,7 +388,7 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
     if send_enabled and pacer is not None:
         last = pacer.last_target()
         def order(job):
-            key = job[0].uid, job[0].route_name
+            key = job[0].queue_key, job[0].route_name
             return key <= last, key
         jobs.sort(key=order)
     for p, items, password in jobs:
@@ -390,7 +412,7 @@ def route_batch(db, profiles, begin, end, *, preview_sent=False, send_enabled=Fa
                            send=send if send_enabled else None, route=p.route(), emit=emit, pacer=pacer,
                            max_message_bytes=p.max_message_bytes, timezone=p.timezone,
                            footer_timezone=p.footer_timezone,
-                           observation=observations.get(p.uid) if observations else None)
+                           observation=observations.get(p.queue_key) if observations else None)
         except sqlite3.Error:
             raise
         except Exception as exc:

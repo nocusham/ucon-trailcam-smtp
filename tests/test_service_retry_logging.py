@@ -25,17 +25,19 @@ class ServiceRetryLoggingTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.now = 200 * 86400
         self.uid = 'PRIVATE-UID'
+        self.queue_key = f'ucon:{self.uid}'
         self.ids = ['PRIVATE-ITEM-1', 'PRIVATE-ITEM-2']
         with self.db:
             initialize(self.db)
             seed_many(self.db, [
-                (self.uid, ident, self.now-60+i, 'pending', json.dumps({'type':1}))
+                (self.queue_key, ident, self.now-60+i, 'pending', json.dumps({'type':1}))
                 for i,ident in enumerate(self.ids)])
         init_retry(self.db)
         self.args = SimpleNamespace(batch_limit=None, queue_db=root/'unused.sqlite3',
                                     output_dir=root/'unused-media')
         self.profile = SimpleNamespace(selected=lambda: [SimpleNamespace(route_name='primary')],
-                                       uid=self.uid,name='fixture',download_batch_limit=3,reader='native')
+                                       provider='ucon', uid=self.uid, queue_key=self.queue_key,
+                                       name='fixture', download_batch_limit=3, reader='native')
         self.devices = [{'device_uid':self.uid,'device_pwd':'PRIVATE-PASSWORD'}]
         self.policy = RetryPolicy()
         self.settings = AlertSettings(enabled=True)

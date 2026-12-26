@@ -14,7 +14,7 @@ class HistoryResolutionTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         initialize(self.db)
 
-    def reserve(self, uid='a', message='m', ids=('one','two'), now=200, **kwargs):
+    def reserve(self, uid='ucon:a', message='m', ids=('one','two'), now=200, **kwargs):
         records = [dict(camera_uid=uid,itemid=ident,et_utc=100,
                         metadata=dict(itemid=ident,et_utc=100,type=1),
                         path='/fixture/export.jpg',sha256='a'*64,size=123)
@@ -28,51 +28,51 @@ class HistoryResolutionTests(unittest.TestCase):
 
     def test_list_empty_queue_is_read_only(self):
         self.db.execute('PRAGMA query_only=ON')
-        self.assertEqual(list_uncertain(self.db,'a'),[])
+        self.assertEqual(list_uncertain(self.db,'ucon:a'),[])
         self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
 
     def test_group_listing_and_acceptance_are_camera_scoped(self):
         self.reserve()
-        self.reserve(uid='b')
+        self.reserve(uid='ucon:b')
         self.db.execute('PRAGMA query_only=ON')
-        group, = list_uncertain(self.db,'a')
+        group, = list_uncertain(self.db,'ucon:a')
         self.assertEqual(group.items,(('one',100),('two',100)))
         self.assertEqual(group.started_utc,200)
         self.db.execute('PRAGMA query_only=OFF')
         self.assertEqual(resolve_uncertain(self.db,group,'accepted',300),2)
-        self.assertEqual(self.rows(),[('a','one','m',300),('a','two','m',300),
-                                      ('b','one','m',None),('b','two','m',None)])
-        self.assertFalse(camera_uncertain(self.db,'a'))
-        self.assertTrue(camera_uncertain(self.db,'b'))
+        self.assertEqual(self.rows(),[('ucon:a','one','m',300),('ucon:a','two','m',300),
+                                      ('ucon:b','one','m',None),('ucon:b','two','m',None)])
+        self.assertFalse(camera_uncertain(self.db,'ucon:a'))
+        self.assertTrue(camera_uncertain(self.db,'ucon:b'))
 
     def test_not_submitted_preserves_earlier_success_and_original_receipt(self):
         with self.db:
-            seed(self.db, 'a', 'one', 100, 'sent', accepted=102, message_id='original')
-            self.db.execute("INSERT INTO downloads VALUES ('a','one',100,'x','x',1,1,1)")
+            seed(self.db, 'ucon:a', 'one', 100, 'sent', accepted=102, message_id='original')
+            self.db.execute("INSERT INTO downloads VALUES ('ucon:a','one',100,'x','x',1,1,1)")
         self.reserve(message='prior',ids=('one',),resend=True)
-        finish(self.db,'a','prior',201,1,name='primary')
+        finish(self.db,'ucon:a','prior',201,1,name='primary')
         self.reserve(message='retry',resend=True,now=202)
-        group, = list_uncertain(self.db,'a')
+        group, = list_uncertain(self.db,'ucon:a')
         self.assertEqual(resolve_uncertain(self.db,group,'not-submitted',300),2)
-        self.assertEqual(self.rows(),[('a','one','prior',201)])
+        self.assertEqual(self.rows(),[('ucon:a','one','prior',201)])
         self.assertEqual(self.db.execute('SELECT * FROM deliveries').fetchall(),
-                         [('a','primary','one','original',1,102)])
+                         [('ucon:a','primary','one','original',1,102)])
         self.assertEqual(self.db.execute('SELECT state FROM events').fetchall(),[('sent',)])
 
     def test_acceptance_preserves_automatic_event_and_receipt(self):
         with self.db:
-            seed(self.db, 'a', 'one', 100, 'sent', accepted=102, message_id='original')
-            self.db.execute("INSERT INTO downloads VALUES ('a','one',100,'x','x',1,1,1)")
+            seed(self.db, 'ucon:a', 'one', 100, 'sent', accepted=102, message_id='original')
+            self.db.execute("INSERT INTO downloads VALUES ('ucon:a','one',100,'x','x',1,1,1)")
         self.reserve(resend=True)
-        group, = list_uncertain(self.db,'a')
+        group, = list_uncertain(self.db,'ucon:a')
         resolve_uncertain(self.db,group,'accepted',300)
         self.assertEqual(self.db.execute('SELECT * FROM deliveries').fetchall(),
-                         [('a','primary','one','original',1,102)])
+                         [('ucon:a','primary','one','original',1,102)])
         self.assertEqual(self.db.execute('SELECT state FROM events').fetchall(),[('sent',)])
 
     def test_stale_snapshot_refuses_changed_membership(self):
         self.reserve()
-        group, = list_uncertain(self.db,'a')
+        group, = list_uncertain(self.db,'ucon:a')
         with self.db:
             self.db.execute("DELETE FROM historical_deliveries WHERE itemid='two'")
         before = self.rows()
@@ -82,19 +82,19 @@ class HistoryResolutionTests(unittest.TestCase):
 
     def test_mixed_group_is_refused_without_partial_update(self):
         self.reserve()
-        group, = list_uncertain(self.db,'a')
+        group, = list_uncertain(self.db,'ucon:a')
         with self.db:
             self.db.execute("UPDATE historical_deliveries SET accepted_utc=201 WHERE itemid='one'")
         before = self.rows()
         with self.assertRaisesRegex(ValueError,'not consistently unresolved'):
-            list_uncertain(self.db,'a')
+            list_uncertain(self.db,'ucon:a')
         with self.assertRaisesRegex(ValueError,'not consistently unresolved'):
             resolve_uncertain(self.db,group,'not-submitted',300)
         self.assertEqual(self.rows(),before)
 
     def test_invalid_decision_time_and_repeated_resolution_refused(self):
         self.reserve()
-        group, = list_uncertain(self.db,'a')
+        group, = list_uncertain(self.db,'ucon:a')
         before = self.rows()
         for decision,now in [('unknown',300),('accepted',199),('accepted',True)]:
             with self.subTest(decision=decision,now=now):
@@ -104,11 +104,11 @@ class HistoryResolutionTests(unittest.TestCase):
         resolve_uncertain(self.db,group,'accepted',300)
         with self.assertRaises(ValueError):
             resolve_uncertain(self.db,group,'not-submitted',301)
-        self.assertEqual(self.rows(),[('a','one','m',300),('a','two','m',300)])
+        self.assertEqual(self.rows(),[('ucon:a','one','m',300),('ucon:a','two','m',300)])
 
     def test_group_update_failure_rolls_back_all_rows(self):
         self.reserve()
-        group, = list_uncertain(self.db,'a')
+        group, = list_uncertain(self.db,'ucon:a')
         with self.db:
             self.db.execute("""CREATE TRIGGER fixture_fail BEFORE UPDATE ON historical_deliveries
                 WHEN NEW.itemid='two' BEGIN SELECT RAISE(ABORT,'fixture'); END""")
@@ -120,8 +120,8 @@ class HistoryResolutionTests(unittest.TestCase):
 
     def test_existing_transaction_not_rolled_back(self):
         self.reserve()
-        group, = list_uncertain(self.db,'a')
-        seed(self.db, 'b', 'x', 100)
+        group, = list_uncertain(self.db,'ucon:a')
+        seed(self.db, 'ucon:b', 'x', 100)
         with self.assertRaisesRegex(ValueError,'idle transaction'):
             resolve_uncertain(self.db,group,'accepted',300)
         self.assertTrue(self.db.in_transaction)

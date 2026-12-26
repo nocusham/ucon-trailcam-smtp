@@ -35,20 +35,20 @@ class HistoryRetentionTests(unittest.TestCase):
         path=None
         with self.db:
             if state is not None:
-                seed(self.db, 'a', ident, stamp, state, json.dumps(meta))
+                seed(self.db, 'ucon:a', ident, stamp, state, json.dumps(meta))
             if original:
-                key=hashlib.sha256(json.dumps(['a',ident]).encode()).hexdigest()
+                key=hashlib.sha256(json.dumps(['ucon:a',ident]).encode()).hexdigest()
                 path=self.root/key/'attempt-test'/'original.jpg'
                 path.parent.parent.mkdir(mode=0o700)
                 path.parent.mkdir(mode=0o700)
                 path.write_bytes(b'original')
                 self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,1,1)',
-                    ('a',ident,self.db.execute('SELECT count(*) FROM downloads').fetchone()[0],str(path),hashlib.sha256(b'original').hexdigest(),8))
-        rec=dict(camera_uid='a',itemid=ident,et_utc=stamp,metadata=meta,
+                    ('ucon:a',ident,self.db.execute('SELECT count(*) FROM downloads').fetchone()[0],str(path),hashlib.sha256(b'original').hexdigest(),8))
+        rec=dict(camera_uid='ucon:a',itemid=ident,et_utc=stamp,metadata=meta,
                  path=str(self.external),sha256=hashlib.sha256(self.external.read_bytes()).hexdigest(),size=self.external.stat().st_size)
-        reserve(self.db,'a',[rec],ident,accepted if accepted else self.now-1,ROUTE,allow_unknown=True)
+        reserve(self.db,'ucon:a',[rec],ident,accepted if accepted else self.now-1,ROUTE,allow_unknown=True)
         if accepted:
-            finish(self.db,'a',ident,accepted,1,name='primary')
+            finish(self.db,'ucon:a',ident,accepted,1,name='primary')
         return path
 
     def clean(self,apply=True):
@@ -67,7 +67,7 @@ class HistoryRetentionTests(unittest.TestCase):
         self.assertFalse(a.exists())
         self.assertTrue(b.exists() and self.external.exists())
         self.assertEqual(dict(self.db.execute('SELECT itemid,state FROM events')),{'a':'sent_manual','b':'sent_manual'})
-        self.assertEqual(local_events(self.db,'a',1,self.now),{'a':(self.now-100*DAY,'sent_history'),'b':(self.now-100*DAY,'sent_history')})
+        self.assertEqual(local_events(self.db,'ucon:a',1,self.now),{'a':(self.now-100*DAY,'sent_history'),'b':(self.now-100*DAY,'sent_history')})
 
     def test_unresolved_protects_original_and_metadata(self):
         a=self.add('a',100,None)
@@ -82,7 +82,7 @@ class HistoryRetentionTests(unittest.TestCase):
         a.write_bytes(b'changed!')
         self.assertEqual(self.clean(),(0,0,1))
         self.prune()
-        self.assertTrue(protected(self.db,'a','a',ADDRESS))
+        self.assertTrue(protected(self.db,'ucon:a','a',ADDRESS))
         self.assertTrue(a.exists())
 
     def test_reconciled_cleanup_and_receipt_retirement(self):
@@ -101,7 +101,7 @@ class HistoryRetentionTests(unittest.TestCase):
         self.clean()
         self.prune()
         self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
-        self.assertEqual(local_events(self.db,'a',1,self.now),{'a':(stamp,'sent_history')})
+        self.assertEqual(local_events(self.db,'ucon:a',1,self.now),{'a':(stamp,'sent_history')})
         self.now+=71*DAY
         self.prune()
         self.assertEqual(self.db.execute('SELECT count(*) FROM events').fetchone(),(0,))
@@ -121,7 +121,7 @@ class HistoryRetentionTests(unittest.TestCase):
                 self.clean()
         self.assertFalse(a.exists())
         self.prune()
-        self.assertTrue(protected(self.db,'a','a',ADDRESS))
+        self.assertTrue(protected(self.db,'ucon:a','a',ADDRESS))
         self.assertEqual(self.clean(),(1,8,0))
         self.prune()
         self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
@@ -132,15 +132,15 @@ class HistoryRetentionTests(unittest.TestCase):
         path=self.add('a',stamp,self.now-2*DAY)
         with self.db:
             self.db.execute("UPDATE events SET state='sent' WHERE itemid='a'")
-            self.db.execute("INSERT INTO deliveries VALUES ('a','primary','a','mid',1,?)",(self.now-99*DAY,))
-            self.db.execute("INSERT INTO delivery_routes VALUES ('a','primary','a',?)",
+            self.db.execute("INSERT INTO deliveries VALUES ('ucon:a','primary','a','mid',1,?)",(self.now-99*DAY,))
+            self.db.execute("INSERT INTO delivery_routes VALUES ('ucon:a','primary','a',?)",
                             (snapshot(ROUTE, [('a',stamp)]),))
         self.assertEqual(self.clean(),(1,8,0))
         self.prune()
         self.assertFalse(path.exists())
         self.assertEqual(self.db.execute('SELECT count(*) FROM deliveries').fetchone(),(0,))
-        self.assertTrue(protected(self.db,'a','a',ADDRESS))
-        self.assertEqual(local_events(self.db,'a',1,self.now),{'a':(stamp,'sent_history')})
+        self.assertTrue(protected(self.db,'ucon:a','a',ADDRESS))
+        self.assertEqual(local_events(self.db,'ucon:a',1,self.now),{'a':(stamp,'sent_history')})
         self.now+=89*DAY
         self.prune()
         self.assertIsNone(self.db.execute('SELECT 1 FROM historical_deliveries').fetchone())
@@ -162,5 +162,5 @@ class HistoryRetentionTests(unittest.TestCase):
         self.assertEqual(self.clean(),(0,0,1))
         self.prune()
         self.assertTrue(path.exists())
-        self.assertTrue(protected(self.db,'a','a',ADDRESS))
+        self.assertTrue(protected(self.db,'ucon:a','a',ADDRESS))
         self.assertTrue(self.external.exists())

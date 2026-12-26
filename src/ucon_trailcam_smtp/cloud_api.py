@@ -1,4 +1,5 @@
 """Account-scoped UBIA REST API (Ucon and UBox), shared by intake and CLI tools."""
+from dataclasses import dataclass
 import re
 from uuid import uuid4
 
@@ -12,6 +13,13 @@ from ucon_trailcam_smtp.cloud_providers import (
 )
 from ucon_trailcam_smtp.safe_diagnostics import error_kind
 from ucon_trailcam_smtp.camera_selection import SelectionError, select_device
+
+
+@dataclass(frozen=True)
+class ProviderSession:
+    provider: str
+    headers: dict[str, str]
+    api_origin: str
 
 
 class ApiError(Exception):
@@ -68,7 +76,7 @@ def _extract_session(login, fallback_uuid):
     return token, session_uuid
 
 
-async def discover_devices(client, account, password, *, provider=DEFAULT_PROVIDER):
+async def open_session(client, account, password, *, provider=DEFAULT_PROVIDER) -> tuple[ProviderSession, list]:
     spec = get_provider(provider)
     app_uuid = str(uuid4())
     login = await _post_provider(
@@ -84,19 +92,32 @@ async def discover_devices(client, account, password, *, provider=DEFAULT_PROVID
         api_origin = resolve_api_origin(spec, login)
     except DisallowedApiHostError:
         raise ApiError('login: disallowed API host', stage='login', diagnostic_kind='disallowed_host') from None
-    headers = spec.headers(session_uuid, token)
-    if spec.name == DEFAULT_PROVIDER:
-        return headers, await list_devices(client, headers)
-    return headers, await list_devices(client, headers, provider=spec.name, origin=api_origin)
+    session = ProviderSession(spec.name, spec.headers(session_uuid, token), api_origin)
+    devices = await list_devices(client, session.headers, provider=spec.name, origin=session.api_origin)
+    return session, devices
 
 
-async def list_devices(client, headers, *, provider=DEFAULT_PROVIDER, origin=None):
-    spec = get_provider(provider)
-    target_origin = spec.login_origin if origin is None else origin
+async def discover_devices(client, account, password, *, provider=DEFAULT_PROVIDER):
+    session, devices = await open_session(client, account, password, provider=provider)
+    return session.headers, devices
+
+
+async def list_devices(client, headers, *, provider=None, origin=None):
+    if isinstance(headers, ProviderSession):
+        if provider is not None and headers.provider != provider:
+            raise ApiError('device discovery: provider mismatch', stage='device discovery',
+                           diagnostic_kind='disallowed_host')
+        spec = get_provider(headers.provider)
+        target_origin = headers.api_origin if origin is None else origin
+        auth_headers = headers.headers
+    else:
+        spec = get_provider(DEFAULT_PROVIDER if provider is None else provider)
+        target_origin = spec.login_origin if origin is None else origin
+        auth_headers = headers
     if target_origin not in spec.allowed_origins:
         raise ApiError('device discovery: disallowed API host', stage='device discovery',
                        diagnostic_kind='disallowed_host')
-    return (await _post_provider(client, spec.devices_path, headers, {},
+    return (await _post_provider(client, spec.devices_path, auth_headers, {},
                                  'device discovery', origin=target_origin)).get('infos')
 
 

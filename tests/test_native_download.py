@@ -43,10 +43,12 @@ from .test_dl04_original import (
 from .test_dl04_sd import T, page, split_list
 
 PKG = 'ucon_trailcam_smtp.'
+KEY = f'ucon:{UID}'
 SECOND = jpeg((500, 300), 'red')
 CONFIG = f'''timezone = "Asia/Tokyo"
 [[cameras]]
 name = "fixture"
+provider = "ucon"
 uid = "{UID}"
 [[cameras.smtp_routes]]
 name = "primary"
@@ -111,7 +113,7 @@ class ServiceTests(unittest.TestCase):
         self.clock = Clock()
         self.configure()
         with closing(open_queue(self.queue)) as db:
-            init_intake(db, [UID], T - 60)
+            init_intake(db, [KEY], T - 60)
         self.devices = [{'device_uid': 'other'}, {'device_uid': UID, 'device_pwd': PASSWORD}]
         self.items = [item('first', STAMP)]
         self.calls = []
@@ -244,7 +246,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.lookup.await_count, 2)
         with batch_lock(self.queue), closing(open_queue(self.queue)) as db:
             cleanup(db, self.media, parse_retention({}), self.now + 100 * 86400, apply=True, emit=lambda _: None)
-            group, = automatic_receipts.list_uncertain(db, UID)
+            group, = automatic_receipts.list_uncertain(db, KEY)
             self.assertEqual(automatic_receipts.resolve_uncertain(db, group, 'accepted', self.now, 'fixture'), 2)
         self.assertTrue(all(Path(p).is_file() for p, in self.sql('SELECT path FROM downloads')))
         self.invoke('--send')
@@ -271,7 +273,7 @@ class ServiceTests(unittest.TestCase):
         self.invoke('--send', expect=1)
         self.assertEqual(set(self.states().values()), {'uncertain'})
         with batch_lock(self.queue), closing(open_queue(self.queue)) as db:
-            group, = history_receipts.list_uncertain(db, UID)
+            group, = history_receipts.list_uncertain(db, KEY)
             self.assertEqual(history_receipts.resolve_uncertain(db, group, 'accepted', self.now), 2)
         self.invoke('--send')
         self.invoke('--send', history=True)
@@ -404,7 +406,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.states(), {})
 
     def test_neighbor_outside_batch_including_same_second_and_other_state(self):
-        ingest_events(self.queue, UID, [item('other', STAMP)], routes=load_profiles(self.config)[0].selected())
+        ingest_events(self.queue, KEY, [item('other', STAMP)], routes=load_profiles(self.config)[0].selected())
         with closing(open_queue(self.queue)) as db, db:
             db.execute("UPDATE events SET state='expired'")
             db.execute("UPDATE event_routes SET state='expired'")
@@ -537,12 +539,12 @@ class ServiceTests(unittest.TestCase):
 
     def test_historical_only_identity_competes_at_four_second_boundary(self):
         prior = item('prior', STAMP - 2)
-        rec = {'camera_uid': UID, 'itemid': 'prior', 'et_utc': STAMP - 2, 'metadata': prior,
+        rec = {'camera_uid': KEY, 'itemid': 'prior', 'et_utc': STAMP - 2, 'metadata': prior,
                    'path': 'private.jpg', 'sha256': 'a' * 64, 'size': 1}
         with batch_lock(self.queue), closing(open_queue(self.queue)) as db:
-            history_receipts.reserve(db, UID, [rec], 'prior-message', self.now,
+            history_receipts.reserve(db, KEY, [rec], 'prior-message', self.now,
                                      load_profiles(self.config)[0].routes[0].route(), allow_unknown=True)
-            history_receipts.finish(db, UID, 'prior-message', self.now, 1, name='primary')
+            history_receipts.finish(db, KEY, 'prior-message', self.now, 1, name='primary')
         self.items = [item('first', STAMP + 2)]
         peer = self.peer()
         self.invoke(expect=1)

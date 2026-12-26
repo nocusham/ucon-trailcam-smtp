@@ -46,7 +46,7 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.now = 200*DAY
         self.stamp = self.now-20*DAY
-        init_intake(self.db,['a'],self.stamp-1)
+        init_intake(self.db,['ucon:a'],self.stamp-1)
         init_telemetry(self.db)
         init_retry(self.db)
         self.export = self.root/'external.jpg'
@@ -54,7 +54,7 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.policy = parse_retention({'delivery_receipt_days':7,'metadata_days':7})
 
     def record(self,ident,stamp):
-        return dict(camera_uid='a',itemid=ident,et_utc=stamp,
+        return dict(camera_uid='ucon:a',itemid=ident,et_utc=stamp,
                     metadata=dict(itemid=ident,et_utc=stamp,type=1),
                     path=str(self.export),sha256=hashlib.sha256(self.export.read_bytes()).hexdigest(),
                     size=self.export.stat().st_size)
@@ -64,29 +64,29 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         if state is None:
             return rec,None
         with self.db:
-            seed(self.db, 'a', ident, stamp, state, json.dumps(rec['metadata']),
+            seed(self.db, 'ucon:a', ident, stamp, state, json.dumps(rec['metadata']),
                  message_id='automatic', accepted=stamp+1)
             if state not in ('downloaded','sent'):
                 return rec,None
             self.db.execute(DDL['downloads'])
-            key = hashlib.sha256(json.dumps(['a',ident]).encode()).hexdigest()
+            key = hashlib.sha256(json.dumps(['ucon:a',ident]).encode()).hexdigest()
             path = self.media/key/'attempt-fixture'/'image.jpg'
             path.parent.parent.mkdir(mode=0o700)
             path.parent.mkdir(mode=0o700)
             path.write_bytes(b'original')
             path.chmod(0o600)
             self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
-                ('a',ident,stamp,str(path),hashlib.sha256(b'original').hexdigest(),8,2,2))
+                ('ucon:a',ident,stamp,str(path),hashlib.sha256(b'original').hexdigest(),8,2,2))
             return rec,path
 
     def reserve(self,*records,resend=False):
         with batch_lock(self.queue):
-            reserve(self.db,'a',records,'<fixture@example.invalid>',self.now-2*DAY,ROUTE,
+            reserve(self.db,'ucon:a',records,'<fixture@example.invalid>',self.now-2*DAY,ROUTE,
                     resend=resend,allow_unknown=True)
 
     def resolve(self,decision):
         with batch_lock(self.queue):
-            group, = list_uncertain(self.db,'a')
+            group, = list_uncertain(self.db,'ucon:a')
             return resolve_uncertain(self.db,group,decision,self.now)
 
     def clean(self,now):
@@ -101,18 +101,18 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         return dict(self.db.execute('SELECT itemid,state FROM events'))
 
     def ready(self):
-        return ready_rows(self.db,1,self.now+1,10,camera_uid='a')
+        return ready_rows(self.db,1,self.now+1,10,camera_uid='ucon:a')
 
     def test_confirmed_group_blocks_automatic_work_before_and_after_retention(self):
         pending,_ = self.add('pending',self.stamp,'pending')
         downloaded,path = self.add('downloaded',self.stamp+1,'downloaded')
         self.reserve(pending,downloaded)
         self.assertEqual(self.resolve('accepted'),2)
-        self.assertFalse(camera_uncertain(self.db,'a'))
-        self.assertIsNone(plan_download(self.db,'a',self.now,3))
+        self.assertFalse(camera_uncertain(self.db,'ucon:a'))
+        self.assertIsNone(plan_download(self.db,'ucon:a',self.now,3))
         self.assertEqual(self.ready(),[])
         with self.assertRaisesRegex(DeliveryError,'Historical receipt'):
-            begin_delivery(self.db,[('a','downloaded',self.stamp+1)],'automatic',ROUTE)
+            begin_delivery(self.db,[('ucon:a','downloaded',self.stamp+1)],'automatic',ROUTE)
         self.assertEqual(self.clean(self.now+DAY-1),(0,0,0))
         self.assertTrue(path.exists())
         self.assertEqual(self.states(),{'pending':'sent_history','downloaded':'sent_manual'})
@@ -121,7 +121,7 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.prune(self.now+7*DAY)
         self.assertEqual(self.states(),{'pending':'sent_history','downloaded':'sent_history'})
         self.assertEqual(self.db.execute('SELECT count(*) FROM historical_deliveries').fetchone(),(0,))
-        self.assertIsNone(plan_download(self.db,'a',self.now+7*DAY,3))
+        self.assertIsNone(plan_download(self.db,'ucon:a',self.now+7*DAY,3))
         self.assertEqual(self.ready(),[])
         self.assertEqual(self.export.read_bytes(),b'external export')
 
@@ -129,31 +129,31 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         pending,_ = self.add('pending',self.stamp,'pending')
         downloaded,path = self.add('downloaded',self.stamp+1,'downloaded')
         self.reserve(pending,downloaded)
-        record_setup_failure(self.db,'a','primary',self.now-1)
+        record_setup_failure(self.db,'ucon:a','primary',self.now-1)
         self.assertEqual(self.resolve('not-submitted'),2)
         self.assertEqual(self.states(),{'pending':'pending','downloaded':'downloaded'})
-        self.assertIsNone(plan_download(self.db,'a',self.now,3))
+        self.assertIsNone(plan_download(self.db,'ucon:a',self.now,3))
         with self.db:
-            self.db.execute('UPDATE cloud_cursors SET last_end=? WHERE camera_uid=?', (self.now, 'a'))
-        self.assertEqual(plan_download(self.db,'a',self.now,3)[2],['pending'])
+            self.db.execute('UPDATE cloud_cursors SET last_end=? WHERE camera_uid=?', (self.now, 'ucon:a'))
+        self.assertEqual(plan_download(self.db,'ucon:a',self.now,3)[2],['pending'])
         self.assertEqual([row[1] for row in self.ready()],['downloaded'])
-        self.assertFalse(retry_due(self.db,'a','primary',self.now))
-        self.assertTrue(retry_due(self.db,'a','primary',self.now+300))
+        self.assertFalse(retry_due(self.db,'ucon:a','primary',self.now))
+        self.assertTrue(retry_due(self.db,'ucon:a','primary',self.now+300))
         self.assertTrue(path.exists() and self.export.exists())
 
     def test_cloud_only_confirmation_blocks_later_cloud_replay(self):
         rec,_ = self.add('late',self.stamp,None)
         self.reserve(rec)
         self.resolve('accepted')
-        self.assertEqual(local_events(self.db,'a',1,self.now+1),{'late':(self.stamp,'sent_history')})
+        self.assertEqual(local_events(self.db,'ucon:a',1,self.now+1),{'late':(self.stamp,'sent_history')})
         photo = dict(rec['metadata'],uid='a')
-        self.assertEqual(ingest(self.queue,'a',[photo]),(1,0,0,0))
-        self.assertIsNone(plan_download(self.db,'a',self.now,3))
+        self.assertEqual(ingest(self.queue,'ucon:a',[photo]),(1,0,0,0))
+        self.assertIsNone(plan_download(self.db,'ucon:a',self.now,3))
         self.clean(self.now)
         self.prune(self.now+7*DAY)
         self.assertEqual(self.states(),{'late':'sent_history'})
-        self.assertEqual(ingest(self.queue,'a',[photo]),(0,1,0,0))
-        self.assertIsNone(plan_download(self.db,'a',self.now+7*DAY,3))
+        self.assertEqual(ingest(self.queue,'ucon:a',[photo]),(0,1,0,0))
+        self.assertIsNone(plan_download(self.db,'ucon:a',self.now+7*DAY,3))
 
     def test_backup_refused_until_acceptance_then_verified_with_real_schema(self):
         rec,path = self.add('downloaded',self.stamp,'downloaded')
@@ -165,14 +165,14 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.resolve('accepted')
         before = self.root/'before-cleanup'
         self.assertEqual(create_backup(self.config,self.state,before),{'sent_manual':1})
-        self.assertEqual(check_backup_schema(before),{'schema_contract':2,'tables':23})
+        self.assertEqual(check_backup_schema(before),{'schema_contract':3,'tables':23})
         self.clean(self.now+DAY)
         self.assertFalse(path.exists())
         backup = self.root/'backup'
         self.assertEqual(create_backup(self.config,self.state,backup),{'sent_manual':1})
         manifest = verify_backup(backup)
         self.assertNotIn('state/media/external.jpg',manifest['files'])
-        self.assertEqual(check_backup_schema(backup),{'schema_contract':2,'tables':23})
+        self.assertEqual(check_backup_schema(backup),{'schema_contract':3,'tables':23})
         with closing(sqlite3.connect(backup/'state/events.sqlite3')) as snapshot:
             self.assertEqual(snapshot.execute('SELECT accepted_utc FROM historical_deliveries').fetchone(),
                              (self.now,))
@@ -185,7 +185,7 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.resolve('not-submitted')
         backup = self.root/'backup'
         self.assertEqual(create_backup(self.config,self.state,backup),{'downloaded':1})
-        self.assertEqual(check_backup_schema(backup),{'schema_contract':2,'tables':23})
+        self.assertEqual(check_backup_schema(backup),{'schema_contract':3,'tables':23})
         self.assertEqual((backup/'state/media'/path.relative_to(self.media)).read_bytes(),b'original')
         with closing(sqlite3.connect(backup/'state/events.sqlite3')) as snapshot:
             self.assertEqual(snapshot.execute('SELECT count(*) FROM historical_deliveries').fetchone(),(0,))
@@ -217,7 +217,7 @@ class HistoryResolutionIntegrationTests(unittest.TestCase):
         self.assertEqual(self.clean(self.now),(0,0,0))
         self.assertEqual(self.clean(self.now+DAY),(1,8,0))
         self.prune(self.now+DAY)
-        self.assertTrue(protected(self.db,'a','sent',ADDRESS))
+        self.assertTrue(protected(self.db,'ucon:a','sent',ADDRESS))
         self.assertEqual(self.states(),{'sent':'sent_history'})
         self.assertEqual(self.db.execute('SELECT accepted_utc FROM historical_deliveries').fetchone(),
                          (self.now,))

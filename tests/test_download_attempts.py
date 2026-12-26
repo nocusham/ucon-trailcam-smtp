@@ -28,7 +28,7 @@ class AttemptTests(unittest.TestCase):
         self.now = 20 * DAY
 
     def add(self, ident, *, age=7, name='photo.jpg', register=True):
-        key = hashlib.sha256(json.dumps(['cam',ident]).encode()).hexdigest()
+        key = hashlib.sha256(json.dumps(['ucon:cam',ident]).encode()).hexdigest()
         attempt = self.root / key / 'attempt-test'
         attempt.parent.mkdir(mode=0o700)
         attempt.mkdir(mode=0o700)
@@ -37,7 +37,7 @@ class AttemptTests(unittest.TestCase):
             os.utime(attempt / name, (self.now-age*DAY,)*2)
         os.utime(attempt, (self.now-age*DAY,)*2)
         if register:
-            register_attempt(self.path, 'cam', ident, attempt)
+            register_attempt(self.path, 'ucon:cam', ident, attempt)
             with self.db:
                 self.db.execute('UPDATE download_attempts SET created_utc=? WHERE path=?',
                                 (self.now-age*DAY, str(attempt)))
@@ -87,9 +87,9 @@ class AttemptTests(unittest.TestCase):
         b = self.add('uncertain')
         c = self.add('receipt')
         with self.db:
-            self.db.execute("INSERT INTO downloads VALUES (?,?,1,?,'x',1,1,1)",('cam','committed',str(a/'photo.jpg')))
-            seed(self.db, 'cam', 'uncertain', 1, 'uncertain')
-            seed(self.db, 'cam', 'receipt', 2, 'uncertain')
+            self.db.execute("INSERT INTO downloads VALUES (?,?,1,?,'x',1,1,1)",('ucon:cam','committed',str(a/'photo.jpg')))
+            seed(self.db, 'ucon:cam', 'uncertain', 1, 'uncertain')
+            seed(self.db, 'ucon:cam', 'receipt', 2, 'uncertain')
         self.assertEqual(self.cleanup(),(0,3))
         self.assertTrue(all(p.exists() for p in (a,b,c)))
 

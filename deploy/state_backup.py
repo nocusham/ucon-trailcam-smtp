@@ -16,6 +16,7 @@ import shutil
 import sqlite3
 import stat
 import sys
+import unicodedata
 
 
 class BackupError(ValueError):
@@ -152,6 +153,18 @@ def inventory(root):
     return result
 
 
+def _canonical_camera_key(value):
+    if not isinstance(value, str) or ':' not in value:
+        return False
+    provider, raw_uid = value.split(':', 1)
+    return (provider in ('ucon', 'ubox')
+            and bool(raw_uid)
+            and raw_uid == raw_uid.strip()
+            and len(raw_uid) <= 512
+            and not any(ord(c) < 32 or ord(c) == 127 or c in ('\u2028', '\u2029')
+                        or unicodedata.category(c).startswith('C') for c in raw_uid))
+
+
 def check_routes(db):
     """Audit the saved plan and message groups without importing candidate code."""
     from deploy.schema_compatibility import check_schema
@@ -167,7 +180,7 @@ def check_routes(db):
         raise BackupError('Cleanup receipt disagrees with original')
     bindings = {}
     for uid, name, key in db.execute('SELECT * FROM smtp_route_bindings'):
-        if (not uid or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name)
+        if (not _canonical_camera_key(uid) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name)
                 or key != key.lower() or not key.isascii() or key.count('@') != 1):
             raise BackupError('Invalid SMTP binding')
         # A retired name remains reserved even after all its events are gone.

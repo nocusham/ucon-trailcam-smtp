@@ -21,7 +21,7 @@ class RetentionTests(unittest.TestCase):
         self.now = 40*86400
         self.policy = Retention(True, 30)
 
-    def add(self, ident, state='sent', accepted=100, *, uid='a', stamp=100):
+    def add(self, ident, state='sent', accepted=100, *, uid='ucon:a', stamp=100):
         key = hashlib.sha256(json.dumps([uid, ident]).encode()).hexdigest()
         path = self.root / key / 'attempt-test' / 'original.jpg'
         path.parent.parent.mkdir(mode=0o700)
@@ -152,8 +152,8 @@ class RetentionTests(unittest.TestCase):
         conflict = self.add('conflict', 'downloaded', stamp=100)
         with self.db:
             self.db.execute("DELETE FROM deliveries WHERE itemid IN ('old','boundary')")
-            seed(self.db, "a", "pending-old", 100)
-            seed(self.db, "a", "pending-new", cutoff)
+            seed(self.db, "ucon:a", "pending-old", 100)
+            seed(self.db, "ucon:a", "pending-new", cutoff)
         size = expired.stat().st_size
         self.assertEqual(self.run_cleanup(), (1,size,0))
         self.assertTrue(expired.exists())
@@ -191,10 +191,10 @@ class RetentionTests(unittest.TestCase):
         # Retry helper requires actual event metadata.
         init_retry(self.db)
         with self.db:
-            seed(self.db, "a", "old", 100)
-        reserve(self.db, 'a', ['old'], 200, RetryPolicy())
-        record_failure(self.db, 'a', 'old', 201, 'missing', RetryPolicy())
-        observe(self.db, 'camera', 'a', healthy=False, now=201)
+            seed(self.db, "ucon:a", "old", 100)
+        reserve(self.db, 'ucon:a', ['old'], 200, RetryPolicy())
+        record_failure(self.db, 'ucon:a', 'old', 201, 'missing', RetryPolicy())
+        observe(self.db, 'camera', 'ucon:a', healthy=False, now=201)
         with self.db:
             self.db.execute("UPDATE health_incidents SET last_notice=201")
         self.run_cleanup(True)

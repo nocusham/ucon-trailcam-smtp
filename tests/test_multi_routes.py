@@ -33,10 +33,12 @@ from ucon_trailcam_smtp.trailcam_service import main
 
 DAY = 86400
 UID = 'fixture-camera'
+KEY = f'ucon:{UID}'
 STAMP = 1767225620
 BASE = """timezone = "UTC"
 [[cameras]]
 name = "fixture"
+provider = "ucon"
 uid = "fixture-camera"
 image_footer = { enabled = false, timezone = "Europe/Berlin" }
 [cameras.download]
@@ -88,7 +90,7 @@ class MultiRouteTests(unittest.TestCase):
 
     def intake(self, ident='one', stamp=STAMP, profile=None):
         item = dict(uid=UID, itemid=ident, et_utc=stamp, type=1, battery=60)
-        return ingest_events(self.queue, UID, [item], routes=(profile or self.profile).selected())
+        return ingest_events(self.queue, KEY, [item], routes=(profile or self.profile).selected())
 
     def original(self, ident='one', stamp=STAMP, orientation=1):
         self.intake(ident, stamp)
@@ -103,7 +105,7 @@ class MultiRouteTests(unittest.TestCase):
             dest.write_bytes(data)
             return dest
 
-        store_download(self.queue, UID, ident, stamp, stamp, self.media, write, validate_original,
+        store_download(self.queue, KEY, ident, stamp, stamp, self.media, write, validate_original,
                        expected=(hashlib.sha256(data).hexdigest(), len(data), 640, 480))
         return data
 
@@ -155,14 +157,14 @@ class MultiRouteTests(unittest.TestCase):
         self.intake(profile=self.parse(BASE + ARCHIVE))
         self.assertEqual(self.intake()[:2], (0, 1))
         self.assertEqual(self.query('SELECT route_name FROM event_routes'), [('archiv',)])
-        self.assertIsNone(plan_download(self.db, UID, self.now, 1, active=['revierwelt']))
-        self.assertIsNotNone(plan_download(self.db, UID, self.now, 1, active=['archiv']))
+        self.assertIsNone(plan_download(self.db, KEY, self.now, 1, active=['revierwelt']))
+        self.assertIsNotNone(plan_download(self.db, KEY, self.now, 1, active=['archiv']))
         route = self.archive.route()
-        remember_limit(self.db, UID, route, 30000)
+        remember_limit(self.db, KEY, route, 30000)
         changed = replace(self.archive, host='other.example.invalid', security='starttls', port=587,
                           recipient=self.archive.recipient.upper())
-        self.assertEqual(effective_limit(self.db, UID, changed.route(), 50000), 50000)
-        remember_limit(self.db, UID, changed.route(), 40000)
+        self.assertEqual(effective_limit(self.db, KEY, changed.route(), 50000), 50000)
+        remember_limit(self.db, KEY, changed.route(), 40000)
         self.assertEqual(self.query('SELECT route_name,size_limit FROM smtp_size_limits'), [('archiv', 40000)])
         self.assertEqual(self.send(changed), 0)
         with self.assertRaisesRegex(ValueError, 'new route name'):
@@ -171,14 +173,14 @@ class MultiRouteTests(unittest.TestCase):
 
     def test_diagnostics_stay_detached_and_old_queue_is_unchanged(self):
         with self.assertRaises(QueueError):
-            ingest_events(self.queue, UID, [], routes=[])
-        ingest_diagnostic_events(self.queue, UID, [dict(uid=UID, itemid='one', et_utc=STAMP, type=1)])
+            ingest_events(self.queue, KEY, [], routes=[])
+        ingest_diagnostic_events(self.queue, KEY, [dict(uid=UID, itemid='one', et_utc=STAMP, type=1)])
         self.assertEqual(self.query('SELECT count(*) FROM diagnostic_events'), [(1,)])
-        self.assertIsNone(plan_download(self.db, UID, self.now, 1))
+        self.assertIsNone(plan_download(self.db, KEY, self.now, 1))
         with self.assertRaises(QueueError):
             self.intake()
         with self.assertRaises(ValueError):
-            init_intake(self.db, [UID], self.now)
+            init_intake(self.db, [KEY], self.now)
         legacy = self.root / 'old.sqlite3'
         with closing(sqlite3.connect(legacy)) as db:
             db.execute('CREATE TABLE events(camera_uid,itemid)')
@@ -258,7 +260,7 @@ class MultiRouteTests(unittest.TestCase):
         self.assertEqual(self.send(), 1)
         self.now += 30
         self.assertEqual(self.send(), 1)
-        group, = automatic_receipts.list_uncertain(self.db, UID, 'archiv')
+        group, = automatic_receipts.list_uncertain(self.db, KEY, 'archiv')
         self.assertEqual(self.query("SELECT state FROM event_routes WHERE route_name='revierwelt'"), [('accepted',)])
         self.assertEqual(check_state(self.queue, self.media, self.media), {'uncertain':1})
         self.assertEqual(self.clean(self.now+200*DAY), 0)
@@ -296,19 +298,19 @@ class MultiRouteTests(unittest.TestCase):
     def test_unclear_history_does_not_hide_download_or_clear_other_alarm(self):
         self.intake()
         self.intake('second', STAMP+10)
-        record = dict(camera_uid=UID, itemid='one', et_utc=STAMP, metadata={'type':1},
+        record = dict(camera_uid=KEY, itemid='one', et_utc=STAMP, metadata={'type':1},
                       path='/fixture/export.jpg', sha256='a'*64, size=1)
-        history_receipts.reserve(self.db, UID, [record], 'mid', self.now, self.archive.route())
+        history_receipts.reserve(self.db, KEY, [record], 'mid', self.now, self.archive.route())
         self.assertEqual(self.state()['one'], 'uncertain')
-        self.assertEqual(plan_download(self.db, UID, self.now, 1, active=['revierwelt'])[2], ['one'])
+        self.assertEqual(plan_download(self.db, KEY, self.now, 1, active=['revierwelt'])[2], ['one'])
         with self.db:
-            self.db.execute("INSERT INTO health_incidents VALUES ('camera',?,1,2,2,NULL,0,NULL,NULL,NULL)", (UID,))
+            self.db.execute("INSERT INTO health_incidents VALUES ('camera',?,1,2,2,NULL,0,NULL,NULL,NULL)", (KEY,))
             for ident in ('one','second'):
-                self.db.execute('INSERT INTO download_retries VALUES (?,?,1,2,2,1,1,1,NULL)', (UID,ident))
+                self.db.execute('INSERT INTO download_retries VALUES (?,?,1,2,2,1,1,1,NULL)', (KEY,ident))
             self.db.execute("UPDATE event_routes SET state='expired' WHERE itemid='second'")
-            route_state.refresh(self.db, UID, 'second')
-            discard_expired_retry(self.db, UID, 'second')
-        self.assertEqual(self.query('SELECT scope FROM health_incidents'), [(UID,)])
+            route_state.refresh(self.db, KEY, 'second')
+            discard_expired_retry(self.db, KEY, 'second')
+        self.assertEqual(self.query('SELECT scope FROM health_incidents'), [(KEY,)])
         self.assertEqual(expire_pending(self.db, STAMP+1, apply=True), 1)
         self.assertEqual(self.state()['one'], 'uncertain')
 
@@ -353,10 +355,10 @@ class MultiRouteTests(unittest.TestCase):
         # A fresh historical query covers this image while the automatic
         # sender is still waiting for the first poll after download.
         with self.db:
-            self.db.execute('INSERT INTO cloud_runtime VALUES (1,0,0)')
-            self.db.execute('INSERT INTO cloud_cursors VALUES (?,?,?)', (UID, STAMP-10, self.now))
+            self.db.execute("INSERT INTO cloud_runtime VALUES ('ucon',0,0)")
+            self.db.execute('INSERT INTO cloud_cursors VALUES (?,?,?)', (KEY, STAMP-10, self.now))
             self.db.execute('INSERT INTO download_retries(camera_uid,itemid,last_attempt,next_due) '
-                            'VALUES (?,?,?,?)', (UID, 'one', self.now, self.now+300))
+                            'VALUES (?,?,?,?)', (KEY, 'one', self.now, self.now+300))
         cursor = self.query('SELECT last_end FROM cloud_cursors')
         self.assertEqual(self.send(), 0)
         self.mail.assert_not_called()
@@ -404,7 +406,7 @@ class MultiRouteTests(unittest.TestCase):
         self.assertEqual(self.send(route_name='archiv'), 1)
         with self.db:
             self.db.execute('DELETE FROM downloads')
-        self.assertIsNone(plan_download(self.db, UID, self.now, 1, active=['revierwelt']))
+        self.assertIsNone(plan_download(self.db, KEY, self.now, 1, active=['revierwelt']))
         self.assertEqual(self.history('--route', 'revierwelt'), (1, 1))
         self.assertEqual(self.mail.call_count, 1)
         with self.assertRaises(BackupError):
@@ -415,12 +417,12 @@ class MultiRouteTests(unittest.TestCase):
         self.original('two', STAMP+10)
         self.mail.side_effect = TimeoutError()
         self.assertEqual(self.send(route_name='archiv'), 1)
-        group, = automatic_receipts.list_uncertain(self.db, UID)
+        group, = automatic_receipts.list_uncertain(self.db, KEY)
         with self.db:
             for table in ('delivery_routes', 'deliveries'):
                 self.db.execute(f"DELETE FROM {table} WHERE itemid='two'")
             self.db.execute("UPDATE event_routes SET state='open' WHERE itemid='two'")
-            route_state.refresh(self.db, UID, 'two')
+            route_state.refresh(self.db, KEY, 'two')
         with self.assertRaisesRegex(ValueError, 'Incomplete'):
             automatic_receipts.resolve_uncertain(self.db, group, 'accepted', self.now, 'fixture')
         with self.assertRaises(BackupError):

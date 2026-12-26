@@ -105,14 +105,14 @@ def retry_reason(error: CameraError) -> str | None:
 
 async def download_pending(db, args, profile, device, ident, stamp, failed, *, meter=None, directory=None):
     """The caller holds the queue lock and has reserved precisely this pending identity."""
-    uid = profile.uid
-    stamps = known_captures(db, uid, stamp - 4, stamp + 5)
+    key = profile.queue_key
+    stamps = known_captures(db, key, stamp - 4, stamp + 5)
     if stamps.pop(ident) != stamp:
         raise ValueError('Queue selection changed')
     claimed = set()
     if table_exists(db, 'downloads'):
         claimed = {r[0] for r in db.execute('SELECT sd_time FROM downloads WHERE camera_uid=? '
-                                           'AND sd_time BETWEEN ? AND ?', (uid, stamp - 2, stamp + 2))}
+                                           'AND sd_time BETWEEN ? AND ?', (key, stamp - 2, stamp + 2))}
     try:
         original = await read_native(profile, device, stamp, list(stamps.values()), claimed,
                                      meter=meter, directory=directory)
@@ -121,6 +121,6 @@ async def download_pending(db, args, profile, device, ident, stamp, failed, *, m
             failed(ident, reason)
         print(f'Camera {profile.name}: native read stopped at {error.stage} ({error.reason}).')
         return 1
-    store_download(args.queue_db, uid, ident, stamp, original.recording.start_time, args.output_dir,
+    store_download(args.queue_db, key, ident, stamp, original.recording.start_time, args.output_dir,
                    lambda folder: write_native(original, folder), validate_original, expected=receipt(original))
     return 0

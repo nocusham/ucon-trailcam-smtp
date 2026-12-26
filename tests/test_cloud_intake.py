@@ -23,7 +23,7 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         self.path = Path(temp.name) / 'intake.db'
         self.db = open_queue(self.path)
         self.addCleanup(lambda: self.db.close())
-        init_intake(self.db, ['a'], 1000)
+        init_intake(self.db, ['ucon:a'], 1000)
         self.logins = 0
         self.calls = []
         self.login_error = None
@@ -47,12 +47,12 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         def store(uid, items):
             return ingest(self.path, uid, items)
 
-        return Intake(self.db, ['a'], discover=discover, query=query, store=store, api_error=ApiError, emit=lambda _: None)
+        return Intake(self.db, ['ucon:a'], discover=discover, query=query, store=store, api_error=ApiError, emit=lambda _: None)
 
     def restart(self):
         self.db.close()
         self.db = sqlite3.connect(self.path)
-        init_intake(self.db, ['a'], 9999)
+        init_intake(self.db, ['ucon:a'], 9999)
         self.worker = self.make_worker()
 
     async def test_fresh_baseline_and_photo_filter(self):
@@ -70,22 +70,22 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, [('a', 1000, 1060)])
 
     async def test_missing_camera_keeps_healthy_cursor_and_recovers_on_refresh(self):
-        init_intake(self.db, ['b'], 1000)
-        self.worker.uids = ('b', 'a')
+        init_intake(self.db, ['ucon:b'], 1000)
+        self.worker.uids = ('ucon:b', 'ucon:a')
         async def refresh(_):
             return [{'device_uid':'a'}, {'device_uid':'b'}]
         self.worker.refresh_devices = refresh
         self.assertEqual(await self.worker.cycle(1060), 'partial')
-        self.assertEqual(self.worker.ready_uids, {'a'})
+        self.assertEqual(self.worker.ready_uids, {'ucon:a'})
         self.assertEqual(self.calls, [('a', 1000, 1060)])
         self.assertEqual(dict(self.db.execute('SELECT camera_uid,last_end FROM cloud_cursors')),
-                         {'a':1060,'b':1000})
+                         {'ucon:a':1060,'ucon:b':1000})
         self.assertEqual(await self.worker.cycle(1960), 'ok')
-        self.assertEqual(self.worker.ready_uids, {'a','b'})
+        self.assertEqual(self.worker.ready_uids, {'ucon:a','ucon:b'})
 
     async def test_per_camera_api_failure_and_account_authentication_failure(self):
-        init_intake(self.db, ['b'], 1000)
-        self.worker.uids = ('a', 'b')
+        init_intake(self.db, ['ucon:b'], 1000)
+        self.worker.uids = ('ucon:a', 'ucon:b')
         self.worker.session = ({}, [{'device_uid':'a'}, {'device_uid':'b'}])
         query = self.worker.query
         status = 503
@@ -95,7 +95,7 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
             return await query(headers, uid, begin, end)
         self.worker.query = selective
         self.assertEqual(await self.worker.cycle(1060), 'partial')
-        self.assertEqual(self.worker.ready_uids, {'a'})
+        self.assertEqual(self.worker.ready_uids, {'ucon:a'})
         status = 401
         self.assertEqual(await self.worker.cycle(1120), 'error')
         self.assertFalse(self.worker.ready_uids)
@@ -162,7 +162,7 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.worker.cycle(1180), 'deferred')
         self.api_error = None
         self.assertEqual(await self.worker.cycle(1240), 'ok')
-        self.assertIn('Cloud recovered; previous_failures=1', lines[-1])
+        self.assertIn('Cloud recovered; provider=ucon previous_failures=1', lines[-1])
         self.assertEqual(self.db.execute('SELECT failures,next_due FROM cloud_runtime').fetchone(), (0, 0))
 
     async def test_blocked_diagnostics_do_not_suggest_automatic_retry(self):
@@ -182,11 +182,11 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.worker.cycle(1900), 'blocked')
         self.assertEqual(self.logins, 1)
         self.assertEqual(len(due_notices(self.db, AlertSettings(enabled=True), 1900, {})), 1)
-        self.assertTrue(login_blocked(self.db))
-        resume_login(self.db)
+        self.assertTrue(login_blocked(self.db, 'ucon'))
+        resume_login(self.db, 'ucon')
         self.login_error = None
         self.assertEqual(await self.worker.cycle(1901), 'ok')
-        self.assertFalse(login_blocked(self.db))
+        self.assertFalse(login_blocked(self.db, 'ucon'))
         self.assertEqual(self.logins, 2)
         self.assertEqual(due_notices(self.db, AlertSettings(enabled=True), 1901, {}), [])
 
@@ -217,20 +217,20 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
     async def test_code_20005_outside_login_does_not_block(self):
         self.api_error = ApiError('error', stage='cloud event list', api_code=20005)
         self.assertEqual(await self.worker.cycle(1001), 'error')
-        self.assertFalse(login_blocked(self.db))
+        self.assertFalse(login_blocked(self.db, 'ucon'))
 
     def test_existing_historical_queue_refused(self):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)
         with db:
             initialize(db)
-            seed(db, 'a', 'history', 123)
+            seed(db, 'ucon:a', 'history', 123)
         with self.assertRaisesRegex(ValueError, 'historical'):
-            init_intake(db, ['a'], 1000)
+            init_intake(db, ['ucon:a'], 1000)
 
     def test_clock_rollback_rejected(self):
         with self.assertRaisesRegex(ValueError, 'Clock moved'):
-            window(self.db, 'a', 999)
+            window(self.db, 'ucon:a', 999)
 
     async def test_refresh_only_every_15_minutes_and_no_stale_callback(self):
         snapshots = []
@@ -250,7 +250,7 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshots, [(1000, set())])
         self.api_error = None
         await self.worker.cycle(2020)
-        self.assertEqual(snapshots, [(1000, set()), (2020, {'a'})])
+        self.assertEqual(snapshots, [(1000, set()), (2020, {'ucon:a'})])
         self.assertEqual(len(refreshes), 2)
         self.assertEqual(self.logins, 1)
 

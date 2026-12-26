@@ -11,6 +11,7 @@ from ucon_trailcam_smtp.local_credentials import CredentialError
 
 CONFIG = """[[cameras]]
 name = "fixture"
+provider = "ucon"
 uid = "synthetic"
 enabled = true
 [cameras.download]

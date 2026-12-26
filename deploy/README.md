@@ -64,7 +64,7 @@ bash deploy/check-package.sh "$REF_PY"
 bash deploy/check-install.sh "$REF_PY"
 ```
 
-For commit-bound dependency evidence, pass a fresh absolute JSON output path as the second argument to `check-package.sh`. This mode reinstalls the pinned build tools in a disposable environment so the report includes the pip artifact even when the version already matches. It resolves the checkout recorder separately with a dry run. The recorder stays outside the worker environment.
+For commit-bound dependency evidence, pass a fresh absolute JSON output path as the second argument to `check-package.sh`. This mode reinstalls the pinned build tools in a disposable environment so the report includes the pip artifact even when the version already matches. It resolves the checkout recorder separately with a dry run. The recorder stays outside the worker environment. While upstream advisory `GHSA-rr9w-vmjp-9cg9` remains open against pinned `Pillow==13.0.0` (tracked in [#74](https://github.com/nocusham/ucon-trailcam-smtp/issues/74) until `Pillow 13.1.0`), run `bash deploy/check-package.sh "$REF_PY"` without the optional second report argument for offline verification gates.
 
 The report includes the development ZIP digest, interpreter and platform, package URLs and SHA-256 values, native wheel build evidence and OSV results. Review `packages`, `native.isolated_inputs` and `capture_inputs`. Isolated build dependencies come from pip's verbose log and have version evidence only. A returned advisory in any group makes the check exit unsuccessfully after writing the report. An incomplete build or query can fail before the report exists. [Artifact hashes, notices and review limits](../docs/development/DEPENDENCY_REVIEW.md)
 
@@ -87,7 +87,7 @@ python3 -m deploy.systemd_unit --directory "$INSTALL" --mode system \
   --user "$SERVICE_USER"
 ```
 
-The user variant uses the current account and `default.target`. The system variant requires an existing named non-root owner and uses `multi-user.target`. `--interval` defaults to 60 seconds and accepts 10–900. Relay, image SMTP and alarm SMTP are individually enabled in the rendered unit only through `--download`, `--send` and `--send-alerts`. A running worker still polls UBIA without those flags. Both units use explicit absolute paths, `UMask=0077`, `NoNewPrivileges=true` and journal output. The renderer declares a 60-second failure restart, SIGINT stop and a 90-second stop timeout.
+The user variant uses the current account and `default.target`. The system variant requires an existing named non-root owner and uses `multi-user.target`. `--interval` defaults to 60 seconds and accepts 10–900. Relay, image SMTP and alarm SMTP are individually enabled in the rendered unit only through `--download`, `--send` and `--send-alerts`. A running worker still polls enabled providers without those flags. Both units use explicit absolute paths, `UMask=0077`, `NoNewPrivileges=true` and journal output. The renderer declares a 60-second failure restart, SIGINT stop and a 90-second stop timeout.
 
 Installing or enabling a unit and setting lingering are separate administrative operations. Lingering allows the user manager to run without an interactive login. Starting an enabled camera worker requires the applicable approval. Before maintenance, stop all writers and ensure the worker stays stopped, including possible automatic activation after reboot. [LXC and lingering evidence](../docs/LXC.md)
 
@@ -107,16 +107,16 @@ State backups exclude the venv, logs, program artifact and external historical e
 
 ## DL04 migration
 
-The first multi-route build requires a **new queue and explicit named routes**. Existing single-route development queues, including unversioned files, are incompatible. There is no automatic conversion or in-place migration. Keep the prior installation, private config, media and database together and unchanged. Resolve outstanding uncertainty with the matching program. Use a separate directory for the new installation and configure the native reader, camera zone and [named SMTP routes](../docs/CONFIGURATION.md#camera-smtp). Stop prior workers before activating the new one. The new queue has no evidence of old deliveries. Overlapping historical requests can duplicate mail.
+The schema-3 multi-provider build (`user_version = 3`) is a **clean fail-closed cut requiring a new queue and explicit `[[cameras]].provider` entries**. Existing schema-1 (`user_version = 0`) and schema-2 (`user_version = 2`) queues are rejected without mutation; there is no automatic conversion or in-place migration tool. Keep prior installations, private config, media and databases together and unchanged. Resolve outstanding uncertainty with the matching program. Use a separate directory for a new schema-3 installation and configure `provider`, the native reader, camera zone and [named SMTP routes](../docs/CONFIGURATION.md#camera-smtp). Stop prior workers before activating the new one. The new queue has no evidence of old deliveries. Overlapping historical requests can duplicate mail.
 
-For later compatible updates, verify the private configuration with the candidate checkout and an interpreter containing its dependencies. This offline check makes no provider request.
+For later compatible schema-3 updates, verify the private configuration with the candidate checkout and an interpreter containing its dependencies. This offline check makes no provider request and validates cloud credentials strictly for enabled providers (`UCON_*` for enabled `ucon` cameras, `UBOX_*` for enabled `ubox` cameras, both for mixed configurations, with no environment fallback).
 
 ```sh
 PYTHONPATH="$PWD/src" "$INSTALL/.venv/bin/python" -B deploy/config_compatibility.py \
   --config "$INSTALL/config/config.toml" --secrets "$INSTALL/config/.env"
 ```
 
-Full and partial backups check the complete version-2 catalog, foreign keys, saved plans, mailbox bindings, group membership, receipts, timestamps, aggregate state and deletion journal. Both require intact source originals under the queue lock during creation. A partial backup omits media and cannot restore originals. Unresolved automatic groups and size holds require their originals. An unresolved historical group prevents verification because the private export is external. Finish interrupted cleanup before backup. After verified cleanup and receipt retirement, `partial` and `expired` can have no download row. A binding can outlive every event that referred to it.
+Full and partial backups check the complete version-3 catalog (including canonical `{provider}:{uid}` route bindings and `CHECK` constraints), foreign keys, saved plans, mailbox bindings, group membership, receipts, timestamps, aggregate state and deletion journal. Both require intact source originals under the queue lock during creation. A partial backup omits media and cannot restore originals. Unresolved automatic groups and size holds require their originals. An unresolved historical group prevents verification because the private export is external. Finish interrupted cleanup before backup. After verified cleanup and receipt retirement, `partial` and `expired` can have no download row. A binding can outlive every event that referred to it.
 
 ## Update and software rollback
 
@@ -131,7 +131,7 @@ Use a matching trusted source checkout and a maintenance interpreter outside `IN
 
 `--apply`, `--rollback` and `--recover` select the wrapper mode and must come first. Program rollback retains the latest database, configuration, media and automatic/historical SMTP receipts. Restoring an older queue can lose acceptance evidence and risk repeat messages.
 
-Preparation and apply both check the selected program against a fresh snapshot before the first active program path changes. The same guard applies to rollback. The candidate must support the saved schema, the current configuration and existing recipient bindings. Single-route programs fail this check. The offline test with a `delivery_resolutions` table refused rollback before the program exchange and verified the current installation and receipts by hash. Keep the current queue for diagnosis and select a compatible, verified program if recovery is needed. [Compatibility test](../docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)
+Preparation and apply both check the selected program against a fresh snapshot before the first active program path changes. The same guard applies to rollback. The candidate must support the saved schema, the current configuration and existing recipient bindings. Schema-1 and schema-2 programs fail this check against schema-3 state (`deploy/check-update.sh` verifies rejection of the final schema-2 commit `d587b1c0448679fdd15f21d6626720aa4bdb65cf` before activation). Keep the current queue for diagnosis and select a compatible, verified program if recovery is needed. [Compatibility test](../docs/development/TEST_EVIDENCE.md#phase-a-offline-remediation)
 
 ### Before first start
 

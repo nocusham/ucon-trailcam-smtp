@@ -11,6 +11,7 @@ import sys
 
 def check_config(config, secrets):
     from ucon_trailcam_smtp.camera_smtp import load_profiles
+    from ucon_trailcam_smtp.cloud_providers import get_provider
     from ucon_trailcam_smtp.health_alerts import load_alerts
     from ucon_trailcam_smtp.local_credentials import read_secret_values
     from ucon_trailcam_smtp.smtp_transport import require_secure_authentication
@@ -22,8 +23,11 @@ def check_config(config, secrets):
     alerts = load_alerts(config)
     # Explicit private file, no inherited environment or implicit fallback.
     values = read_secret_values(environ={}, path=secrets)
-    if not values.get('UCON_ACCOUNT', '').strip() or not values.get('UCON_PASSWORD', ''):
-        raise ValueError('Missing cloud credentials')
+    enabled_providers = {profile.provider for profile in profiles}
+    for provider_name in sorted(enabled_providers):
+        spec = get_provider(provider_name)
+        if not values.get(spec.account_env, '').strip() or not values.get(spec.password_env, ''):
+            raise ValueError('Missing cloud credentials')
     for profile in profiles:
         for route in profile.selected():
             if route.password_env and not values.get(route.password_env):

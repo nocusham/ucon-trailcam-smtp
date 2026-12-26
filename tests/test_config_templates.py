@@ -20,10 +20,13 @@ class ConfigTemplateTests(unittest.TestCase):
     def test_public_configuration_parses_with_safe_defaults(self):
         path = CONFIG / 'config.example.toml'
         profiles = load_profiles(path)
-        self.assertEqual(len(profiles), 1)
+        self.assertEqual(len(profiles), 3)
+        self.assertEqual([p.enabled for p in profiles], [True, False, False])
+        self.assertEqual([p.provider for p in profiles], ['ucon', 'ucon', 'ubox'])
+        self.assertEqual([p.name for p in profiles], ['ucon-camera-1', 'ucon-camera-2', 'ubox-camera-1'])
         profile = profiles[0]
         self.assertEqual(profile.uid, 'REPLACE_WITH_CAMERA_UID')
-        self.assertEqual(profile.name, 'testkamera')
+        self.assertEqual(profile.queue_key, 'ucon:REPLACE_WITH_CAMERA_UID')
         self.assertEqual(profile.routes[0].host, 'smtp.example.invalid')
         self.assertEqual(profile.routes[0].security, 'starttls')
         self.assertEqual(profile.routes[0].mode, 'single')
@@ -32,9 +35,21 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(profile.timezone, 'Europe/Berlin')
         self.assertFalse(profile.image_footer.enabled)
         self.assertIsNone(profile.routes[0].footer_timezone)
+        self.assertEqual([r.route_name for r in profiles[1].routes], ['archiv', 'revierwelt'])
+        self.assertTrue(profiles[1].inactivity_warning)
+        self.assertEqual([r.route_name for r in profiles[2].routes], ['archiv', 'revierwelt'])
+        self.assertNotEqual(profiles[1].routes[1].recipient, profiles[2].routes[1].recipient)
+        # Ensure top config section contains no prose comments between keys/blocks.
+        text = path.read_text(encoding='utf-8')
+        divider = '# Reference: Configuration Options'
+        self.assertIn(divider, text)
+        top, _ = text.split(divider, 1)
+        comment_lines = [line.strip() for line in top.splitlines() if line.strip().startswith('#')]
+        self.assertEqual(len(comment_lines), 4)  # 3 single-line block titles + 1 divider rule
         with path.open('rb') as source:
             raw = tomllib.load(source)
         self.assertEqual(raw['cameras'][0]['image_footer'], {'enabled': False})
+        self.assertEqual(len(raw['cameras'][2]['video_jpeg']), 10)
         self.assertFalse(parse_alerts(raw['alerts']).enabled)
         self.assertTrue(parse_retention(raw['retention']).enabled)
         self.assertEqual(parse_retention(raw['retention']).image_seconds, 86400)
@@ -46,9 +61,13 @@ class ConfigTemplateTests(unittest.TestCase):
         self.assertEqual(parse_logging(raw['logging']), parse_logging(None))
 
     def test_footer_opt_in_and_timezone_precedence(self):
-        template = (CONFIG / 'config.example.toml').read_text(encoding='utf-8')
-        base = template.replace('[cameras.image_footer]\nenabled = false\n', '')
-        base = base.replace('camera_timezone = "Europe/Berlin"', 'camera_timezone = "Asia/Tokyo"')
+        base = (
+            'timezone = "Europe/Berlin"\n'
+            '[[cameras]]\nname = "one"\nprovider = "ucon"\nuid = "fixture"\n'
+            '[cameras.download]\nreader = "native"\ncamera_timezone = "Asia/Tokyo"\n'
+            '[[cameras.smtp_routes]]\nname = "archiv"\nhost = "smtp.example.invalid"\n'
+            'from = "sender@example.invalid"\nto = "recipient@example.invalid"\n'
+        )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'config.toml'
             path.write_text(base)
@@ -85,7 +104,7 @@ class ConfigTemplateTests(unittest.TestCase):
                     load_profiles(path)
 
     def test_shared_profile_parser_validates_logging_and_unknown_sections(self):
-        entry = ('[[cameras]]\nname = "one"\nuid = "fixture"\n'
+        entry = ('[[cameras]]\nname = "one"\nprovider = "ucon"\nuid = "fixture"\n'
                  '[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n[[cameras.smtp_routes]]\nname = "primary"\nhost = "smtp.example.invalid"\n'
                  'from = "sender@example.invalid"\nto = "recipient@example.invalid"\n')
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,7 +128,7 @@ class ConfigTemplateTests(unittest.TestCase):
 
     def test_global_and_per_camera_download_limits(self):
         entry = (
-            '[[cameras]]\nname = "one"\nuid = "fixture1"\n'
+            '[[cameras]]\nname = "one"\nprovider = "ucon"\nuid = "fixture1"\n'
             '[cameras.download]\nreader = "native"\ncamera_timezone = "UTC"\n[[cameras.smtp_routes]]\nname = "primary"\nhost = "smtp.example.invalid"\n'
             'from = "sender@example.invalid"\nto = "recipient@example.invalid"\n'
         )

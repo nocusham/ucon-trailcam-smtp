@@ -19,7 +19,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.db = open_queue(self.root / 'fixture.sqlite3')
         self.addCleanup(self.db.close)
-        init_intake(self.db, ['fixture'], 100)
+        init_intake(self.db, ['ucon:fixture'], 100)
         init_telemetry(self.db)
         init_retry(self.db)
 
@@ -53,14 +53,14 @@ class SchemaCompatibilityTests(unittest.TestCase):
         (state / 'events.sqlite3.lock').touch(mode=0o600)
         create_backup(config, state, destination)
         self.assertEqual(check_backup_schema(destination),
-                         {'schema_contract':2,'tables':len(DDL)})
+                         {'schema_contract':3,'tables':len(DDL)})
         (destination / 'config/config.toml').write_text('# changed\n')
         with self.assertRaisesRegex(BackupError, 'digest mismatch'):
             check_backup_schema(destination)
 
     def test_actual_startup_schema(self):
         before = self.db.serialize()
-        self.assertEqual(check_schema(self.db), {'schema_contract':2,'tables':len(DDL)})
+        self.assertEqual(check_schema(self.db), {'schema_contract':3,'tables':len(DDL)})
         self.assertEqual(self.db.serialize(), before)
 
     def test_every_table_is_required(self):
@@ -100,7 +100,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
             self.db.execute(f'PRAGMA {pragma}=1')
             with self.assertRaisesRegex(BackupError, 'version or application ID'):
                 check_schema(self.db)
-            self.db.execute(f'PRAGMA {pragma}={2 if pragma == "user_version" else 0}')
+            self.db.execute(f'PRAGMA {pragma}={3 if pragma == "user_version" else 0}')
 
 
 if __name__ == '__main__':

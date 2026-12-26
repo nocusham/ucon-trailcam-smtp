@@ -19,7 +19,7 @@ class HealthAlertTests(unittest.TestCase):
         self.addCleanup(lambda: self.db.close())
         init_health(self.db)
         self.settings = AlertSettings(enabled=True, sender='s@example.invalid', recipient='r@example.invalid')
-        self.cameras = {'uid-a': 'cam-a', 'uid-b': 'cam-b'}
+        self.cameras = {'ucon:uid-a': 'cam-a', 'ucon:uid-b': 'cam-b'}
         self.send = Mock()
 
     def check(self, category, scope, now, healthy=False, **kwargs):
@@ -48,11 +48,11 @@ class HealthAlertTests(unittest.TestCase):
         self.assertIn('20005', self.send.call_args.args[0].get_content())
 
     def test_camera_isolated_and_requires_confirmed_span(self):
-        self.check('camera', 'uid-a', 0)
-        self.check('camera', 'uid-b', 0)
-        self.check('camera', 'uid-b', 86400, healthy=True)
+        self.check('camera', 'ucon:uid-a', 0)
+        self.check('camera', 'ucon:uid-b', 0)
+        self.check('camera', 'ucon:uid-b', 86400, healthy=True)
         self.assertEqual(self.dispatch(86400), (0, 0))
-        self.check('camera', 'uid-a', 86400)
+        self.check('camera', 'ucon:uid-a', 86400)
         self.assertEqual(self.dispatch(86400), (1, 0))
         msg = self.send.call_args.args[0]
         self.assertIn('cam-a', msg['Subject'])
@@ -139,8 +139,8 @@ class HealthAlertTests(unittest.TestCase):
         self.assertFalse(pacer.reserve())
 
     def test_disabled_and_unknown_camera(self):
-        self.check('camera', 'unknown', 0)
-        self.check('camera', 'unknown', 86400)
+        self.check('camera', 'ucon:unknown', 0)
+        self.check('camera', 'ucon:unknown', 86400)
         self.check('login', 'ucon', 0, code=20005, blocked=True)
         self.assertEqual(self.dispatch(86400, replace(self.settings, enabled=False)), (0, 0))
         self.assertEqual(len(due_notices(self.db, self.settings, 86400, self.cameras)), 1)

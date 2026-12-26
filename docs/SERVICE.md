@@ -4,7 +4,7 @@ The installed entry point is `ucon-trailcam-smtp`. The checkout wrapper is `pyth
 
 ## Worker interface
 
-The normal worker polls enabled UBIA providers (`ucon` and `ubox`) independently and writes queue and telemetry state even if download and mail flags are omitted. A login block, backoff or API failure on one provider does not block the other provider's polling, telemetry, alerts, DL04 downloads (Ucon) or SMTP delivery of already verified originals and `video_derived` JPEGs. To inspect arguments without running it, use the help commands. Here `INSTALL` represents a disposable installation.
+The normal worker polls enabled UBIA providers (`ucon` and `ubox`) independently and writes queue and telemetry state even if download and mail flags are omitted. A login block, backoff or API failure on one provider does not block the other provider's polling, telemetry, alerts, DL04 photo or UBox clip downloads or SMTP delivery of already verified originals and `video_derived` JPEGs. To inspect arguments without running it, use the help commands. Here `INSTALL` represents a disposable installation.
 
 ```sh
 INSTALL=/path/to/disposable-installation
@@ -21,7 +21,7 @@ INSTALL=/path/to/disposable-installation
 | `--output-dir` | Managed media root. Manual default `media/service` is relative to the working directory. Rendered units select the installation's `media` directory. |
 | `--cycles` or `--loop` | A bounded run defaults to one cycle and allows 1–1,000. `--loop` runs until stopped. |
 | `--interval` | Nominal cycle interval in seconds, 10–900, default 60. A slow cycle can extend the actual period. |
-| `--download`, `--batch-limit` | Enable DL04 reads of due originals for `ucon` cameras only. In Phase 2 of [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65), `ubox` cameras never open a DL04 P4P relay and log a redacted alias-only notice. The worker accepts the legacy limit but always caps reads at one per camera per cycle. |
+| `--download`, `--batch-limit` | Enable native DL04 photo reads and automatic UBox clip reads. The worker accepts the legacy limit and reads at most one original or clip per camera per cycle. |
 | `--send` | Enables image SMTP for verified originals and `video_derived` JPEGs across both providers and, if retention is enabled, managed cleanup. Without sending the worker can still build a local SMTP plan. |
 | `--send-alerts` | Permits mail through the separately configured [alert route](ALERTS.md). |
 | `--cleanup` | Requests managed cleanup even without image sending, subject to retention settings. Telemetry pruning is independently scheduled. |
@@ -45,10 +45,21 @@ Use `devices` during initial setup to list the cameras and stable UIDs available
 | --- | --- |
 | `--provider {ucon,ubox}` | Explicit cloud account provider (default `ucon`). Never falls back across portals or credentials: `ucon` reads `UCON_ACCOUNT`/`UCON_PASSWORD`, while `ubox` reads `UBOX_ACCOUNT`/`UBOX_PASSWORD`. |
 | `--secrets-file PATH` | Private `KEY=value` credential file (`0400` or `0600`). Overrides `UCON_SECRETS_FILE`. Omit to use `UCON_SECRETS_FILE`, process environment, a source-checkout `.env`, or interactive `stderr` prompts (`Ucon account:`/`Ucon password:` or `UBox account:`/`UBox password:`). |
-| `--toml` | Write schema-3 `[[cameras]]` templates with explicit `provider`, sanitized aliases, quoted UIDs, `enabled = false` and placeholder routes to `stdout`, while sending reminders to `stderr`. For UBox cameras, automatic clip download follows in [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 3 (Phase-2 telemetry and manual `video-jpeg` delivery are available). |
+| `--toml` | Write disabled schema-4 `[[cameras]]` templates with the selected provider, sanitized aliases, quoted UIDs and placeholder routes to `stdout`. Reminders go to `stderr`. Check the clock zone, routes and UBox video settings before enabling a profile. |
 | `--tz ZONE` | Named IANA time zone for `last_active` timestamps in the table output (default `Europe/Berlin`). |
 
-The command calls only the selected provider's cloud login and device-list endpoints (`https://portal-uni-acc.ubiam.com` for Ucon; `https://portal-uni.ubianet.com` for UBox, validating any server-assigned `svcloc.api_dn` fail-closed as an exact HTTPS origin or bare hostname against the verified portal host allowlist `portal-uni.ubianet.com` and `portal-uni-acc.ubiam.com` — rejecting plaintext `http://`, ports, paths, queries, userinfo, IP literals and all other hosts — before attaching the auth token, with redirects disabled). Investigating whether additional regional UBIA portal hosts exist remains an explicit follow-up item under [#65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65). The command opens no P4P/UDP relay session, wakes no camera, sends no SMTP and creates or modifies no database. Output is strictly allowlisted (`name`, `uid`, `online` as ASCII digits or validated 0–999 integers, `battery` with optional `charging`/`low_power` indicators, raw `signal`, `last_active`) and never prints passwords, `device_pwd`, tokens, `Token_secret`, session UUIDs, headers, rejected hosts or raw API responses. Keep the output private and never publish device UIDs or camera names.
+The command uses the selected provider's [fixed login origin and allowed API hosts](../src/ucon_trailcam_smtp/cloud_providers.py). UBox validates any assigned host before attaching the token. Only an exact allowlisted HTTPS origin or bare hostname is accepted. Redirects, paths, ports, IP literals, user information, queries and fragments are rejected. Discovery never opens a relay, wakes a camera, sends mail or modifies the queue. The private output is limited to the camera name, UID and available status fields. Keep it out of public logs and issues.
+
+## Automatic UBox clips
+
+Use a fresh schema-4 queue, a verified camera clock zone and `reader = "native"`. Install system FFmpeg with a decoder for the camera's video format. Review the [video settings](CONFIGURATION.md#video-to-jpeg-fallback) and enable only the intended routes. Mixed-provider live acceptance is still pending.
+
+1. The first valid `dynamic_info.latest_active_utc` sets the camera baseline. UBox checks the authenticated device list every eligible cycle. Startup, unchanged activity and restarts without pending work send zero P4P packets. Polling alone can record pending work.
+2. With `--download`, new activity or a known backlog can open one read-only session if retry timing and at least one active destination allow it. The scan starts no earlier than intake startup, the age cutoff or 15 minutes before the last scan, whichever is latest. It ends 60 seconds beyond the cycle time. The oldest eligible clip wins. A burst drains one clip per cycle with at least 30 seconds between sessions.
+3. The worker closes the relay before running FFmpeg. It removes the private temporary MP4 after processing. With `--send`, the derived JPEG can go out immediately in the same cycle, subject to alarm priority, pacing and route holds. An uncertain destination stays blocked until [resolution](#historical-delivery-and-resolution).
+4. After the last clip or an empty list, a best-effort device refresh updates the baseline. A delayed activity timestamp through 30 seconds after closure counts as a session echo. Genuine motion in that window can go unnoticed until later activity triggers another overlapping scan. A timestamp is a hint and cannot guarantee complete SD coverage.
+
+A failed transfer or decode retains pending work and uses `[download_retry]` backoff. Repeated failures spanning `camera_hours` qualify for a camera alert. `history` remains Ucon-only. Manual [video delivery](REVIERWELT_VIDEO_TO_JPEG.md) and offline `resolve` support both providers.
 
 ## DL04 downloads and rollback
 
@@ -64,7 +75,7 @@ For automatic delivery, the worker waits until a successful poll advances the cu
 
 Before submission, automatic and historical paths recheck the SD second against known events and historical evidence, including excluded neighbors. A competing claim blocks delivery. Inspect it privately and preserve the original and receipts. Historical downloads query up to four additional seconds on each side of the date range, stop at an open current-time boundary and recheck local copies. Neither mode guarantees provider completeness. A later poll can miss older events beyond the 15-minute overlap, the intake start or the retention horizon. Standalone queues without a cloud cursor only have the known-identity check.
 
-**Use a new queue for schema-3 multi-provider operation.** Preserve previous schema-1 and schema-2 installations separately. Only programs supporting the same schema and route syntax can exchange places. Stop all writers and follow the [update and rollback procedure](../deploy/README.md#dl04-migration). Inspect unresolved groups before restart. A program change never authorizes another submission.
+**Use a new queue for schema-4 multi-provider operation.** Preserve previous schema-1, schema-2 and schema-3 installations separately. Only programs supporting the same schema and route syntax can exchange places. Stop all writers and follow the [update and rollback procedure](../deploy/README.md#dl04-migration). Inspect unresolved groups before restart. A program change never authorizes another submission.
 
 The installed worker and history command do not launch packet capture. Use the [recorded service check](development/DL04_SERVICE.md) for one reference photo or the [three-cycle worker trial](development/DL04_SERVICE.md#three-cycle-worker-trial) for a separate, bounded test without SMTP. An endurance run with one worker needs its own approved window, automatic recording and stop conditions.
 
@@ -78,7 +89,7 @@ The German plain-text body begins with the running version. Each original has it
 
 The optional [image footer](CONFIGURATION.md#image-footer) can be overridden per route, including configured manual sends and historical sends. The body identifies the labelled copy and uses `BAT` and `SIG` as text equivalents of the battery and antenna icons. The battery belongs to each photo event. The antenna uses the same latest device observation as the mail body, even for an older photo. The body gives the observation time separately. The footer can use a different time zone from the subject and body for the same capture.
 
-The managed file and historical export retain the original bytes. A [footer error](IMAGE_FOOTER.md#processing-and-safety) leaves the affected message unsent and preserves the original for review.
+For DL04 photos, the managed file and historical export retain the original bytes. For automatic UBox clips, the managed file is the base JPEG. A [footer error](IMAGE_FOOTER.md#processing-and-safety) leaves the affected message unsent and preserves that managed file.
 
 The default SMTP limit is **10 MiB (10,485,760 bytes)** for the complete serialized message, including headers, body and Base64-encoded attachments, after any footer rendering. Automatic and historical delivery accept a positive `max_message_bytes` in the camera route. The standalone `python queue_smtp.py` sender accepts `--max-message-bytes`. Original JPEG validation uses a 16 MiB file limit. [Route setting](CONFIGURATION.md#camera-smtp) · [SMTP size policy](RELEASE_ROADMAP.md#default-smtp-message-size)
 

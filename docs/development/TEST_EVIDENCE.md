@@ -220,6 +220,22 @@ Disposable installation `data/` (`0700`) remained empty throughout, and the disp
 
 Runtime dependencies (`pyproject.toml`, `deploy/requirements-reference.txt`, `deploy/requirements-build.txt`, `Pillow==13.0.0`, `deploy/dependency_evidence.py`), `deploy/uninstall.py`, `src/ucon_trailcam_smtp/camera/{p4p_relay,dl04_relay,dl04_discovery,_p4p}.py`, and `tools/ubox_probe.py` remain unchanged. No live operation occurred; `c0873ec95479` stays the approved private DL04 production baseline.
 
+## Automatic UBox clip intake and SQLite schema 4 (2026-12-26)
+
+[Issue #65](https://github.com/nocusham/ucon-trailcam-smtp/issues/65) Phase 3 was tested on Linux x86-64 with CPython 3.12.16, system FFmpeg 7.1.6 and the unchanged reference pins, including KCP 0.1.6, Pillow 13.0.0 and HTTPX 0.28.1. All device, account and mail peers were synthetic. No live cloud, P4P or SMTP calls were made.
+
+| Check | Result |
+| --- | --- |
+| [Schema and backup](../../tests/test_schema_compatibility.py) | The runtime and maintenance contracts match literally across 24 tables. Both reject existing versions 0, 2 and 3. Mixed backup creation, verification and rehearsal passed. Invalid UBox keys, times, flags and counters were rejected. |
+| [Read-only reader](../../tests/test_ubox_relay.py) | 10 tests passed. Two in-memory KCP endpoints exercised the status-3 to status-2 relay selection, access vector, binding window, settings and single-use list. Block coverage, late conflicts, identity, MD5, size, unsafe names, MP4 headers and local closure were checked. |
+| [Intake and delivery](../../tests/test_ubox_intake.py) | 16 tests passed. Startup, idle, restart and delayed echoes produced zero additional wakes. A synthetic MP4 went through KCP and real FFmpeg after socket closure. The simulated recipient received a video-derived JPEG with battery and signal in the footer in the same cycle. The temporary MP4 was removed. |
+| Burst and failure cases | Two videos one SD second apart produced two separate deliveries with a 30-second session gap. The tests cover persistent backoff, alert and recovery, failed refresh, atomic receipt rollback, 900-second telemetry sampling, provider isolation, uncertain SMTP resolution and image cleanup. |
+| Package and installation | `bash deploy/check-package.sh "$REF_PY"` passed all **924 tests** and verified the wheel, bundle and SDK-free imports. `bash deploy/check-install.sh "$REF_PY"` passed, including the installed DL04 worker, restart and two synthetic destinations. |
+| Maintenance | [All four update modes](../../tests/README.md#installation-and-maintenance) passed from `c8d72fd34dd1` to the documentation revision. The default update rejected the schema-3 candidate `ff188a57c96d` before activation. `--rollback-rotation` preserved five acceptances and one uncertain receipt. `--recover` restored the verified program with current state. `--uninstall` preserved the external backup and symlink target. |
+| Repository checks | Relative Markdown targets and anchors, `git diff --check` and a privacy review of the complete change passed. |
+
+The optional package report was omitted under [#74](https://github.com/nocusham/ucon-trailcam-smtp/issues/74). The Pillow pin and dependency checks are unchanged. This verification covers offline behavior only. The remaining #65 gate is a separate live Ucon and UBox acceptance run after review on a fresh disposable Ubuntu VM. The approved private DL04 baseline remains unchanged.
+
 ## Reference runs L1-L3
 
 | Historical checkpoint | Recorded evidence |

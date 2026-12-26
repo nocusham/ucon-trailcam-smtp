@@ -15,6 +15,7 @@ from ucon_trailcam_smtp.camera_telemetry import (
     record_snapshot,
 )
 from ucon_trailcam_smtp.cloud_intake import Intake, init_intake, resume_login
+from ucon_trailcam_smtp.cloud_providers import PROVIDERS
 from ucon_trailcam_smtp.download_attempts import cleanup_attempts
 from ucon_trailcam_smtp.download_retry import (
     FAILURE_REASONS,
@@ -38,7 +39,7 @@ from ucon_trailcam_smtp.media_retention import (
     prune_metadata,
 )
 from ucon_trailcam_smtp.safe_diagnostics import allowed, error_fields
-from ucon_trailcam_smtp.service_cycle import run_cycle
+from ucon_trailcam_smtp.service_cycle import run_provider_cycle
 from ucon_trailcam_smtp.service_download import (
     MAX_BATCH_LIMIT,
     plan_download,
@@ -50,25 +51,28 @@ async def download_one(db, args, profile, devices, policy, settings, *, automati
                        meter=None, directory=None):
     from ucon_trailcam_smtp.camera_selection import relay_credentials, select_device
 
+    if profile.provider != 'ucon':
+        raise ValueError('Automatic relay download supports only Ucon cameras in Phase 2')
     now = int(time.time())
-    uid = profile.uid
+    key = profile.queue_key
+    raw_uid = profile.uid
     active = [r.route_name for r in profile.selected()]
     threshold = settings.threshold('camera')
-    sync_download_health(db, uid, now, threshold, active=active)
+    sync_download_health(db, key, now, threshold, active=active)
     # One binding and one reservation per camera and cycle, even with a larger export limit.
-    plan = plan_download(db, uid, now, 1, automatic_days=automatic_days, active=active)
+    plan = plan_download(db, key, now, 1, automatic_days=automatic_days, active=active)
     if plan is None:
         print(f'Camera {profile.name}: no due originals; no relay.')
         return 0
     begin, _, ids = plan
-    device = select_device(devices, uid=uid)
+    device = select_device(devices, uid=raw_uid)
     relay_credentials(device)  # Reject missing credentials before reserving a retry.
     started = time.monotonic()
-    reserve(db, uid, ids, int(time.time()), policy, active=active)
+    reserve(db, key, ids, int(time.time()), policy, active=active)
     # Buffer only allowlisted reasons after a successful database commit.
     retry_reasons = []
     def failed(ident, reason):
-        record_failure(db, uid, ident, int(time.time()), reason, policy)
+        record_failure(db, key, ident, int(time.time()), reason, policy)
         retry_reasons.append(allowed(reason, FAILURE_REASONS))
     print(f'Camera {profile.name}: due={len(ids)}, reader={profile.reader}.')
     try:
@@ -82,7 +86,7 @@ async def download_one(db, args, profile, devices, policy, settings, *, automati
         # Never replay identifiers or exception text.
         for reason in retry_reasons:
             print(f'Camera {profile.name}: original retry scheduled; reason={reason}.')
-        sync_download_health(db, uid, int(time.time()), threshold, active=active)
+        sync_download_health(db, key, int(time.time()), threshold, active=active)
         print(f'Camera {profile.name}: relay finished; elapsed={time.monotonic()-started:.1f}s.')
 
 
@@ -98,9 +102,9 @@ async def run(args, *, monitor=None):
     )
     from ucon_trailcam_smtp.cloud_api import (
         ApiError,
-        discover_devices,
         list_cloud_events,
         list_devices,
+        open_session,
     )
     from ucon_trailcam_smtp.event_queue import ingest_events, open_queue
     from ucon_trailcam_smtp.mail_message import (
@@ -124,34 +128,45 @@ async def run(args, *, monitor=None):
     if args.cleanup and not retention.enabled:
         raise ValueError('--cleanup conflicts with legacy retention.enabled=false')
     cleanup_enabled = retention.enabled and (args.send or args.cleanup)
+    active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in profiles))
+    by_provider = {prov: [p for p in profiles if p.provider == prov] for prov in active_providers}
     with batch_lock(args.queue_db, create=True), ExitStack() as stack:
         require_startable(args.config, args.queue_db)
         db = stack.enter_context(closing(open_queue(args.queue_db)))
         from ucon_trailcam_smtp.route_state import check_bindings
         check_bindings(db, configured)
         warn_paused(db, configured, retention.automatic_days, int(time.time()))
-        routes = {p.uid: p.selected() for p in profiles}
-        init_intake(db, [p.uid for p in profiles], int(time.time()))
+        routes = {p.queue_key: p.selected() for p in profiles}
+        init_intake(db, [p.queue_key for p in profiles], int(time.time()))
         init_telemetry(db)
         init_retry(db)
-        if args.resume_login:
-            resume_login(db)
-        cameras = {p.uid: p.name for p in profiles}
+        for prov in dict.fromkeys(args.resume_login or ()):
+            resume_login(db, prov)
+        cameras = {p.queue_key: p.name for p in profiles}
         observations = {}
-        def on_devices(devices, now, covered):
-            selected = {device['device_uid']: device for device in devices}
-            observations.clear()
-            observations.update((uid, camera_observation(device, now)) for uid, device in selected.items())
-            for p in profiles:
-                device = selected.get(p.uid)
-                if device is None:
-                    continue
-                photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
-                                    "AND json_extract(metadata_json,'$.type')=1", (p.uid, now)).fetchone()
-                status = record_snapshot(db, p.uid, device, now, enabled=p.inactivity_warning,
-                                         days=p.inactivity_days, photo_utc=photo,
-                                         coverage_end=now if p.uid in covered else None)
-                print(f'Camera {p.name}: cloud telemetry saved; inactivity={status}')
+
+        def make_on_devices(prov):
+            group = by_provider[prov]
+            group_keys = {p.queue_key for p in group}
+            def on_devices(devices, now, covered):
+                selected = {device['device_uid']: device for device in devices}
+                for stale_key in group_keys:
+                    observations.pop(stale_key, None)
+                for p in group:
+                    device = selected.get(p.uid)
+                    if device is None:
+                        continue
+                    observations[p.queue_key] = camera_observation(device, now)
+                    photo = None
+                    if prov == 'ucon':
+                        photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
+                                            "AND json_extract(metadata_json,'$.type')=1", (p.queue_key, now)).fetchone()
+                    status = record_snapshot(db, p.queue_key, device, now, enabled=p.inactivity_warning,
+                                             days=p.inactivity_days, photo_utc=photo,
+                                             coverage_end=now if p.queue_key in covered else None)
+                    print(f'Camera {p.name}: cloud telemetry saved; inactivity={status}')
+            return on_devices
+
         pacer = Pacer(db, smtp_interval)
         priority_pending = False
         scopes = set()
@@ -167,14 +182,18 @@ async def run(args, *, monitor=None):
                                send_enabled=args.send,
                                load_image=load_original, build_message=build_message, send_message=send_message,
                                pacer=pacer if args.send else None, observations=observations, priority_due=priority_due)
-        def alarms(status):
+        def alarms(statuses):
             nonlocal priority_pending, scopes
             priority_pending = False
             now = int(time.time())
             # Photo fallback remains observation-only until completeness is verified.
-            capable = {uid for uid, in db.execute("SELECT camera_uid FROM camera_telemetry WHERE source='cloud_activity'")}
-            enabled = {p.uid for p in profiles if p.inactivity_warning} & capable
-            scopes = fresh_scopes(db, enabled & intake.ready_uids, now) if status in ('ok','partial') else set()
+            capable = {key for key, in db.execute("SELECT camera_uid FROM camera_telemetry WHERE source='cloud_activity'")}
+            enabled = {p.queue_key for p in profiles if p.inactivity_warning} & capable
+            healthy_ready = set()
+            for prov, status in statuses.items():
+                if status in ('ok', 'partial'):
+                    healthy_ready.update(intakes[prov].ready_uids)
+            scopes = fresh_scopes(db, enabled & healthy_ready, now)
             if not args.send_alerts:
                 count = len(due_notices(db, settings, now, cameras, inactivity_scopes=scopes))
                 print(f'Alarm preview: due={count}; no alarm SMTP.')
@@ -189,16 +208,28 @@ async def run(args, *, monitor=None):
             return int(bool(failed))
         client_options = monitor.client_options() if monitor is not None else {}
         async with httpx.AsyncClient(timeout=30, follow_redirects=False, **client_options) as client:
-            async def discover():
-                account, password = (read_credentials(interactive=False) if monitor is None
-                                     else monitor.credentials())
-                return await discover_devices(client, account, password)
-            intake = Intake(db, list(cameras), discover=discover,
-                            query=lambda h,u,b,e: list_cloud_events(client,h,u,b,e),
-                            store=lambda u,items: ingest_events(args.queue_db, u, items, routes=routes[u]),
-                            api_error=ApiError, interval=args.interval,
-                            refresh_devices=lambda h: list_devices(client,h), on_devices=on_devices,
-                            automatic_days=retention.automatic_days)
+            intakes = {}
+            for prov in active_providers:
+                async def discover(p=prov):
+                    if monitor is not None and p == 'ucon':
+                        account, password = monitor.credentials()
+                    else:
+                        account, password = read_credentials(interactive=False, provider=p)
+                    return await open_session(client, account, password, provider=p)
+
+                async def refresh(session, p=prov):
+                    return await list_devices(client, session.headers, provider=p, origin=session.api_origin)
+
+                intakes[prov] = Intake(
+                    db, [p.queue_key for p in by_provider[prov]],
+                    provider=prov,
+                    discover=discover,
+                    query=(lambda h, u, b, e: list_cloud_events(client, h, u, b, e)) if prov == 'ucon' else None,
+                    store=(lambda k, items: ingest_events(args.queue_db, k, items, routes=routes[k])) if prov == 'ucon' else None,
+                    api_error=ApiError, interval=args.interval,
+                    refresh_devices=refresh, on_devices=make_on_devices(prov),
+                    automatic_days=retention.automatic_days,
+                )
             measurements = monitor.measurements() if monitor is not None else {}
             cycle = failed = 0
             next_cleanup = 0
@@ -217,7 +248,7 @@ async def run(args, *, monitor=None):
                         now = int(time.time())
                         _, _, skipped = cleanup(
                             db, args.output_dir, retention, now, apply=True,
-                            active={uid: [r.route_name for r in dest] for uid, dest in routes.items()})
+                            active={key: [r.route_name for r in dest] for key, dest in routes.items()})
                         failed += int(bool(skipped))
                         prune_metadata(db, args.output_dir, retention, now, apply=True)
                         _, skipped = cleanup_attempts(db, args.output_dir, now, retention.incomplete_days,
@@ -228,13 +259,16 @@ async def run(args, *, monitor=None):
                         failed += 1
                     next_cleanup = time.monotonic() + 3600
                 download_enabled = args.download and (monitor is None or monitor.allow_download())
-                failed += await run_cycle(profiles, cloud=lambda: intake.cycle(int(time.time())),
-                                          devices=lambda: intake.session[1],
-                                          relay_uids=lambda: intake.ready_uids,
-                                          download=lambda p,d: download_one(db,args,p,d,policy,settings,
-                                                                          automatic_days=retention.automatic_days,
-                                                                          **measurements),
-                                          deliver=deliver, alerts=alarms, download_enabled=download_enabled)
+                failed += await run_provider_cycle(
+                    profiles,
+                    clouds={prov: (lambda p=prov: intakes[p].cycle(int(time.time()))) for prov in active_providers},
+                    devices=lambda prov: intakes[prov].session[1],
+                    relay_keys=lambda prov: intakes[prov].ready_uids,
+                    download=lambda p, d: download_one(db, args, p, d, policy, settings,
+                                                       automatic_days=retention.automatic_days,
+                                                       **measurements),
+                    deliver=deliver, alerts=alarms, download_enabled=download_enabled,
+                )
                 if monitor is not None:
                     monitor.end_cycle(db, cycle, failed)
                 if args.loop or cycle < args.cycles:
@@ -272,7 +306,9 @@ def main(argv=None):
     parser.add_argument('--download', action='store_true', help='Read verified DL04 originals from SD.')
     parser.add_argument('--send', action='store_true')
     parser.add_argument('--send-alerts', action='store_true')
-    parser.add_argument('--resume-login', action='store_true')
+    parser.add_argument('--resume-login', action='append', choices=PROVIDERS, default=None,
+                        metavar='{ucon,ubox}',
+                        help='Explicitly release persisted login block for ucon or ubox')
     parser.add_argument('--cleanup', action='store_true', help='Explicit local image cleanup even without --send (legacy disable respected)')
     parser.add_argument('--log-file', type=Path, help='Opt-in private local service.log; omit for journal/console only')
     parser.add_argument('--log-level', choices=('INFO', 'DEBUG'), default='INFO',

@@ -39,6 +39,7 @@ SETTINGS = '''[retention]
 enabled = false
 [[cameras]]
 name = "dl04"
+provider = "ucon"
 uid = "synthetic-dl04"
 [cameras.download]
 reader = "native"
@@ -85,9 +86,19 @@ def install_offline_hook():
     time.time = lambda: int(CLOCK.read_text())
     time.time_ns = lambda: time.time() * 1_000_000_000
 
-    async def discover(_client, account, password):
+    async def open_session(_client, account, password, *, provider='ucon'):
+        assert provider == 'ucon'
         assert (account, password) == ('synthetic-account', 'synthetic-ubia-key')
-        return {}, [{'device_uid': UID, 'device_pwd': 'synthetic-relay'}]
+        session = cloud_api.ProviderSession('ucon', {}, 'https://portal-uni-acc.ubiam.com')
+        return session, [{'device_uid': UID, 'device_pwd': 'synthetic-relay'}]
+
+    async def discover(_client, account, password, *, provider='ucon'):
+        session, devices = await open_session(_client, account, password, provider=provider)
+        return session.headers, devices
+
+    async def list_devices(_client, _headers, *, provider='ucon', origin=None):
+        assert provider == 'ucon'
+        return [{'device_uid': UID, 'device_pwd': 'synthetic-relay'}]
 
     async def events(_client, _headers, uid, begin, end):
         assert uid == UID
@@ -155,7 +166,8 @@ def install_offline_hook():
         def __exit__(self, *_args):
             return False
 
-    cloud_api.discover_devices, cloud_api.list_cloud_events = discover, events
+    cloud_api.open_session = open_session
+    cloud_api.discover_devices, cloud_api.list_devices, cloud_api.list_cloud_events = discover, list_devices, events
     native_download.discover_relays, native_download.DL04Reader = directory, Reader
     smtplib.SMTP_SSL = SMTP
 

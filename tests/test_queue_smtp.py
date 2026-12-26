@@ -30,7 +30,7 @@ class QueueSMTPTests(unittest.TestCase):
         data = self.path.read_bytes()
         for ident, stamp, state in [('a', 100, 'downloaded'), ('b', 200, 'downloaded'), ('c', 300, 'pending')]:
             event = {'itemid': ident, 'et_utc': stamp, 'type': 1, 'battery': 87}
-            uid = 'second' if split and ident == 'b' else 'own'
+            uid = 'ucon:second' if split and ident == 'b' else 'ucon:own'
             seed(self.db, uid, ident, stamp, state, json.dumps(event))
             if state == 'downloaded':
                 self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
@@ -59,7 +59,7 @@ class QueueSMTPTests(unittest.TestCase):
     def test_conflict_after_planning_rolls_back_whole_group_before_submission(self):
         planned = ready_rows(self.db, 1, 400, 3, for_delivery=True)
         with self.db:
-            seed(self.db, 'own', 'later', 202)
+            seed(self.db, 'ucon:own', 'later', 202)
         send = Mock()
         with self.assertRaises(DeliveryError):
             process(self.db, planned, load_image=self.load, build_message=self.build,
@@ -157,7 +157,7 @@ class QueueSMTPTests(unittest.TestCase):
                 WHEN OLD.itemid='b' BEGIN SELECT RAISE(ABORT, 'fixture commit failure'); END""")
         with self.assertRaises(sqlite3.IntegrityError):
             self.run_batch(accepted, mode='grouped')
-        group, = list_uncertain(self.db, 'own')
+        group, = list_uncertain(self.db, 'ucon:own')
         self.assertEqual(group.items, (('a', 100), ('b', 200)))
         self.assertEqual(self.states(), ['uncertain', 'uncertain', 'pending'])
         self.db.execute('DROP TRIGGER fixture_fail')
@@ -202,8 +202,8 @@ class QueueSMTPTests(unittest.TestCase):
         self.assertEqual([len(list(msg.iter_attachments())) for msg in submitted], [1, 1])
         for message in submitted:
             self.assertLessEqual(message_bytes(message), 1600)
-        self.assertEqual(effective_limit(self.db, 'own', route, 10_485_760), 1600)
-        self.assertEqual(effective_limit(self.db, 'own', route, 1500), 1500)
+        self.assertEqual(effective_limit(self.db, 'ucon:own', route, 10_485_760), 1600)
+        self.assertEqual(effective_limit(self.db, 'ucon:own', route, 1500), 1500)
         self.assertEqual(self.db.execute('SELECT count(DISTINCT message_id) FROM deliveries '
                                          'WHERE accepted_utc IS NOT NULL').fetchone(), (2,))
 

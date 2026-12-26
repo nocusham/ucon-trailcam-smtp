@@ -44,13 +44,13 @@ class InstallationBackupTests(unittest.TestCase):
         self.original.chmod(0o600)
         self.destination = self.root/'backups/manual-fixture'
         with closing(open_queue(self.queue)) as db:
-            init_intake(db,['fixture'],100)
+            init_intake(db,['ucon:fixture'],100)
             init_telemetry(db)
             init_retry(db)
             with db:
-                seed(db, 'fixture', 'photo', 100, 'sent', message_id='fixture-message')
+                seed(db, 'ucon:fixture', 'photo', 100, 'sent', message_id='fixture-message')
                 db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
-                           ('fixture','photo',100,str(self.original),
+                           ('ucon:fixture','photo',100,str(self.original),
                             hashlib.sha256(b'original').hexdigest(),8,2,2))
         self.queue.chmod(0o600)
         with batch_lock(self.queue):
@@ -65,7 +65,7 @@ class InstallationBackupTests(unittest.TestCase):
         manifest = verify_backup(self.destination)
         self.assertEqual(manifest['original_media'],str(self.root/'media'))
         self.assertEqual((self.destination/'state/media/image.jpg').read_bytes(),b'original')
-        self.assertEqual(check_backup_schema(self.destination)['schema_contract'],2)
+        self.assertEqual(check_backup_schema(self.destination)['schema_contract'],3)
         self.assertEqual(self.queue.read_bytes(),before)
         self.assertNotIn('install-info.json',manifest['files'])
         self.assertEqual((self.destination/'config/.env').stat().st_mode & 0o777,0o600)
@@ -157,7 +157,7 @@ class InstallationBackupTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT accepted_utc FROM deliveries').fetchone(),(123,))
         with self.assertRaisesRegex(BackupError,'excludes media'):
             check_backup_schema(self.destination)
-        self.assertEqual(check_backup_schema(self.destination,allow_without_media=True)['schema_contract'],2)
+        self.assertEqual(check_backup_schema(self.destination,allow_without_media=True)['schema_contract'],3)
 
     def test_partial_backup_refuses_recovery_rehearsal(self):
         self.create_partial()

@@ -35,13 +35,13 @@ class HistoryDownloadTests(unittest.TestCase):
     def add(self,ident,stamp,state,*,original=False):
         raw=self.raw(ident,stamp)
         self.local[ident]=(stamp,state)
-        seed(self.db, 'a', ident, stamp, state, raw)
+        seed(self.db, 'ucon:a', ident, stamp, state, raw)
         if original:
             path=self.root/(ident+'.jpg')
             Image.new('RGB',(12,8)).save(path,'JPEG')
             data=path.read_bytes()
             self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
-                            ('a',ident,stamp,str(path),hashlib.sha256(data).hexdigest(),len(data),12,8))
+                            ('ucon:a',ident,stamp,str(path),hashlib.sha256(data).hexdigest(),len(data),12,8))
             return path
 
     def cloud(self,ident,stamp):
@@ -63,7 +63,7 @@ class HistoryDownloadTests(unittest.TestCase):
 
     def run_export(self,limit=3):
         before=self.db.serialize()
-        code=asyncio.run(export_history(self.db,'a',self.local,self.remote,self.root/'exports',
+        code=asyncio.run(export_history(self.db,'ucon:a',self.local,self.remote,self.root/'exports',
                             limit,native_read=self.relay,emit=lambda _:None))
         self.assertEqual(self.db.serialize(),before)
         folder=next((self.root/'exports').iterdir())
@@ -98,7 +98,7 @@ class HistoryDownloadTests(unittest.TestCase):
         path=self.add('a',100,'sent',original=True)
         size=path.stat().st_size
         path.unlink()
-        self.db.execute('INSERT INTO media_cleanup VALUES (?,?,?,?)',('a','a',200,size))
+        self.db.execute('INSERT INTO media_cleanup VALUES (?,?,?,?)',('ucon:a','a',200,size))
         self.sd(100)
         code,_,records=self.run_export()
         self.assertEqual(code,0)
@@ -125,7 +125,7 @@ class HistoryDownloadTests(unittest.TestCase):
     def test_sd_claim_by_other_event_protects_identity(self):
         self.cloud('a',100)
         self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?)',
-                        ('a','other',100,'/unused','digest',1,1,1))
+                        ('ucon:a','other',100,'/unused','digest',1,1,1))
         self.sd(100)
         with self.assertRaises(CameraError) as caught:
             self.run_export()

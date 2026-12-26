@@ -3,6 +3,7 @@ import asyncio
 import datetime as dt
 import time
 
+from ucon_trailcam_smtp.cloud_providers import camera_key
 from ucon_trailcam_smtp.event_queue import ingest_diagnostic_events
 
 
@@ -27,7 +28,7 @@ async def watch(client, account, password, index, db, *, authenticate, list_even
             end = max(int(clock()), last_end or 0)
             begin = max(0, end - hours * 3600 if last_end is None else last_end - overlap)
             result = await list_events(client, headers, uid, begin, end)
-            added, known, rejected, pending = ingest_diagnostic_events(db, uid, result['items'])
+            added, known, rejected, pending = ingest_diagnostic_events(db, camera_key('ucon', uid), result['items'])
             last_end = end
             failures = 0
             successes += 1

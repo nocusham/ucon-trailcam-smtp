@@ -46,8 +46,8 @@ class HistorySendTests(unittest.TestCase):
         meta=dict(itemid=ident,et_utc=stamp,type=1)
         if state!='unknown_history':
             with self.db:
-                seed(self.db, 'a', ident, stamp, state, json.dumps(meta))
-        rec=dict(camera_uid='a',itemid=ident,et_utc=stamp,prior_state=state,metadata=meta,
+                seed(self.db, 'ucon:a', ident, stamp, state, json.dumps(meta))
+        rec=dict(camera_uid='ucon:a',itemid=ident,et_utc=stamp,prior_state=state,metadata=meta,
                  sd_time=stamp,file=path.relative_to(self.root).as_posix(),
                  sha256=hashlib.sha256(data).hexdigest(),size=len(data),width=12,height=8)
         with (self.root/'manifest.jsonl').open('a') as out:
@@ -67,7 +67,7 @@ class HistorySendTests(unittest.TestCase):
         self.profile = replace(self.profile, timezone='UTC')
         self.add('b',200)
         self.add('a',100)
-        record_history(self.db, ['a'], [{'device_uid': 'a', 'dynamic_info': {'signal': 0}}], self.now)
+        record_history(self.db, ['ucon:a'], [{'device_uid': 'a', 'dynamic_info': {'signal': 0}}], self.now)
         self.assertTrue(self.pacer.reserve())
         self.assertEqual(self.run_send(),0)
         self.assertEqual(self.sleeps,60)
@@ -98,9 +98,9 @@ class HistorySendTests(unittest.TestCase):
         self.add('a',100)
         self.send.side_effect=SafeSMTPFailure('fixture')
         self.assertEqual(self.run_send(),1)
-        self.assertFalse(camera_uncertain(self.db,'a'))
+        self.assertFalse(camera_uncertain(self.db,'ucon:a'))
         self.assertEqual(self.db.execute('SELECT count(*) FROM historical_deliveries').fetchone(),(0,))
-        self.assertFalse(retry_due(self.db,'a','primary',self.now))
+        self.assertFalse(retry_due(self.db,'ucon:a','primary',self.now))
         self.assertFalse(self.pacer.due())
 
     def test_uncertain_blocks_later_mail_and_preflight(self):
@@ -109,7 +109,7 @@ class HistorySendTests(unittest.TestCase):
         self.send.side_effect=RuntimeError('fixture')
         self.assertEqual(self.run_send(),1)
         self.send.assert_called_once()
-        self.assertTrue(camera_uncertain(self.db,'a'))
+        self.assertTrue(camera_uncertain(self.db,'ucon:a'))
         with self.assertRaises(ValueError):
             preflight(self.db,self.profile,{'PASS':'test'},now=self.now)
         self.assertEqual(self.db.execute('SELECT accepted_utc FROM historical_deliveries').fetchall(),[(None,)])
@@ -187,7 +187,7 @@ class HistorySendTests(unittest.TestCase):
         self.assertEqual(held.read_bytes(), original)
         self.assertEqual(self.db.execute('SELECT itemid, accepted_utc FROM historical_deliveries').fetchall(),
                          [('b', self.now)])
-        self.assertFalse(camera_uncertain(self.db, 'a'))
+        self.assertFalse(camera_uncertain(self.db, 'ucon:a'))
 
     def test_preflight_password_and_original_uncertain(self):
         with self.assertRaises(ValueError):

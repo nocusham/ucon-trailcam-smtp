@@ -1,9 +1,10 @@
-"""Synthetic named destinations and queue-v2 receipts for offline tests."""
+"""Synthetic named destinations and queue-v3 receipts for offline tests."""
 import json
 from types import SimpleNamespace
 
 from ucon_trailcam_smtp import event_queue, route_state
 from ucon_trailcam_smtp.camera_smtp import Camera
+from ucon_trailcam_smtp.cloud_providers import camera_key
 from ucon_trailcam_smtp.history_receipts import snapshot
 from ucon_trailcam_smtp.queue_schema import initialize
 
@@ -16,12 +17,13 @@ ROUTE = dict(route_name=NAME, recipient=ADDRESS, host='smtp.example.invalid',
 def camera(*routes):
     first = routes[0]
     return Camera(first.name, first.uid, True, routes, False, 7, 3, first.timezone,
-                  'native', first.camera_timezone, first.image_footer)
+                  'native', first.camera_timezone, first.image_footer, provider=first.provider)
 
 
 def ingest(path, uid, items):
-    route = SimpleNamespace(uid=uid, enabled=True, route_name=NAME, recipient=ADDRESS)
-    return event_queue.ingest_events(path, uid, items, routes=[route])
+    key = uid if ':' in uid else camera_key('ucon', uid)
+    route = SimpleNamespace(uid=uid, queue_key=key, enabled=True, route_name=NAME, recipient=ADDRESS)
+    return event_queue.ingest_events(path, key, items, routes=[route])
 
 
 def seed(db, uid, ident, stamp, state='pending', raw=None, *, recipient=ADDRESS, accepted=123,

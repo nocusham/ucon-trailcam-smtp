@@ -3,11 +3,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import ipaddress
 import re
+import unicodedata
 
 from ucon_trailcam_smtp.camera import ucon_protocol
 
 DEFAULT_PROVIDER = 'ucon'
 PROVIDERS = ('ucon', 'ubox')
+MAX_CAMERA_UID_LENGTH = 512
 
 UBOX_LOGIN_ORIGIN = 'https://portal-uni.ubianet.com'
 UBOX_LOGIN_PATH = '/api/pub/account/login/v3'
@@ -169,3 +171,27 @@ def resolve_api_origin(provider: CloudProvider, login_data: Mapping[str, object]
     if 'api_dn' not in svcloc:
         return provider.login_origin
     return validate_api_origin(svcloc['api_dn'], provider.allowed_api_hosts)
+
+
+def _valid_raw_uid(uid: object) -> str:
+    if (type(uid) is not str or not uid or uid != uid.strip()
+            or len(uid) > MAX_CAMERA_UID_LENGTH
+            or any(ord(c) < 32 or ord(c) == 127 or c in ('\u2028', '\u2029')
+                   or unicodedata.category(c).startswith('C') for c in uid)):
+        raise ValueError('Invalid camera UID')
+    return uid
+
+
+def camera_key(provider: str, uid: str) -> str:
+    """Return canonical '{provider}:{uid}' queue identity after strict validation."""
+    spec = get_provider(provider)
+    return f'{spec.name}:{_valid_raw_uid(uid)}'
+
+
+def split_camera_key(key: str) -> tuple[str, str]:
+    """Split a canonical '{provider}:{uid}' queue identity strictly on the first colon."""
+    if type(key) is not str or ':' not in key:
+        raise ValueError('Invalid canonical camera key')
+    provider, uid = key.split(':', 1)
+    spec = get_provider(provider)
+    return spec.name, _valid_raw_uid(uid)

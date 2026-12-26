@@ -37,12 +37,12 @@ class StateBackupTests(unittest.TestCase):
         self.db.touch(mode=0o600)
         with closing(sqlite3.connect(self.db)) as db, db:
             initialize(db)
-            seed(db, 'synthetic', 'a', 100, 'sent', message_id='fixture-message')
-            seed(db, 'synthetic', 'b', 110)
-            db.execute("INSERT INTO cloud_runtime VALUES (1,0,0)")
-            db.execute("INSERT INTO cloud_cursors VALUES ('synthetic',100,200)")
+            seed(db, 'ucon:synthetic', 'a', 100, 'sent', message_id='fixture-message')
+            seed(db, 'ucon:synthetic', 'b', 110)
+            db.execute("INSERT INTO cloud_runtime VALUES ('ucon',0,0)")
+            db.execute("INSERT INTO cloud_cursors VALUES ('ucon:synthetic',100,200)")
             db.execute('INSERT INTO downloads VALUES (?,?,100,?,?,?,1,1)', (
-                'synthetic','a',str(self.original),
+                'ucon:synthetic','a',str(self.original),
                 hashlib.sha256(self.original.read_bytes()).hexdigest(),
                 self.original.stat().st_size))
         self.backup = self.root / 'backup'
@@ -80,7 +80,7 @@ class StateBackupTests(unittest.TestCase):
     def test_wal_committed_rows_are_in_snapshot(self):
         with closing(sqlite3.connect(self.db)) as db:
             db.execute('PRAGMA journal_mode=WAL')
-            seed(db, 'synthetic', 'c', 120)
+            seed(db, 'ucon:synthetic', 'c', 120)
             db.commit()
             self.assertTrue(Path(str(self.db) + '-wal').exists())
             self.assertEqual(self.create(), {'pending':2,'sent':1})
@@ -139,7 +139,7 @@ class StateBackupTests(unittest.TestCase):
         self.original.unlink()
         with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
-                INSERT INTO media_cleanup VALUES ('synthetic','a',200,18);
+                INSERT INTO media_cleanup VALUES ('ucon:synthetic','a',200,18);
             """)
         self.assertEqual(self.create(), {'pending':1,'sent':1})
         self.assertEqual(rehearse(self.backup,self.recovery), {'pending':1,'sent':1})
@@ -148,7 +148,7 @@ class StateBackupTests(unittest.TestCase):
         self.original.unlink()
         with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
-                INSERT INTO media_cleanup VALUES ('synthetic','a',0,18);
+                INSERT INTO media_cleanup VALUES ('ucon:synthetic','a',0,18);
             """)
         with self.assertRaisesRegex(BackupError, 'Unfinished media deletion'):
             self.create()
@@ -163,7 +163,7 @@ class StateBackupTests(unittest.TestCase):
                 DELETE FROM delivery_marks;
                 DELETE FROM deliveries;
                 DELETE FROM delivery_routes;
-                INSERT INTO media_cleanup VALUES ('synthetic','a',200,18);
+                INSERT INTO media_cleanup VALUES ('ucon:synthetic','a',200,18);
             """)
         self.assertEqual(self.create(), {'expired':1,'pending':1})
         self.assertEqual(verify_backup(self.backup)['event_counts'], {'expired':1,'pending':1})
@@ -188,7 +188,7 @@ class StateBackupTests(unittest.TestCase):
             db.execute('DELETE FROM deliveries')
             db.execute('DELETE FROM delivery_routes')
             db.execute('INSERT INTO historical_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-                       ('synthetic','primary','a','fixture-manual',100,120,accepted,
+                       ('ucon:synthetic','primary','a','fixture-manual',100,120,accepted,
                         '{"itemid":"a","et_utc":100,"type":1}',
                         str(self.root/'external-export.jpg'),'a'*64,18,snapshot(ROUTE, [('a',100)])))
 
@@ -197,7 +197,7 @@ class StateBackupTests(unittest.TestCase):
         self.original.unlink()
         with closing(sqlite3.connect(self.db)) as db, db:
             db.executescript("""
-                INSERT INTO media_cleanup VALUES ('synthetic','a',200,18);
+                INSERT INTO media_cleanup VALUES ('ucon:synthetic','a',200,18);
             """)
         self.assertEqual(self.create(), {'pending':1,'sent_manual':1})
         self.assertEqual(verify_backup(self.backup)['event_counts'], {'pending':1,'sent_manual':1})

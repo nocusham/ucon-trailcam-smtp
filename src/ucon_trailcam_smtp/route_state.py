@@ -23,7 +23,7 @@ def check_bindings(db, profiles):
     for profile in profiles:
         for route in profile.routes:
             row = db.execute('SELECT recipient_key FROM smtp_route_bindings '
-                             'WHERE camera_uid=? AND route_name=?', (profile.uid, route.route_name)).fetchone()
+                             'WHERE camera_uid=? AND route_name=?', (profile.queue_key, route.route_name)).fetchone()
             if row and row != (route.recipient.lower(),):
                 raise RecipientChanged()
 

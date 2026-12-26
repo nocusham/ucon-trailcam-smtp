@@ -15,13 +15,13 @@ class TelemetryTests(unittest.TestCase):
         self.now = 1800000000
 
     def snap(self, now=None, info=None, **kwargs):
-        return record_snapshot(self.db, 'a', {'device_uid': 'a', 'device_pwd': 'private',
+        return record_snapshot(self.db, 'ucon:a', {'device_uid': 'a', 'device_pwd': 'private',
                                'dynamic_info': info if info is not None else {}},
                                self.now if now is None else now, **kwargs)
 
     def notices(self, now):
-        return due_notices(self.db, AlertSettings(enabled=True), now, {'a': 'cam'},
-                           inactivity_scopes=fresh_scopes(self.db, {'a'}, now))
+        return due_notices(self.db, AlertSettings(enabled=True), now, {'ucon:a': 'cam'},
+                           inactivity_scopes=fresh_scopes(self.db, {'ucon:a'}, now))
 
     def test_disabled_by_default_and_allowlist(self):
         self.assertEqual(self.snap(info={'latest_active_utc': self.now-700000, 'battery': 100,
@@ -38,7 +38,7 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(notice.category, 'inactivity')
         self.assertIn('kein Nachweis', build_alert(AlertSettings(sender='a@x.invalid',recipient='b@x.invalid'), notice).get_content())
         self.assertEqual(self.notices(self.now+3000), [])
-        self.assertEqual(due_notices(self.db, AlertSettings(enabled=True), self.now+900, {'a':'cam'}), [])
+        self.assertEqual(due_notices(self.db, AlertSettings(enabled=True), self.now+900, {'ucon:a':'cam'}), [])
         with self.db:
             self.db.execute('UPDATE health_incidents SET last_notice=?', (self.now+900,))
         self.snap(self.now+1800, {'latest_active_utc': self.now+1700}, enabled=True)
@@ -75,7 +75,7 @@ class TelemetryTests(unittest.TestCase):
 
     def test_other_uid_and_invalid_values(self):
         with self.assertRaises(ValueError):
-            record_snapshot(self.db, 'a', {'device_uid':'b'}, self.now)
+            record_snapshot(self.db, 'ucon:a', {'device_uid':'b'}, self.now)
         self.snap(info={'battery': True, 'signal': -1, 'online_state': 'private', 'latest_active_utc': True}, enabled=True)
         self.assertEqual(self.db.execute('SELECT battery,signal,online_state,latest_active_utc,status FROM camera_telemetry').fetchone(), (None,None,None,None,'unknown'))
 
@@ -92,17 +92,17 @@ class TelemetryTests(unittest.TestCase):
                 'secret':'private'}
         devices = [{'device_uid':'a','dynamic_info':info,'device_pwd':'private'},
                    {'device_uid':'other','dynamic_info':info}]
-        record_history(self.db,['a'],devices,self.now)
-        record_history(self.db,['a'],devices,self.now+900)
-        record_history(self.db,['a'],devices,self.now+900)
+        record_history(self.db,['ucon:a'],devices,self.now)
+        record_history(self.db,['ucon:a'],devices,self.now+900)
+        record_history(self.db,['ucon:a'],devices,self.now+900)
         self.assertEqual(self.db.execute('SELECT * FROM camera_telemetry_history ORDER BY observed_utc').fetchall(),
-                         [('a',self.now,self.now-60,95,3,'2',0,1),
-                          ('a',self.now+900,self.now-60,95,3,'2',0,1)])
+                         [('ucon:a',self.now,self.now-60,95,3,'2',0,1),
+                          ('ucon:a',self.now+900,self.now-60,95,3,'2',0,1)])
         self.assertEqual(self.db.execute('SELECT count(*) FROM camera_telemetry').fetchone(),(0,))
 
     def test_history_missing_values_not_carried_forward(self):
         self.snap(info={'latest_active_utc':self.now-60,'battery':100})
-        record_history(self.db,['a'],[{'device_uid':'a','dynamic_info':{
+        record_history(self.db,['ucon:a'],[{'device_uid':'a','dynamic_info':{
             'battery':True,'signal':-1,'latest_active_utc':self.now+5000,'online_state':'private'}}],self.now+900)
         self.assertEqual(self.db.execute('SELECT latest_active_utc,battery,signal,online_state,charging,low_power '
                                         'FROM camera_telemetry_history').fetchone(),(None,)*6)
@@ -116,24 +116,24 @@ class TelemetryTests(unittest.TestCase):
         current = camera_observation(devices[0], self.now)
         self.assertEqual(current, CameraObservation('Wiese', 0, self.now))
         self.snap(info={'signal': 2}, now=self.now - 1)
-        self.assertEqual(latest_camera_observation(self.db, 'a'), CameraObservation(None, 2, self.now - 1))
-        record_history(self.db, ['a', 'b'], devices, self.now)
-        self.assertEqual(latest_camera_observation(self.db, 'a'), CameraObservation(None, 0, self.now))
+        self.assertEqual(latest_camera_observation(self.db, 'ucon:a'), CameraObservation(None, 2, self.now - 1))
+        record_history(self.db, ['ucon:a', 'ucon:b'], devices, self.now)
+        self.assertEqual(latest_camera_observation(self.db, 'ucon:a'), CameraObservation(None, 0, self.now))
         devices[0]['dynamic_info'] = {'device_uid': 'b', 'signal': 4}
         self.assertIsNone(camera_observation(devices[0], self.now + 1).signal)
-        record_history(self.db, ['a', 'b'], devices, self.now + 1)
-        self.assertEqual(latest_camera_observation(self.db, 'a', current),
+        record_history(self.db, ['ucon:a', 'ucon:b'], devices, self.now + 1)
+        self.assertEqual(latest_camera_observation(self.db, 'ucon:a', current),
                          CameraObservation('Wiese', None, self.now + 1))
 
     def test_history_camera_scope_and_atomic_validation(self):
         devices = [{'device_uid':'a'}, {'device_uid':'b'}]
         with self.assertRaises(ValueError):
-            record_history(self.db,['a','missing'],devices,self.now)
-        record_history(self.db,['a','b'],devices,self.now)
+            record_history(self.db,['ucon:a','ucon:missing'],devices,self.now)
+        record_history(self.db,['ucon:a','ucon:b'],devices,self.now)
         self.assertEqual(self.db.execute('SELECT camera_uid FROM camera_telemetry_history ORDER BY camera_uid').fetchall(),
-                         [('a',),('b',)])
+                         [('ucon:a',),('ucon:b',)])
         with self.assertRaises(ValueError):
-            record_history(self.db,['a'],devices+[devices[0]],self.now+1)
+            record_history(self.db,['ucon:a'],devices+[devices[0]],self.now+1)
 
     def test_history_retention_boundary_preview_and_latest_state(self):
         self.snap(info={'battery':99})
@@ -141,7 +141,7 @@ class TelemetryTests(unittest.TestCase):
         cutoff = self.now-days*86400
         devices = [{'device_uid':'a','dynamic_info':{'battery':80}}]
         for t in (cutoff-1,cutoff,cutoff+1,self.now):
-            record_history(self.db,['a'],devices,t)
+            record_history(self.db,['ucon:a'],devices,t)
         before = self.db.serialize()
         self.assertEqual(prune_history(self.db,self.now,days,emit=lambda _:None),2)
         self.assertEqual(self.db.serialize(),before)

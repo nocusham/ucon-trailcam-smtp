@@ -26,6 +26,7 @@ class ResolveCLITests(unittest.TestCase):
         self.config.write_text("""
 [[cameras]]
 name = "fixture"
+provider = "ucon"
 uid = "a"
 enabled = false
 [[cameras.smtp_routes]]
@@ -37,6 +38,7 @@ security = "tls"
 
 [[cameras]]
 name = "other"
+provider = "ucon"
 uid = "b"
 [[cameras.smtp_routes]]
 name = "primary"
@@ -49,7 +51,7 @@ security = "tls"
         self.args = ['resolve','--config',str(self.config),'--queue-db',str(self.queue),
                      '--camera','fixture']
         with closing(open_queue(self.queue)) as db:
-            for uid in ('a','b'):
+            for uid in ('ucon:a','ucon:b'):
                 records = [dict(camera_uid=uid,itemid=ident,et_utc=100,
                                 metadata=dict(itemid=ident,et_utc=100,type=1),
                                 path='/fixture/export.jpg',sha256='a'*64,size=123)
@@ -77,10 +79,10 @@ security = "tls"
 
     def test_route_filter_disambiguates_identical_message_ids_even_when_removed(self):
         with closing(open_queue(self.queue)) as db:
-            record = dict(camera_uid='a', itemid='one', et_utc=100,
+            record = dict(camera_uid='ucon:a', itemid='one', et_utc=100,
                           metadata=dict(itemid='one', et_utc=100, type=1),
                           path='/fixture/export.jpg', sha256='a'*64, size=123)
-            reserve(db, 'a', [record], self.mid, 200, ROUTE, allow_unknown=True)
+            reserve(db, 'ucon:a', [record], self.mid, 200, ROUTE, allow_unknown=True)
         code, out, calls = self.call(self.args + ['--route', 'saved'])
         self.assertEqual((code, calls), (0, 0))
         self.assertIn('Route: saved', out)
@@ -89,7 +91,7 @@ security = "tls"
         self.assertEqual(self.call(self.action()+['--route','saved'], answer='accepted '+self.mid)[0], 0)
         with closing(open_queue(self.queue)) as db:
             self.assertEqual(db.execute("SELECT route_name FROM historical_deliveries "
-                                        "WHERE camera_uid='a' AND accepted_utc IS NULL").fetchall(),
+                                        "WHERE camera_uid='ucon:a' AND accepted_utc IS NULL").fetchall(),
                              [('primary',)])
 
     def test_listing_is_read_only_and_uses_saved_destination(self):
@@ -111,13 +113,13 @@ security = "tls"
         rows = self.rows()
         self.assertEqual(rows[0][2],rows[1][2])
         self.assertGreaterEqual(rows[0][2],200)
-        self.assertEqual(rows[2:],[('b','one',None),('b','two',None)])
+        self.assertEqual(rows[2:],[('ucon:b','one',None),('ucon:b','two',None)])
 
     def test_confirmed_not_submitted_does_not_send(self):
         code,out,calls = self.call(self.action('not-submitted'),answer='not-submitted '+self.mid)
         self.assertEqual((code,calls),(0,1))
         self.assertIn('NOT evidence',out)
-        self.assertEqual(self.rows(),[('b','one',None),('b','two',None)])
+        self.assertEqual(self.rows(),[('ucon:b','one',None),('ucon:b','two',None)])
 
     def test_wrong_confirmation_and_eof_leave_state_unchanged(self):
         before = self.rows()
@@ -160,7 +162,7 @@ security = "tls"
 
     def test_automatic_uncertainty_remains_separate(self):
         with closing(sqlite3.connect(self.queue)) as db, db:
-            seed(db, 'a', 'automatic', 100, 'uncertain')
+            seed(db, 'ucon:a', 'automatic', 100, 'uncertain')
         code,out,_ = self.call(self.action(),answer='accepted '+self.mid)
         self.assertEqual(code,0)
         self.assertIn('still has unresolved',out)
@@ -169,11 +171,11 @@ security = "tls"
                              ('uncertain',))
 
     def automatic_group(self):
-        rows = [('a', 'three', 101), ('a', 'four', 102)]
+        rows = [('ucon:a', 'three', 101), ('ucon:a', 'four', 102)]
         mid = '<original@example.invalid>'
         with closing(sqlite3.connect(self.queue)) as db:
             with db:
-                db.execute("DELETE FROM historical_deliveries WHERE camera_uid='a'")
+                db.execute("DELETE FROM historical_deliveries WHERE camera_uid='ucon:a'")
                 for row, sd in zip(rows, (99, 104), strict=True):
                     seed(db, *row, 'downloaded', '{}')
                     db.execute("INSERT INTO downloads VALUES (?,?,?,'x','x',1,1,1)", (*row[:2], sd))
@@ -200,7 +202,7 @@ security = "tls"
             kind, evidence, items = db.execute('SELECT kind,evidence,items_json FROM delivery_resolutions').fetchone()
             self.assertEqual((kind, evidence, json.loads(items)),
                              ('automatic', 'SMTP log reference', [['four', 102], ['three', 101]]))
-        self.assertEqual(self.rows(), [('b','one',None),('b','two',None)])
+        self.assertEqual(self.rows(), [('ucon:b','one',None),('ucon:b','two',None)])
 
     def test_automatic_nonacceptance_requires_reference_and_preserves_audit_record(self):
         mid = self.automatic_group()

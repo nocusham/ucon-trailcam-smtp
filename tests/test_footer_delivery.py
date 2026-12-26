@@ -29,6 +29,7 @@ from ucon_trailcam_smtp.smtp_transport import SMTPSizeLimit
 
 CAMERA = """[[cameras]]
 name = "Wald_1"
+provider = "ucon"
 uid = "first"
 [cameras.download]
 reader = "native"
@@ -56,12 +57,13 @@ class FooterDeliveryTests(unittest.TestCase):
         self.log = []
 
     def add(self, ident, stamp, battery=None, *, uid='first', size=(640, 480), orientation=1):
+        key = f'ucon:{uid}'
         event = dict(uid=uid, itemid=ident, et_utc=stamp, battery=battery, type=1)
-        ingest_events(self.queue, uid, [event], routes=[self.first if uid == "first" else self.second])
+        ingest_events(self.queue, key, [event], routes=[self.first if uid == "first" else self.second])
         path = self.root / f'{ident}.jpg'
         path.write_bytes(original(size, orientation=orientation)[0])
         details = digest_file(path, validate_original)
-        record_download(self.queue, uid, ident, stamp, stamp - 1, path, details)
+        record_download(self.queue, key, ident, stamp, stamp - 1, path, details)
         return path
 
     def route(self, *profiles, send=True, build=build_message, observations=None):
@@ -79,8 +81,8 @@ class FooterDeliveryTests(unittest.TestCase):
     def test_manual_sender_routes_one_copy_and_one_byte_identical_original(self):
         a = self.add('a', 100, 87)
         b = self.add('b', 200, uid='second', orientation=6)
-        record_history(self.db, ['first'], [{'device_uid': 'first', 'dynamic_info': {'signal': 3}}], 900)
-        record_history(self.db, ['second'], [{'device_uid': 'second', 'dynamic_info': {'signal': 4}}], 950)
+        record_history(self.db, ['ucon:first'], [{'device_uid': 'first', 'dynamic_info': {'signal': 3}}], 900)
+        record_history(self.db, ['ucon:second'], [{'device_uid': 'second', 'dynamic_info': {'signal': 4}}], 950)
         before = (a.read_bytes(), b.read_bytes())
         args = ['camera_smtp.py', '--config', str(self.config), '--queue-db', str(self.queue),
                 '--day', '1970-01-01', '--tz', 'UTC', '--send', '--camera', 'Wald_1']
@@ -127,10 +129,10 @@ class FooterDeliveryTests(unittest.TestCase):
         self.add('a', 100, 15)
         self.add('b', 200, uid='second')
         profile = replace(self.second, image_footer=self.first.image_footer)
-        record_history(self.db, ['first'], [{'device_uid': 'first', 'dynamic_info': {'signal': 5}}], 600)
-        record_history(self.db, ['second'], [{'device_uid': 'second', 'dynamic_info': {}}], 800)
-        current = {'first': CameraObservation('Cloud name', 2, 700),
-                   'second': CameraObservation('Other', 4, 750)}
+        record_history(self.db, ['ucon:first'], [{'device_uid': 'first', 'dynamic_info': {'signal': 5}}], 600)
+        record_history(self.db, ['ucon:second'], [{'device_uid': 'second', 'dynamic_info': {}}], 800)
+        current = {'ucon:first': CameraObservation('Cloud name', 2, 700),
+                   'ucon:second': CameraObservation('Other', 4, 750)}
         self.assertEqual(self.route(self.first, profile, observations=current), 0)
         self.assertEqual(self.sent.call_count, 2)
         a, b = [call.args[0].get_body().get_content() for call in self.sent.call_args_list]
@@ -144,7 +146,7 @@ class FooterDeliveryTests(unittest.TestCase):
 
     def test_group_uses_each_event_and_one_resolvable_route_snapshot(self):
         paths = [self.add('a', 100, 0), self.add('b', 200, '98')]
-        record_history(self.db, ['first'], [{'device_uid': 'first', 'dynamic_info': {'battery': 99, 'signal': 0}}], 900)
+        record_history(self.db, ['ucon:first'], [{'device_uid': 'first', 'dynamic_info': {'battery': 99, 'signal': 0}}], 900)
         profile = replace(self.first, mode='grouped')
         before = self.db.serialize()
         self.assertEqual(self.route(profile, send=False), 0)
@@ -171,7 +173,7 @@ class FooterDeliveryTests(unittest.TestCase):
                                          signal=0, signal_observed_utc=900,
                                          width=640, height=512, sha256=hashlib.sha256(data).hexdigest()))
         self.assertEqual(self.route(profile), 1)
-        group, = automatic_receipts.list_uncertain(self.db, 'first')
+        group, = automatic_receipts.list_uncertain(self.db, 'ucon:first')
         self.assertEqual(automatic_receipts.resolve_uncertain(
             self.db, group, 'accepted', group.started_utc, 'synthetic'), 2)
         self.assertEqual(self.route(profile), 0)
@@ -207,7 +209,7 @@ class FooterDeliveryTests(unittest.TestCase):
         self.assertEqual(len(sizes), 3)
         self.assertGreater(sizes[0], 32000)
         self.assertLessEqual(max(sizes[1:]), 32000)
-        self.assertEqual(effective_limit(self.db, 'first', profile.route(), 40000), 32000)
+        self.assertEqual(effective_limit(self.db, 'ucon:first', profile.route(), 40000), 32000)
         self.assertEqual(self.states(), {'a': 'sent', 'b': 'sent'})
         for ident in ('a', 'b'):
             entry, = self.receipt(ident)['image_footer']['attachments']
@@ -236,4 +238,4 @@ class FooterDeliveryTests(unittest.TestCase):
         self.sent.assert_not_called()
         self.assertEqual(self.states(), {'a': 'downloaded', 'b': 'downloaded'})
         self.assertIsNone(self.db.execute('SELECT 1 FROM deliveries').fetchone())
-        self.assertIsNone(plan_download(self.db, 'first', 500, 3))
+        self.assertIsNone(plan_download(self.db, 'ucon:first', 500, 3))

@@ -32,10 +32,10 @@ class StorageTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db, db:
             initialize(db)
             seed_many(db, [
-                ('own', 'a', 100, 'pending', json.dumps({'type': 1})),
-                ('own', 'b', 200, 'pending', json.dumps({'type': 1})),
-                ('own', 'c', 300, 'pending', json.dumps({'type': 2})),
-                ('other', 'a', 100, 'pending', json.dumps({'type': 1}))])
+                ('ucon:own', 'a', 100, 'pending', json.dumps({'type': 1})),
+                ('ucon:own', 'b', 200, 'pending', json.dumps({'type': 1})),
+                ('ucon:own', 'c', 300, 'pending', json.dumps({'type': 2})),
+                ('ucon:other', 'a', 100, 'pending', json.dumps({'type': 1}))])
         buf = BytesIO()
         Image.new('RGB', (12, 8)).save(buf, 'JPEG')
         self.original = buf.getvalue()
@@ -46,12 +46,12 @@ class StorageTests(unittest.TestCase):
             dest = folder / 'original.jpg'
             dest.write_bytes(self.original if data is None else data)
             return dest
-        return store_download(self.db, 'own', ident, stamp, stamp, self.root / 'media',
+        return store_download(self.db, 'ucon:own', ident, stamp, stamp, self.root / 'media',
                               write, validate, expected=self.expected)
 
     def states(self):
         with closing(sqlite3.connect(self.db)) as db:
-            return [r[0] for r in db.execute("SELECT state FROM events WHERE camera_uid='own' ORDER BY et_utc")]
+            return [r[0] for r in db.execute("SELECT state FROM events WHERE camera_uid='ucon:own' ORDER BY et_utc")]
 
     def test_repeat_commit_refused_and_first_receipt_preserved(self):
         self.assertEqual(self.store(), self.expected)

@@ -929,12 +929,13 @@ class DevicesCliTests(unittest.TestCase):
         self.assert_no_secrets(stdout, stderr)
         self.assertIn('close the UBox app', stderr)
         self.assertIn('Keep this output private', stderr)
-        self.assertIn('#65 Phase 2 / #32', stderr)
+        self.assertIn('#65 Phase 3', stderr)
         self.assertIn('# UBox device name: XEGA Wald', stdout)
-        self.assertIn('# Keep enabled = false: UBox worker support is pending #65 Phase 2 / #32.', stdout)
+        self.assertIn('# Keep enabled = false until automatic clip download lands in #65 Phase 3', stdout)
         self.assertNotIn('Reminder:', stdout)
 
         parsed = tomllib.loads(stdout)
+        self.assertEqual([c['provider'] for c in parsed['cameras']], ['ubox', 'ubox'])
         self.assertEqual([c['uid'] for c in parsed['cameras']], ['UBOX-UID-XG23', 'UBOX-UID-WT08'])
         self.assertEqual([c['enabled'] for c in parsed['cameras']], [False, False])
 
@@ -942,6 +943,7 @@ class DevicesCliTests(unittest.TestCase):
         cfg_path.write_text(stdout, encoding='utf-8')
         profiles = load_profiles(cfg_path)
         self.assertEqual(len(profiles), 2)
+        self.assertEqual([p.provider for p in profiles], ['ubox', 'ubox'])
         self.assertTrue(all(not profile.enabled for profile in profiles))
 
         # Empty UBox list emits empty stdout and UBox notice on stderr.
@@ -1092,7 +1094,7 @@ class DevicesCliTests(unittest.TestCase):
         self.assertEqual(code_s, 0)
         mock_fetch.assert_awaited_once_with(SECRET_UBOX_ACCOUNT, SECRET_UBOX_PASSWORD, provider='ubox')
         self.assertIn('UBOX-PROMPT-01', out_s.getvalue())
-        self.assertIn('#65 Phase 2 / #32', err_s.getvalue())
+        self.assertIn('#65 Phase 3', err_s.getvalue())
         self.assert_no_secrets(out_s.getvalue(), err_s.getvalue())
 
 

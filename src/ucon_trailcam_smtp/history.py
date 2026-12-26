@@ -15,10 +15,11 @@ from zoneinfo import ZoneInfo
 
 from ucon_trailcam_smtp.camera import CameraError
 from ucon_trailcam_smtp import queue_schema, route_state
-from ucon_trailcam_smtp.camera_selection import profile_uid, select_device
+from ucon_trailcam_smtp.camera_selection import SelectionError, select_device
 from ucon_trailcam_smtp.camera_smtp import load_profiles
 from ucon_trailcam_smtp.camera_telemetry import camera_observation
 from ucon_trailcam_smtp.cloud_intake import MAX_STEP, login_blocked
+from ucon_trailcam_smtp.cloud_providers import split_camera_key
 from ucon_trailcam_smtp.event_metadata import event_metadata
 from ucon_trailcam_smtp.history_receipts import observations
 from ucon_trailcam_smtp.maintenance_guard import require_startable
@@ -61,6 +62,7 @@ def local_events(db, uid, begin, end):
 
 async def collect_preview(db, uid, begin, end, query, *, emit=print, include_events=False):
     """Merge bounded cloud windows without persisting or changing a queue."""
+    _, raw_uid = split_camera_key(uid)
     if not 0 <= begin < end:
         raise ValueError('Invalid historical interval')
     local = local_events(db,uid,begin,end)
@@ -69,11 +71,11 @@ async def collect_preview(db, uid, begin, end, query, *, emit=print, include_eve
     windows = 0
     while cursor < end:
         boundary = min(end,cursor+MAX_STEP)
-        result = await query(uid,cursor,boundary)
+        result = await query(raw_uid,cursor,boundary)
         if not isinstance(result,dict) or not isinstance(result.get('items'),list):
             raise ValueError('Invalid cloud event list')
         for item in result['items']:
-            if not isinstance(item,dict) or item.get('uid',item.get('device_uid')) != uid:
+            if not isinstance(item,dict) or item.get('uid',item.get('device_uid')) != raw_uid:
                 continue
             if type(item.get('type')) is not int or item['type'] != 1:
                 continue
@@ -119,8 +121,15 @@ async def run(args):
     from ucon_trailcam_smtp.cloud_api import discover_devices, list_cloud_events
     from ucon_trailcam_smtp.ucon_auth import read_credentials
     profiles = load_profiles(args.config)
-    uid = profile_uid(profiles,args.camera)
-    profile = next(p for p in profiles if p.uid == uid)
+    matches = [p for p in profiles if p.name == args.camera and p.enabled]
+    if len(matches) != 1:
+        raise SelectionError('Configured camera missing or disabled')
+    profile = matches[0]
+    if profile.provider != 'ucon':
+        print('History stopped; History is supported only for Ucon cameras.')
+        return 1
+    raw_uid = profile.uid
+    camera_key = profile.queue_key
     selected = profile.selected(args.route)
     limit = effective_batch_limit(profile,args.batch_limit)
     now = int(time.time())
@@ -130,11 +139,11 @@ async def run(args):
         require_startable(args.config, args.queue_db)
         queue_schema.validate(db)
         route_state.check_bindings(db, profiles)
-        if login_blocked(db):
+        if login_blocked(db, 'ucon'):
             print('Login blocked; correct credentials and explicitly resume using the service command first.')
             return 1
         if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cloud_runtime'").fetchone()
-                and (db.execute('SELECT next_due FROM cloud_runtime WHERE id=1').fetchone() or (0,))[0] > now):
+                and (db.execute("SELECT next_due FROM cloud_runtime WHERE provider='ucon'").fetchone() or (0,))[0] > now):
             print('Cloud retry not due. No cloud requests.')
             return 1
         if args.send:
@@ -150,15 +159,15 @@ async def run(args):
             if not jobs:
                 return 1
             pacer = Pacer(db,interval)
-        account,password = read_credentials(interactive=False)
+        account,password = read_credentials(interactive=False, provider='ucon')
         async with httpx.AsyncClient(timeout=30,follow_redirects=False) as client:
-            headers,devices = await discover_devices(client,account,password)
-            device = select_device(devices,uid=uid)
+            headers,devices = await discover_devices(client,account,password,provider='ucon')
+            device = select_device(devices,uid=raw_uid)
             observation = camera_observation(device, int(time.time())) if args.send else None
             # A cloud identity up to four seconds outside the date range may
             # compete for the same SD record. Never include it in the export.
             first, last = (max(0, begin - 4), min(now + 1, end + 4)) if args.download else (begin, end)
-            result = await collect_preview(db, uid, first, last,
+            result = await collect_preview(db, camera_key, first, last,
                 lambda u,b,e: list_cloud_events(client,headers,u,b,e), include_events=args.download)
         if args.download:
             from ucon_trailcam_smtp.history_download import export_history
@@ -175,14 +184,14 @@ async def run(args):
                 from ucon_trailcam_smtp.history_send import eligible, send_routes
 
                 def select(ident):
-                    return any(eligible(route_state.target_state(db, uid, ident, r.recipient.lower()),
+                    return any(eligible(route_state.target_state(db, camera_key, ident, r.recipient.lower()),
                                         args.resend, args.allow_unknown_history) for r, _ in jobs)
 
                 def on_complete(root):
                     return send_routes(db, jobs, root, pacer, send_message, resend=args.resend,
                                        allow_unknown=args.allow_unknown_history,
                                        observation=observation, observed=observed)
-            status = await export_history(db, uid, local, remote, args.output_dir, limit,
+            status = await export_history(db, camera_key, local, remote, args.output_dir, limit,
                                         native_read=native_read, adjacent=adjacent, cloud_end=last,
                                         select=select, on_complete=on_complete)
             return int(bool(status or (args.send and deferred)))

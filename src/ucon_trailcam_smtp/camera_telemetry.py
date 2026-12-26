@@ -1,6 +1,7 @@
 """Allowlisted passive cloud telemetry and optional inactivity observations."""
 from dataclasses import dataclass
 
+from ucon_trailcam_smtp.cloud_providers import split_camera_key
 from ucon_trailcam_smtp.queue_schema import DDL
 from ucon_trailcam_smtp.event_metadata import valid_event_timestamp
 from ucon_trailcam_smtp.health_alerts import init_health, observe
@@ -23,6 +24,14 @@ def integer(value, low, high):
 
 def flag(value):
     return int(value) if type(value) is bool else None
+
+
+def _online_state(value):
+    if type(value) is int and 0 <= value <= 999:
+        return str(value)
+    if isinstance(value, str) and len(value) <= 3 and value.isascii() and value.isdigit():
+        return value
+    return None
 
 
 def device_info(device, uid):
@@ -55,6 +64,7 @@ def camera_observation(device, now):
 
 def latest_camera_observation(db, uid, current=None):
     """Use the latest signal observation and the name available in this run."""
+    split_camera_key(uid)
     latest = current
     for table in ('camera_telemetry_history', 'camera_telemetry'):
         if not table_exists(db, table):
@@ -75,14 +85,14 @@ def record_history(db, uids, devices, now):
     if type(now) is not int or now <= 0:
         raise ValueError('Invalid telemetry observation time')
     rows = []
-    for uid in uids:
-        matches = [d for d in devices if isinstance(d, dict) and d.get('device_uid') == uid]
+    for key in uids:
+        _, raw_uid = split_camera_key(key)
+        matches = [d for d in devices if isinstance(d, dict) and d.get('device_uid') == raw_uid]
         if len(matches) != 1:
             raise ValueError('Missing or ambiguous history camera')
-        info = device_info(matches[0], uid) or {}
-        online = info.get('online_state')
-        online = online if isinstance(online, str) and len(online) <= 3 and online.isascii() and online.isdigit() else None
-        rows.append((uid, now, integer(info.get('latest_active_utc'), 1, min(now, 4102444800)),
+        info = device_info(matches[0], raw_uid) or {}
+        online = _online_state(info.get('online_state'))
+        rows.append((key, now, integer(info.get('latest_active_utc'), 1, min(now, 4102444800)),
                      integer(info.get('battery'), 0, 100), integer(info.get('signal'), 0, 255),
                      online, flag(info.get('is_battery_charging')), flag(info.get('is_low_power'))))
     with db:
@@ -114,14 +124,16 @@ def record_snapshot(db, uid, device, now, *, enabled=False, days=7,
     after a monitoring gap. Missing/invalid activity on a known capable model
     is unknown, not an invitation to switch sources.
     """
-    if (device.get('device_uid') != uid or type(now) is not int or now <= 0
+    _, raw_uid = split_camera_key(uid)
+    if (not isinstance(device, dict) or device.get('device_uid') != raw_uid
+            or type(now) is not int or now <= 0
             or type(enabled) is not bool or type(days) is not int or not 1 <= days <= 365):
         raise ValueError('Invalid telemetry observation')
     previous = db.execute('SELECT observed_utc,latest_active_utc,activity_field_seen,fallback_since '
                           'FROM camera_telemetry WHERE camera_uid=?', (uid,)).fetchone()
     if previous is not None and now <= previous[0]:
         return 'unchanged'
-    info = device_info(device, uid)
+    info = device_info(device, raw_uid)
     valid_info = info is not None
     info = info or {}
     seen = bool(previous and previous[2]) or 'latest_active_utc' in info
@@ -142,8 +154,7 @@ def record_snapshot(db, uid, device, now, *, enabled=False, days=7,
     if status == 'active' and source == 'photo_events' and observed_photo is None:
         # A new monitoring baseline is not evidence that the camera recovered.
         status = 'watching'
-    online = info.get('online_state')
-    online = online if isinstance(online, str) and len(online) <= 3 and online.isascii() and online.isdigit() else None
+    online = _online_state(info.get('online_state'))
     with db:
         db.execute('''INSERT OR REPLACE INTO camera_telemetry VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                    (uid, now, old_active, int(seen), integer(info.get('battery'), 0, 100),

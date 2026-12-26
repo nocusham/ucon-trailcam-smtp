@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
+from ucon_trailcam_smtp.cloud_providers import PROVIDERS, get_provider, split_camera_key
 from ucon_trailcam_smtp.queue_schema import DDL
 from ucon_trailcam_smtp.smtp_retry import table_exists
 from ucon_trailcam_smtp.smtp_transport import SafeSMTPFailure, definitely_rejected, smtp_failure_fields
@@ -99,10 +100,15 @@ def init_health(db):
 def observe(db, category, scope, *, healthy, now, code=None, blocked=False):
     """Record actual checks only. A blocked login is a confirmed rejected credential."""
     if (category not in ('login', 'api', 'camera', 'inactivity') or not isinstance(scope, str) or not scope
-            or (category in ('login', 'api') and scope != 'ucon') or type(healthy) is not bool
+            or (category in ('login', 'api') and scope not in PROVIDERS) or type(healthy) is not bool
             or type(now) is not int or now < 0 or (code is not None and type(code) is not int)
             or (blocked and (healthy or category != 'login' or code != 20005))):
         raise ValueError('Invalid health observation')
+    if category in ('camera', 'inactivity'):
+        try:
+            split_camera_key(scope)
+        except ValueError:
+            raise ValueError('Invalid health observation') from None
     with db:
         db.execute('BEGIN IMMEDIATE')
         old = db.execute('SELECT first_failure,last_failure,recovered_at,last_notice FROM health_incidents '
@@ -138,7 +144,7 @@ class Notice:
 
 
 def due_notices(db, settings, now, cameras, *, inactivity_scopes=()):
-    """Camera map contains enabled UID -> safe local alias only."""
+    """Camera map contains enabled canonical camera_key -> safe local alias only."""
     if not settings.enabled:
         return []
     rows = db.execute('SELECT category,scope,first_failure,last_failure,failures,code,blocked,'
@@ -148,6 +154,8 @@ def due_notices(db, settings, now, cameras, *, inactivity_scopes=()):
     for cat, scope, first, last, count, code, blocked, recovery, attempt, notice in rows:
         if cat in ('camera', 'inactivity') and scope not in cameras:
             continue
+        if cat in ('login', 'api') and scope not in PROVIDERS:
+            raise ValueError('Invalid health incident scope')
         if cat == 'inactivity' and scope not in inactivity_scopes:
             continue
         if attempt is not None and (recovery is not None or notice is None or attempt > notice):
@@ -172,8 +180,9 @@ def due_notices(db, settings, now, cameras, *, inactivity_scopes=()):
                 continue
             if notice is not None and now - notice < settings.repeat_hours * 3600:
                 continue
-        result.append(Notice(cat, scope, cameras[scope] if cat in ('camera', 'inactivity') else 'Ucon',
-                             first, last, count, code, recovery))
+        label = (cameras[scope] if cat in ('camera', 'inactivity')
+                 else get_provider(scope).display_name)
+        result.append(Notice(cat, scope, label, first, last, count, code, recovery))
     return result
 
 

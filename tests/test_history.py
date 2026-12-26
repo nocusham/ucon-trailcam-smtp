@@ -20,7 +20,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
 
     def add(self, ident, stamp, state, uid='a', kind=1):
         with self.db:
-            seed(self.db, uid, ident, stamp, state, json.dumps({'type':kind}))
+            seed(self.db, f'ucon:{uid}', ident, stamp, state, json.dumps({'type':kind}))
 
     def photo(self, ident, stamp, uid='a', kind=1):
         return {'uid':uid,'itemid':ident,'et_utc':stamp,'type':kind}
@@ -42,7 +42,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
                        self.photo('outside',7300),self.photo('other',100,'b'),
                        self.photo('video',100,kind=2)]
         before = self.db.serialize()
-        counts = await collect_preview(self.db,'a',100,7300,self.query)
+        counts = await collect_preview(self.db,'ucon:a',100,7300,self.query)
         self.assertEqual(self.calls,[('a',100,3700),('a',3700,7300)])
         self.assertEqual(counts['total'],7)
         self.assertEqual(counts['unknown_history'],1)
@@ -57,22 +57,22 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.remote = [self.photo('a',101)]
         before = self.db.serialize()
         with self.assertRaisesRegex(ValueError,'identity conflict'):
-            await collect_preview(self.db,'a',100,200,self.query)
+            await collect_preview(self.db,'ucon:a',100,200,self.query)
         self.assertEqual(self.db.serialize(),before)
 
     async def test_cloud_conflict_and_invalid_response(self):
         self.remote = [self.photo('a',100),self.photo('a',101)]
         with self.assertRaisesRegex(ValueError,'identity conflict'):
-            await collect_preview(self.db,'a',100,200,self.query)
+            await collect_preview(self.db,'ucon:a',100,200,self.query)
         async def bad(*args):
             return {'items':None}
         with self.assertRaises(ValueError):
-            await collect_preview(self.db,'a',100,200,bad)
+            await collect_preview(self.db,'ucon:a',100,200,bad)
 
     async def test_no_fixed_range_cap_and_bounded_requests(self):
         begin = 100
         end = begin+32*86400
-        counts = await collect_preview(self.db,'a',begin,end,self.query,emit=lambda _:None)
+        counts = await collect_preview(self.db,'ucon:a',begin,end,self.query,emit=lambda _:None)
         self.assertEqual(counts['total'],0)
         self.assertEqual(len(self.calls),32*24)
         self.assertEqual(self.calls[-1][-1],end)
@@ -101,5 +101,5 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError('fixture failure')
             return {'items':[self.photo('new',101)]}
         with self.assertRaises(RuntimeError):
-            await collect_preview(self.db,'a',100,7300,fail)
+            await collect_preview(self.db,'ucon:a',100,7300,fail)
         self.assertEqual(self.db.serialize(),before)

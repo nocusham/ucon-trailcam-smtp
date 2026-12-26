@@ -57,7 +57,7 @@ class CameraRoutingTests(unittest.TestCase):
             attachment, = msg.iter_attachments()
             expected = self.second_path if p.uid == 'second' else self.fixture.path
             self.assertEqual(attachment.get_payload(decode=True), expected.read_bytes())
-            snapshot, = self.db.execute('SELECT route_json FROM delivery_routes WHERE camera_uid=?', (p.uid,)).fetchone()
+            snapshot, = self.db.execute('SELECT route_json FROM delivery_routes WHERE camera_uid=?', (p.queue_key,)).fetchone()
             self.assertLessEqual(p.route().items(), json.loads(snapshot).items())
             self.assertNotIn('password', snapshot)
 
@@ -90,6 +90,7 @@ class CameraRoutingTests(unittest.TestCase):
         path = Path(self.fixture.tmp.name) / 'profiles.toml'
         path.write_text('''[[cameras]]
 name = "one"
+provider = "ucon"
 uid = "own"
 [cameras.download]
 reader = "native"
@@ -102,6 +103,7 @@ to = "r@example.invalid"
 
 [[cameras]]
 name = "two"
+provider = "ucon"
 uid = "second"
 [cameras.download]
 reader = "native"
@@ -166,6 +168,7 @@ max_message_bytes = 12582912
         def entry(name, uid, recipient, mode='single'):
             return f'''[[cameras]]
 name = "{name}"
+provider = "ucon"
 uid = "{uid}"
 [cameras.download]
 reader = "native"
@@ -193,6 +196,7 @@ mode = "{mode}"
         path = Path(self.fixture.tmp.name) / 'profiles.toml'
         config = '''[[cameras]]
 name = "one"
+provider = "ucon"
 uid = "own"
 [cameras.download]
 reader = "native"
@@ -215,8 +219,8 @@ password = "mail"
         # A previously planned mailbox cannot be repointed to the public relay.
         with self.assertRaisesRegex(ValueError, 'new route name'):
             self.route([p], send, send_enabled=True, environ={})
-        self.db.execute("UPDATE smtp_route_bindings SET recipient_key=? WHERE camera_uid='own'", (p.recipient,))
-        self.db.execute("UPDATE events SET plan_json=? WHERE camera_uid='own'", (json.dumps({'primary':p.recipient}),))
+        self.db.execute("UPDATE smtp_route_bindings SET recipient_key=? WHERE camera_uid='ucon:own'", (p.recipient,))
+        self.db.execute("UPDATE events SET plan_json=? WHERE camera_uid='ucon:own'", (json.dumps({'primary':p.recipient}),))
         self.db.commit()
         self.assertEqual(self.route([p], send, send_enabled=True, environ={}), 0)
         self.assertEqual(send.call_args.args[-1], 'mail')
@@ -232,6 +236,7 @@ password = "mail"
         path = Path(self.fixture.tmp.name) / 'profiles.toml'
         config = '''[[cameras]]
 name = "fixture"
+provider = "ucon"
 uid = "own"
 [cameras.download]
 reader = "native"

@@ -1,4 +1,7 @@
 """Select due originals in bounded SD windows, independent of calendar days."""
+import json
+
+from ucon_trailcam_smtp.cloud_providers import split_camera_key
 from ucon_trailcam_smtp.history_receipts import observations
 from ucon_trailcam_smtp.route_state import needs_download
 from ucon_trailcam_smtp.media_retention import capture_cutoff
@@ -30,11 +33,15 @@ def effective_batch_limit(profile, override=None):
     return validate_batch_limit(profile.download_batch_limit if override is None else override)
 
 
-def _cursor(db, uid):
+def _cursor(db, camera_key):
+    provider, _ = split_camera_key(camera_key)
+    if provider != 'ucon':
+        return None  # UBox has no Ucon cloud photo event cursor in Phase 2.
     if not table_exists(db, 'cloud_cursors'):
         return None  # Standalone queues do not track cloud polling.
-    row = db.execute('SELECT last_end FROM cloud_cursors WHERE camera_uid=?', (uid,)).fetchone()
-    if row is None and table_exists(db, 'cloud_runtime') and not db.execute('SELECT 1 FROM cloud_runtime').fetchone():
+    row = db.execute('SELECT last_end FROM cloud_cursors WHERE camera_uid=?', (camera_key,)).fetchone()
+    if (row is None and table_exists(db, 'cloud_runtime')
+            and not db.execute("SELECT 1 FROM cloud_runtime WHERE provider='ucon'").fetchone()):
         return None
     if row is None or type(row[0]) is not int:
         raise ValueError('Missing cloud cursor for camera')
@@ -93,9 +100,15 @@ def exclusive_original(db, uid, ident, stamp, sd, extra=()):
 
 def delivery_hold(db, row):
     """A managed download needs a later successful poll before its first submission."""
-    uid, ident, stamp, _, sd = row[:5]
+    uid, ident, stamp, raw_meta, sd = row[:5]
     if not exclusive_original(db, uid, ident, stamp, sd):
         return 'ambiguous'
+    try:
+        meta = json.loads(raw_meta)
+    except (TypeError, ValueError):
+        meta = None
+    if isinstance(meta, dict) and meta.get('source_kind') == 'video_derived':
+        return None
     cursor = _cursor(db, uid)
     if cursor is not None:
         if cursor <= stamp + NEIGHBOR_SECONDS:

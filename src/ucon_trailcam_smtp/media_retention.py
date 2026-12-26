@@ -566,7 +566,7 @@ def main():
             policy = parse_retention(config.get('retention'))
         from ucon_trailcam_smtp.camera_smtp import load_profiles
         profiles = load_profiles(args.config, offline=True)
-        active = {p.uid: [r.route_name for r in p.selected()] for p in profiles}
+        active = {p.queue_key: [r.route_name for r in p.selected()] for p in profiles}
         with batch_lock(args.queue_db), closing(sqlite3.connect(
                 args.queue_db.resolve().as_uri() + ('?mode=rw' if args.apply else '?mode=ro'), uri=True)) as db:
             queue_schema.validate(db)

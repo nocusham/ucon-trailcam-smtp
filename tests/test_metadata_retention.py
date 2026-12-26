@@ -27,16 +27,16 @@ class MetadataRetentionTests(unittest.TestCase):
     def add(self, ident, state, capture, accepted=None, *, original=False):
         raw = json.dumps({'itemid':ident,'et_utc':capture,'type':1,'battery':87,'ai_result':'fixture'})
         with self.db:
-            seed(self.db, 'cam', ident, capture, state, raw, accepted=accepted)
+            seed(self.db, 'ucon:cam', ident, capture, state, raw, accepted=accepted)
             if original:
-                key = hashlib.sha256(json.dumps(['cam',ident]).encode()).hexdigest()
+                key = hashlib.sha256(json.dumps(['ucon:cam',ident]).encode()).hexdigest()
                 folder = self.root / key / 'attempt-fixture'
                 folder.parent.mkdir(mode=0o700)
                 folder.mkdir(mode=0o700)
                 path = folder / 'original.jpg'
                 path.write_bytes(b'original')
                 self.db.execute('INSERT INTO downloads VALUES (?,?,?,?,?,?,1,1)',
-                                ('cam',ident,self.db.execute('SELECT count(*) FROM downloads').fetchone()[0],str(path),hashlib.sha256(b'original').hexdigest(),8))
+                                ('ucon:cam',ident,self.db.execute('SELECT count(*) FROM downloads').fetchone()[0],str(path),hashlib.sha256(b'original').hexdigest(),8))
                 return path
 
     def policy(self, **options):
@@ -88,7 +88,7 @@ class MetadataRetentionTests(unittest.TestCase):
         self.assertEqual(self.event('a')[0],'sent_history')
         for table in ('deliveries','delivery_routes','downloads','media_cleanup'):
             self.assertEqual(self.db.execute(f'SELECT count(*) FROM {table}').fetchone(),(0,))
-        self.assertEqual(ingest_events(self.path,'cam',[{'uid':'cam','itemid':'a','et_utc':stamp,'type':1}]),(0,1,0,0))
+        self.assertEqual(ingest_events(self.path,'ucon:cam',[{'uid':'cam','itemid':'a','et_utc':stamp,'type':1}]),(0,1,0,0))
         self.now += 51*DAY
         self.assertEqual(self.prune(policy),(0,0,1))
         self.assertIsNone(self.event('a'))

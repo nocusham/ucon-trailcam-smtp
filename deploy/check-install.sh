@@ -180,7 +180,8 @@ from ucon_trailcam_smtp.local_logging import LogSettings, local_logging, parse_l
 target, work = map(Path, sys.argv[1:])
 config = target/'config/config.toml'
 profiles = load_profiles(config)
-assert len(profiles) == 1 and profiles[0].uid == 'REPLACE_WITH_CAMERA_UID'
+assert len(profiles) == 3 and [p.enabled for p in profiles] == [True, False, False]
+assert profiles[0].provider == 'ucon' and profiles[0].uid == 'REPLACE_WITH_CAMERA_UID'
 with config.open('rb') as source:
     settings = parse_logging(tomllib.load(source)['logging'])
 assert settings == LogSettings()

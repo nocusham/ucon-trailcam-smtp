@@ -9,6 +9,12 @@ import tomllib
 from contextlib import closing, ExitStack
 from pathlib import Path
 
+from ucon_trailcam_smtp.cloud_providers import (
+    DEFAULT_PROVIDER,
+    PROVIDERS,
+    get_provider,
+    split_camera_key,
+)
 from ucon_trailcam_smtp.queue_schema import DDL
 from ucon_trailcam_smtp.event_metadata import valid_event_timestamp
 from ucon_trailcam_smtp.health_alerts import init_health, observe
@@ -24,32 +30,38 @@ MAX_STEP = 3600
 OVERLAP = 15 * 60
 
 
-def init_intake(db, uids, now):
+def init_intake(db, camera_keys, now):
+    parsed = [(key, split_camera_key(key)[0]) for key in camera_keys]
     if db.execute('SELECT 1 FROM diagnostic_events LIMIT 1').fetchone():
         raise ValueError('Diagnostic queue cannot be used for managed intake')
     init_health(db)
+    active_providers = [p for p in PROVIDERS if any(prov == p for _, prov in parsed)]
+    ucon_keys = [key for key, prov in parsed if prov == 'ucon']
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute(DDL['cloud_runtime'])
         if db.execute('SELECT 1 FROM cloud_runtime').fetchone() is None:
             if db.execute('SELECT 1 FROM events LIMIT 1').fetchone():
                 raise ValueError('Use a new intake database, not a historical test queue')
-            db.execute('INSERT INTO cloud_runtime VALUES (1,0,0)')
+        db.executemany('INSERT OR IGNORE INTO cloud_runtime VALUES (?,0,0)',
+                       [(provider,) for provider in active_providers])
         db.execute(DDL['cloud_cursors'])
         db.executemany('INSERT OR IGNORE INTO cloud_cursors VALUES (?,?,?)',
-                       [(uid, now, now) for uid in uids])
+                       [(key, now, now) for key in ucon_keys])
 
 
-def login_blocked(db):
-    return db.execute("SELECT 1 FROM health_incidents WHERE category='login' AND scope='ucon' "
-                      "AND blocked=1 AND recovered_at IS NULL").fetchone() is not None
+def login_blocked(db, provider=DEFAULT_PROVIDER):
+    spec = get_provider(provider)
+    return db.execute("SELECT 1 FROM health_incidents WHERE category='login' AND scope=? "
+                      "AND blocked=1 AND recovered_at IS NULL", (spec.name,)).fetchone() is not None
 
 
-def resume_login(db):
+def resume_login(db, provider=DEFAULT_PROVIDER):
     """Explicit operator acknowledgement after correcting credentials; no secrets stored."""
+    spec = get_provider(provider)
     with db:
-        db.execute("UPDATE health_incidents SET blocked=0 WHERE category='login' AND scope='ucon'")
-        db.execute('UPDATE cloud_runtime SET failures=0,next_due=0 WHERE id=1')
+        db.execute("UPDATE health_incidents SET blocked=0 WHERE category='login' AND scope=?", (spec.name,))
+        db.execute('UPDATE cloud_runtime SET failures=0,next_due=0 WHERE provider=?', (spec.name,))
 
 
 def window(db, uid, now, *, automatic_days=90):
@@ -76,10 +88,12 @@ def photo_items(items, uid, begin, end, *, include_invalid_timestamps=False):
     return selected
 
 
-def evidence_state(db, uid):
-    start, last = db.execute('SELECT start_utc,last_end FROM cloud_cursors WHERE camera_uid=?', (uid,)).fetchone()
-    failures, due = db.execute('SELECT failures,next_due FROM cloud_runtime WHERE id=1').fetchone()
-    return dict(start_utc=start, last_end=last, failures=failures, next_due=due, login_blocked=login_blocked(db))
+def evidence_state(db, camera_key):
+    provider, _ = split_camera_key(camera_key)
+    start, last = db.execute('SELECT start_utc,last_end FROM cloud_cursors WHERE camera_uid=?', (camera_key,)).fetchone()
+    failures, due = db.execute('SELECT failures,next_due FROM cloud_runtime WHERE provider=?', (provider,)).fetchone()
+    return dict(start_utc=start, last_end=last, failures=failures, next_due=due,
+                login_blocked=login_blocked(db, provider))
 
 
 def evidence_events(db, uid, observed_ids):
@@ -93,9 +107,18 @@ def evidence_events(db, uid, observed_ids):
 
 
 class Intake:
-    def __init__(self, db, uids, *, discover, query, store, api_error, interval=60, emit=print,
-                 refresh_devices=None, on_devices=None, automatic_days=90, include_invalid_timestamps=False):
-        self.db, self.uids = db, tuple(uids)
+    def __init__(self, db, uids, *, discover, query=None, store=None, api_error,
+                 provider=DEFAULT_PROVIDER, interval=60, emit=print,
+                 refresh_devices=None, on_devices=None, automatic_days=90,
+                 include_invalid_timestamps=False):
+        self.provider = get_provider(provider).name
+        parsed = tuple(uids)
+        for key in parsed:
+            if split_camera_key(key)[0] != self.provider:
+                raise ValueError('Intake camera keys must match provider')
+        if self.provider == 'ucon' and (query is None or store is None):
+            raise ValueError('Ucon intake requires query and store callbacks')
+        self.db, self.uids = db, parsed
         self.discover, self.query, self.store = discover, query, store
         self.api_error, self.interval, self.emit = api_error, interval, emit
         self.session = None
@@ -106,22 +129,29 @@ class Intake:
         self.automatic_days = automatic_days
         self.include_invalid_timestamps = include_invalid_timestamps
 
+    @property
+    def ready_keys(self):
+        return self.ready_uids
+
     def backoff(self, now):
-        failures, = self.db.execute('SELECT failures FROM cloud_runtime WHERE id=1').fetchone()
+        failures, = self.db.execute('SELECT failures FROM cloud_runtime WHERE provider=?', (self.provider,)).fetchone()
         delay = min(900, self.interval * 2 ** min(failures + 1, 4))
         with self.db:
-            self.db.execute('UPDATE cloud_runtime SET failures=?,next_due=? WHERE id=1', (failures + 1, now + delay))
+            self.db.execute('UPDATE cloud_runtime SET failures=?,next_due=? WHERE provider=?',
+                            (failures + 1, now + delay, self.provider))
         return failures + 1, delay
 
     async def cycle(self, now):
         db = self.db
         self.ready_uids.clear()
-        if login_blocked(db):
-            self.emit('Login blocked (20005); correct credentials and explicitly resume. No cloud requests.')
+        if login_blocked(db, self.provider):
+            self.emit(f'{get_provider(self.provider).display_name} login blocked (20005); '
+                      f'correct credentials and explicitly resume --resume-login {self.provider}. No cloud requests.')
             return 'blocked'
-        prior_failures, due = db.execute('SELECT failures,next_due FROM cloud_runtime WHERE id=1').fetchone()
+        prior_failures, due = db.execute('SELECT failures,next_due FROM cloud_runtime WHERE provider=?',
+                                         (self.provider,)).fetchone()
         if now < due:
-            self.emit('Cloud retry not due; no cloud requests.')
+            self.emit(f'{get_provider(self.provider).display_name} cloud retry not due; no cloud requests.')
             return 'deferred'
         fresh_devices = False
         covered = set()
@@ -129,35 +159,38 @@ class Intake:
             if self.session is None:
                 self.session = await self.discover()
                 fresh_devices = True
-                observe(db, 'login', 'ucon', healthy=True, now=now)
-            headers, devices = self.session
+                observe(db, 'login', self.provider, healthy=True, now=now)
+            session_ref, devices = self.session
             if (not fresh_devices and self.refresh_devices is not None
                     and (self.last_refresh is None or now - self.last_refresh >= REFRESH_SECONDS)):
-                devices = await self.refresh_devices(headers)
-                self.session = (headers, devices)
+                devices = await self.refresh_devices(session_ref)
+                self.session = (session_ref, devices)
                 fresh_devices = True
             if not isinstance(devices, list):
                 raise self.api_error('device discovery: invalid list', stage='device discovery', diagnostic_kind='invalid_schema')
-            matches = {uid: [d for d in devices if isinstance(d, dict) and d.get('device_uid') == uid]
-                       for uid in self.uids}
-            selected = {uid: found[0] for uid, found in matches.items() if len(found) == 1}
+            auth_headers = session_ref.headers if hasattr(session_ref, 'headers') else session_ref
+            raw_by_key = {key: split_camera_key(key)[1] for key in self.uids}
+            matches = {key: [d for d in devices if isinstance(d, dict) and d.get('device_uid') == raw_uid]
+                       for key, raw_uid in raw_by_key.items()}
+            selected = {key: found[0] for key, found in matches.items() if len(found) == 1}
             if fresh_devices and selected:
-                record_history(db, selected, list(selected.values()), now)
+                record_history(db, list(selected), list(selected.values()), now)
             last_camera_error = None
-            for uid in self.uids:
+            for key in self.uids:
                 try:
-                    if uid not in selected:
+                    if key not in selected:
                         raise self.api_error('Configured camera missing or ambiguous', stage='device discovery',
                                              diagnostic_kind='camera_selection')
-                    if await self.poll_camera(headers, uid, now):
-                        covered.add(uid)
+                    if self.query is not None:
+                        if await self.poll_camera(auth_headers, key, raw_by_key[key], now):
+                            covered.add(key)
                 except self.api_error as exc:
                     if getattr(exc, 'http_status', None) == 401 or getattr(exc, 'stage', None) == 'login':
                         raise
                     last_camera_error = exc
                     self.emit(f'Camera cloud check failed; {cloud_fields(exc)} cursor retained.')
                     continue
-                self.ready_uids.add(uid)
+                self.ready_uids.add(key)
             if last_camera_error is not None and not self.ready_uids:
                 raise last_camera_error
         except self.api_error as exc:
@@ -165,49 +198,51 @@ class Intake:
             stage = getattr(exc, 'stage', None)
             code = getattr(exc, 'api_code', None)
             if stage == 'login':
-                observe(db, 'login', 'ucon', healthy=False, now=now, code=code, blocked=code == 20005)
+                observe(db, 'login', self.provider, healthy=False, now=now, code=code, blocked=code == 20005)
             else:
                 if stage == 'device discovery':
-                    observe(db, 'login', 'ucon', healthy=True, now=now)
+                    observe(db, 'login', self.provider, healthy=True, now=now)
                     self.session = None
-                observe(db, 'api', 'ucon', healthy=False, now=now, code=code)
+                observe(db, 'api', self.provider, healthy=False, now=now, code=code)
             if getattr(exc, 'http_status', None) in (401, 403):
                 self.session = None
             failures, delay = self.backoff(now)
-            blocked = login_blocked(db)
+            blocked = login_blocked(db, self.provider)
             stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat()
             action = 'manual_resume_required' if blocked else f'retry_in={delay}s'
-            self.emit(f'Cloud check failed; {cloud_fields(exc)} failures={failures} {action} utc={stamp}; cursor retained.')
+            self.emit(f'Cloud check failed; provider={self.provider} {cloud_fields(exc)} '
+                      f'failures={failures} {action} utc={stamp}; cursor retained.')
             return 'blocked' if blocked else 'error'
         if fresh_devices:
             if self.on_devices is not None:
-                matched = [device for uid, device in selected.items() if uid in self.ready_uids]
+                matched = [device for key, device in selected.items() if key in self.ready_uids]
                 self.on_devices(matched, now, covered)
             self.last_refresh = now
-        observe(db, 'api', 'ucon', healthy=last_camera_error is None, now=now,
+        observe(db, 'api', self.provider, healthy=last_camera_error is None, now=now,
                 code=getattr(last_camera_error, 'api_code', None))
         with db:
-            db.execute('UPDATE cloud_runtime SET failures=0,next_due=0 WHERE id=1')
+            db.execute('UPDATE cloud_runtime SET failures=0,next_due=0 WHERE provider=?', (self.provider,))
         if prior_failures:
             stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat()
-            self.emit(f'Cloud recovered; previous_failures={prior_failures} utc={stamp}; retry state cleared.')
+            self.emit(f'Cloud recovered; provider={self.provider} previous_failures={prior_failures} '
+                      f'utc={stamp}; retry state cleared.')
         return 'partial' if last_camera_error is not None else 'ok'
 
-    async def poll_camera(self, headers, uid, now):
-        begin, end = window(self.db, uid, now, automatic_days=self.automatic_days)
+    async def poll_camera(self, headers, key, raw_uid, now):
+        begin, end = window(self.db, key, now, automatic_days=self.automatic_days)
         if end <= begin:
             self.emit('Cloud intake baseline initialized; no elapsed interval yet.')
             return False
-        result = await self.query(headers, uid, begin, end)
-        items = photo_items(result['items'], uid, begin, end,
+        result = await self.query(headers, raw_uid, begin, end)
+        items = photo_items(result['items'], raw_uid, begin, end,
                             include_invalid_timestamps=self.include_invalid_timestamps)
-        added, known, rejected, pending = self.store(uid, items)
+        added, known, rejected, pending = self.store(key, items)
         if rejected:
             raise self.api_error('Cloud photo metadata rejected; cursor retained', stage='cloud event list',
                                  diagnostic_kind='metadata_rejected')
         # Store commits first. An interruption before cursor commit can safely replay.
         with self.db:
-            self.db.execute('UPDATE cloud_cursors SET last_end=? WHERE camera_uid=?', (end, uid))
+            self.db.execute('UPDATE cloud_cursors SET last_end=? WHERE camera_uid=?', (end, key))
         self.emit(f'Cloud intake: new={added}, known={known}, pending={pending}, window={end-begin}s')
         return end == now
 
@@ -216,7 +251,7 @@ async def run(args):
     require_startable(args.config, args.queue_db)
     import httpx
     from ucon_trailcam_smtp.camera_smtp import load_profiles
-    from ucon_trailcam_smtp.cloud_api import ApiError, discover_devices, list_cloud_events, list_devices
+    from ucon_trailcam_smtp.cloud_api import ApiError, list_cloud_events, list_devices, open_session
     from ucon_trailcam_smtp.event_queue import open_queue, ingest_events
     from ucon_trailcam_smtp.queue_download import batch_lock
     from ucon_trailcam_smtp.ucon_auth import read_credentials
@@ -225,65 +260,81 @@ async def run(args):
     if not profiles:
         raise ValueError('No enabled cameras')
     record_evidence = getattr(args, 'evidence', False)
-    if record_evidence and len(profiles) != 1:
-        raise ValueError('Evidence requires exactly one enabled test camera')
+    if record_evidence and (len(profiles) != 1 or profiles[0].provider != 'ucon'):
+        raise ValueError('Evidence requires exactly one enabled Ucon test camera')
     with args.config.open('rb') as source:
         retention = parse_retention(tomllib.load(source).get('retention'))
+    active_providers = tuple(prov for prov in PROVIDERS if any(p.provider == prov for p in profiles))
+    by_provider = {prov: [p for p in profiles if p.provider == prov] for prov in active_providers}
     with batch_lock(args.queue_db, create=True), ExitStack() as stack:
         require_startable(args.config, args.queue_db)
         db = stack.enter_context(closing(open_queue(args.queue_db)))
         from ucon_trailcam_smtp.route_state import check_bindings
         check_bindings(db, configured)
-        routes = {p.uid: p.selected() for p in profiles}
-        init_intake(db, [p.uid for p in profiles], int(time.time()))
+        routes = {p.queue_key: p.selected() for p in profiles}
+        init_intake(db, [p.queue_key for p in profiles], int(time.time()))
         init_telemetry(db)
-        if args.resume_login:
-            resume_login(db)
-        if not record_evidence and login_blocked(db):
-            print('Login blocked (20005); correct credentials and use --resume-login. No cloud requests.')
+        for prov in dict.fromkeys(args.resume_login or ()):
+            resume_login(db, prov)
+        if not record_evidence and all(login_blocked(db, prov) for prov in active_providers):
+            print('Login blocked (20005); correct credentials and use --resume-login <provider>. No cloud requests.')
             return 1
-        credentials = None if record_evidence else read_credentials(interactive=False)
 
-        def on_devices(devices, now, covered):
-            selected = {device['device_uid']: device for device in devices}
-            for p in profiles:
-                device = selected.get(p.uid)
-                if device is None:
-                    continue
-                photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
-                                    "AND json_extract(metadata_json,'$.type')=1", (p.uid, now)).fetchone()
-                status = record_snapshot(db, p.uid, device, now, enabled=p.inactivity_warning,
-                                         days=p.inactivity_days, photo_utc=photo,
-                                         coverage_end=now if p.uid in covered else None)
-                print(f'Camera {p.name}: cloud telemetry saved; inactivity={status}')
+        def make_on_devices(prov):
+            group = by_provider[prov]
+            def on_devices(devices, now, covered):
+                selected = {device['device_uid']: device for device in devices}
+                for p in group:
+                    device = selected.get(p.uid)
+                    if device is None:
+                        continue
+                    photo = None
+                    if prov == 'ucon':
+                        photo, = db.execute("SELECT MAX(et_utc) FROM events WHERE camera_uid=? AND et_utc<=? "
+                                            "AND json_extract(metadata_json,'$.type')=1", (p.queue_key, now)).fetchone()
+                    status = record_snapshot(db, p.queue_key, device, now, enabled=p.inactivity_warning,
+                                             days=p.inactivity_days, photo_utc=photo,
+                                             coverage_end=now if p.queue_key in covered else None)
+                    print(f'Camera {p.name}: cloud telemetry saved; inactivity={status}')
+            return on_devices
+
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             evidence = None
             observed_ids = None
+            intakes = {}
+            for prov in active_providers:
+                async def discover(p=prov):
+                    account, password = read_credentials(interactive=False, provider=p)
+                    return await open_session(client, account, password, provider=p)
 
-            async def discover():
-                nonlocal credentials
-                if credentials is None:
-                    credentials = read_credentials(interactive=False)
-                return await discover_devices(client, *credentials)
+                async def refresh(session, p=prov):
+                    return await list_devices(client, session.headers, provider=p, origin=session.api_origin)
 
-            async def query(headers, uid, begin, end):
-                if evidence is not None:
-                    evidence['request'] = dict(begin=begin, end=end, requested_utc=int(time.time()))
-                return await list_cloud_events(client, headers, uid, begin, end)
+                if prov == 'ucon':
+                    async def query(headers, raw_uid, begin, end):
+                        if evidence is not None:
+                            evidence['request'] = dict(begin=begin, end=end, requested_utc=int(time.time()))
+                        return await list_cloud_events(client, headers, raw_uid, begin, end)
 
-            def store(uid, items):
-                if evidence is None:
-                    return ingest_events(args.queue_db, uid, items, routes=routes[uid])
-                counts = ingest_events(args.queue_db, uid, items, routes=routes[uid], observed_ids=observed_ids)
-                new, known, rejected, pending = counts
-                evidence['counts'] = dict(new=new, known=known, rejected=rejected, pending=pending)
-                return counts
+                    def store(key, items):
+                        if evidence is None:
+                            return ingest_events(args.queue_db, key, items, routes=routes[key])
+                        counts = ingest_events(args.queue_db, key, items, routes=routes[key], observed_ids=observed_ids)
+                        new, known, rejected, pending = counts
+                        evidence['counts'] = dict(new=new, known=known, rejected=rejected, pending=pending)
+                        return counts
+                else:
+                    query = store = None
 
-            intake = Intake(db, [p.uid for p in profiles],
-                            discover=discover, query=query, store=store,
-                            api_error=ApiError, interval=args.interval,
-                            refresh_devices=lambda h: list_devices(client, h), on_devices=on_devices,
-                            automatic_days=retention.automatic_days, include_invalid_timestamps=record_evidence)
+                intakes[prov] = Intake(
+                    db, [p.queue_key for p in by_provider[prov]],
+                    provider=prov,
+                    discover=discover, query=query, store=store,
+                    api_error=ApiError, interval=args.interval,
+                    refresh_devices=refresh, on_devices=make_on_devices(prov),
+                    automatic_days=retention.automatic_days,
+                    include_invalid_timestamps=record_evidence and prov == 'ucon',
+                )
             results = []
             next_history_cleanup = 0
             for i in range(args.cycles):
@@ -291,27 +342,34 @@ async def run(args):
                     prune_history(db, int(time.time()), retention.telemetry_days, apply=True)
                     next_history_cleanup = time.monotonic() + 3600
                 now = int(time.time())
-                if record_evidence:
-                    observed_ids = []
-                    evidence = dict(cycle_utc=now, before=evidence_state(db, profiles[0].uid),
-                                    request=None, counts=None, events=[])
-                status = 'error'
-                try:
-                    status = await intake.cycle(now)
-                finally:
-                    if evidence is not None:
-                        outcome = 'baseline' if status == 'ok' and evidence['request'] is None else status
-                        if evidence['counts'] is not None:
-                            evidence['events'] = evidence_events(db, profiles[0].uid, observed_ids)
-                        evidence.update(status=outcome, finished_utc=int(time.time()),
-                                        after=evidence_state(db, profiles[0].uid))
-                        print('Cloud evidence: ' + json.dumps(evidence), flush=True)
-                results.append(status)
-                if status == 'blocked':
+                cycle_statuses = []
+                for prov in active_providers:
+                    if record_evidence and prov == 'ucon':
+                        observed_ids = []
+                        evidence = dict(cycle_utc=now, before=evidence_state(db, profiles[0].queue_key),
+                                        request=None, counts=None, events=[])
+                    status = 'error'
+                    try:
+                        status = await intakes[prov].cycle(now)
+                    except Exception as exc:
+                        print(f'Cloud intake stopped; provider={prov} {error_fields(exc)}.')
+                        status = 'error'
+                    finally:
+                        if evidence is not None and prov == 'ucon':
+                            outcome = 'baseline' if status == 'ok' and evidence['request'] is None else status
+                            if evidence['counts'] is not None:
+                                evidence['events'] = evidence_events(db, profiles[0].queue_key, observed_ids)
+                            evidence.update(status=outcome, finished_utc=int(time.time()),
+                                            after=evidence_state(db, profiles[0].queue_key))
+                            print('Cloud evidence: ' + json.dumps(evidence), flush=True)
+                    cycle_statuses.append(status)
+                results.extend(cycle_statuses)
+                if all(s == 'blocked' for s in cycle_statuses):
                     break
                 if i + 1 < args.cycles:
                     await asyncio.sleep(args.interval)
-            print(f'Cloud intake complete: successful={results.count("ok")}/{args.cycles}; no P4P or SMTP.')
+            expected = args.cycles * len(active_providers)
+            print(f'Cloud intake complete: successful={results.count("ok")}/{expected}; no P4P or SMTP.')
             return int(any(s != 'ok' for s in results))
 
 
@@ -322,7 +380,9 @@ def main():
     parser.add_argument('--cycles', type=int, default=1)
     parser.add_argument('--interval', type=int, default=60)
     parser.add_argument('--evidence', action='store_true', help='Emit sanitized poll evidence for one test camera')
-    parser.add_argument('--resume-login', action='store_true', help='Explicitly release persisted login block')
+    parser.add_argument('--resume-login', action='append', choices=PROVIDERS, default=None,
+                        metavar='{ucon,ubox}',
+                        help='Explicitly release persisted login block for ucon or ubox')
     args = parser.parse_args()
     if not 1 <= args.cycles <= 1000 or not 10 <= args.interval <= 900:
         parser.error('cycles 1–1000; interval 10–900 seconds')

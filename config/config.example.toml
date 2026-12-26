@@ -1,206 +1,282 @@
-# Ucon Trailcam SMTP — local configuration
-# Source checkout: copy to config.local.toml; installation: config/config.toml (mode 600).
-# Keep existing local configuration on updates; add new fields manually.
-# config.local.toml and .env are ignored by Git.
-# Store private passwords in .env, not in this file.
-# Create a separate [[cameras]] section for each camera.
-
-# IANA time zone for capture and signal observation times in photo emails.
 timezone = "Europe/Berlin"
 
 [logging]
-# Only opt-in local --log-file; systemd journal retention is independent.
-# Maximum size per new/actively written log file (1–100 MiB).
 max_mib = 5
-# Number of rotated files (0–20); reducing this removes excess known archives.
 backups = 5
-# Whole-file retention by last modification (1–3650 days).
 retention_days = 30
 
 [smtp_pacing]
-# Global minimum seconds between image and alarm SMTP attempts (1–3600).
-# No daily limit; persisted in the queue. A service cycle may delay further.
 interval_seconds = 30
 
 [download]
-# Maximum remote originals per historical export (1–100).
-# Native automatic downloads use one original per camera per cycle.
-# Start with the validated conservative default; large batches are unverified.
 batch_limit = 3
 
-[[cameras]]
-# Unique local alias: 1–64 ASCII letters, digits, hyphens or underscores.
-name = "testkamera"
+[download_retry]
+initial_minutes = 5
+max_minutes = 360
 
-# Stable device UID from Ucon or the local event database (not an app index).
-uid = "REPLACE_WITH_CAMERA_UID"
+[retention]
+automatic_days = 90
+sent_image_hours = 24
+metadata_days = 90
+delivery_receipt_days = 90
+incomplete_days = 7
+telemetry_days = 90
 
-# true = enabled for SMTP, configured cloud/SD probes and service processing.
-# false = exclude from configured selection and delivery.
-# The legacy diagnostic --index selection is separate.
-enabled = true
-
-# Optional inactivity warning; disabled by default.
-# Uses latest_active_utc, with conservative photo-event fallback when unavailable.
-inactivity_warning = false
-# Threshold in days (1–365, default 7); no extra P4P connection.
-inactivity_days = 7
-
-# Required for every enabled DL04. Confirm the actual camera clock zone
-# at capture before use. The email time zone above is independent.
-[cameras.download]
-reader = "native"
-camera_timezone = "Europe/Berlin"
-# batch_limit = 3
-
-# Optional strip below the full photo on email copies, including history --send.
-# The battery comes from the photo event. The antenna shows the latest raw
-# device signal code. See the mail body for the signal observation time.
-# The stored original and historical export stay unchanged.
-[cameras.image_footer]
-enabled = false
-# Optional IANA override. Otherwise use camera_timezone, then the global timezone.
-# timezone = "UTC"
-
-# Optional video-to-JPEG fallback settings for video-only cameras (e.g. UBox).
-# Unused for DL04 original photos. Defaults shown below.
-# [cameras.video_jpeg]
-# max_panels = 2          # 1-3 frames stacked vertically (2 recommended for Revierwelt)
-# separator_px = 4        # 2-4 px black separator between stacked panels
-# min_score = 0.003       # motion coherence threshold (0.0-1.0)
-# secondary_min_ratio = 0.25  # minimum score ratio for additional panels (0.0-1.0)
-# min_separation_s = 2.0  # minimum seconds between selected panels (0.0-60.0)
-# warmup_frames = 2       # initial frames skipped for motion scoring (0-30)
-# initial_quality = 85    # starting JPEG quality (1-95)
-# min_quality = 35        # lowest JPEG quality for MIME budget stepdown (1-initial_quality)
-# quality_step = 8        # JPEG quality stepdown increment (1-30)
-# target_mime_bytes = 7340032  # target serialized MIME size in bytes (7 MiB)
-
-# Use a named block even for one destination. Each enabled camera needs
-# an enabled route. Disabling pauses open work until reactivation or expiry.
-# Use a new name to change the mailbox. Disabled addresses also count.
-[[cameras.smtp_routes]]
-name = "archiv"
-enabled = true
-# SMTP hostname or IP address, without a URL scheme.
-host = "smtp.example.invalid"
-
-# TCP port (1–65535); defaults by security: none 25, starttls 587, tls 465.
-port = 587
-
-# Encryption: starttls (default), tls (implicit TLS), none (explicitly unencrypted).
-# Private SMTP credentials require certificate-verified TLS or STARTTLS.
-# No automatic fallback to unencrypted SMTP.
-security = "starttls"
-
-# Sender address: exactly one bare email address.
-from = "sender@example.invalid"
-
-# Recipient address: exactly one bare email address; unique per camera ignoring case.
-to = "recipient@example.invalid"
-
-# SMTP username; leave empty or omit when authentication is not required.
-username = "sender@example.invalid"
-
-# Password key in .env (or existing process environment).
-# Cameras may share a key. Omit when authentication is not required.
-password_env = "SMTP_PASSWORD"
-
-# Optional literal-password exception: only the public password "mail" for
-# smtp.revierwelt.de and an @revierwelt.de recipient. Omit password_env then.
-# Explicit unencrypted authentication also requires the published account cam@revierwelt.de.
-# password = "mail"
-
-# Full serialized SMTP message in bytes, including headers, body and encoded attachments.
-# The default is 10 MiB (10485760 bytes). Set a positive integer to override it.
-# A lower limit advertised by the SMTP server also applies.
-# max_message_bytes = 10485760
-
-# single (default): one image per email; required for Revierwelt.
-# grouped: multiple images from the same camera per email.
-mode = "single"
-
-# Maximum originals per delivery batch (1–10, default 3), not a download limit.
-limit = 3
-
-# Optional second destination. Uncomment the entire block only after setting
-# a unique device mailbox. This public account uses unencrypted SMTP.
-# [[cameras.smtp_routes]]
-# name = "revierwelt"
-# enabled = true
-# host = "smtp.revierwelt.de"
-# port = 5025
-# security = "none"
-# from = "cam@revierwelt.de"
-# to = "REPLACE_WITH_DEVICE@revierwelt.de"
-# username = "cam@revierwelt.de"
-# password = "mail"
-# mode = "single"
-# limit = 1
-# image_footer = { enabled = true }
-
-# For another camera, copy the complete [[cameras]] block including [[cameras.smtp_routes]],
-# set a unique alias and UID, and configure its delivery parameters.
-# Never put actual credentials or device UIDs in this public template.
-
-# Optional global alert channel, independent of image-delivery SMTP profiles.
 [alerts]
-# true = enable alerts; false = no alert emails (default).
 enabled = false
-# Login failure duration in minutes (1–10080, default 15).
 login_minutes = 15
-# Cloud API failure duration in minutes (1–10080, default 30).
 api_minutes = 30
-# Repeated original-download failures for a known cloud event, in hours
-# (1–720, default 24). No additional active reachability checks.
-# Absence of images alone does not constitute a download failure.
 camera_hours = 24
-# Minimum interval between successful alerts for the same incident, in hours (1–720).
 repeat_hours = 24
-# Minimum delay after failed alert delivery, in minutes (1–10080).
 retry_minutes = 60
-# true = send recovery notice after a successful check of a reported incident.
 recovery = true
 
 [alerts.smtp]
-# Independent SMTP server for failure reports, preferably separate from image delivery.
 host = "smtp.example.invalid"
-# TCP port (1–65535); default 587 for STARTTLS or 465 for implicit TLS.
 port = 587
-# starttls or tls; encrypted SMTP is mandatory for alerts.
 security = "starttls"
-# Sender address (exactly one bare email address).
 from = "alerts@example.invalid"
-# Private alert recipient (exactly one address; not a Revierwelt recipient).
 to = "admin@example.invalid"
-# SMTP username; omit both following fields when authentication is not required.
 username = "alerts@example.invalid"
-# Reference to the private password key in .env.
 password_env = "ALERT_SMTP_PASSWORD"
 
-# Retry intervals for pending original downloads (optional).
-# Applies to explicit --retry-due tests and continuous service processing.
-[download_retry]
-# Initial delay after a failed download, in minutes (1–1440).
-initial_minutes = 5
-# Maximum exponential backoff, in minutes (initial_minutes–1440).
-max_minutes = 360
+# Example 1: Ucon single-route starter (enabled)
+[[cameras]]
+name = "ucon-camera-1"
+provider = "ucon"
+uid = "REPLACE_WITH_CAMERA_UID"
+enabled = true
+inactivity_warning = false
+inactivity_days = 7
 
-# Local accepted original cleanup at service startup and hourly in --send mode.
-# Manual inspection/preview never deletes without --apply or explicit --cleanup.
-[retention]
-# Maximum capture age for automatic event queries, downloads and SMTP (1–3650 days).
-# A new queue still starts at installation time, not this far in the past.
-automatic_days = 90
-# Hours since confirmed SMTP acceptance (1–87600, default 24).
-sent_image_hours = 24
-# Existing explicit legacy enabled=false / days settings are respected.
-# Expired definitely unsent events use automatic_days; uncertain events are retained.
-# Detailed metadata from capture, and detailed delivery receipts from SMTP acceptance.
-metadata_days = 90
-delivery_receipt_days = 90
-# Minimal known-delivery marker survives while automatic eligibility or metadata requires it.
-# Uncommitted registered download attempts: days since creation and last file activity.
-incomplete_days = 7
-# Fresh cloud telemetry observations, days since observation (1–3650).
-telemetry_days = 90
+[cameras.download]
+reader = "native"
+camera_timezone = "Europe/Berlin"
+
+[cameras.image_footer]
+enabled = false
+
+[[cameras.smtp_routes]]
+name = "archiv"
+enabled = true
+host = "smtp.example.invalid"
+port = 587
+security = "starttls"
+from = "sender@example.invalid"
+to = "recipient@example.invalid"
+username = "sender@example.invalid"
+password_env = "SMTP_PASSWORD"
+mode = "single"
+limit = 3
+
+# Example 2: Ucon dual-route archive + Revierwelt (disabled template)
+[[cameras]]
+name = "ucon-camera-2"
+provider = "ucon"
+uid = "REPLACE_WITH_SECOND_UCON_UID"
+enabled = false
+inactivity_warning = true
+inactivity_days = 7
+
+[cameras.download]
+reader = "native"
+camera_timezone = "Europe/Berlin"
+
+[cameras.image_footer]
+enabled = false
+
+[[cameras.smtp_routes]]
+name = "archiv"
+enabled = true
+host = "smtp.example.invalid"
+port = 587
+security = "starttls"
+from = "sender@example.invalid"
+to = "archive@example.invalid"
+username = "sender@example.invalid"
+password_env = "SMTP_PASSWORD"
+mode = "single"
+limit = 3
+
+[[cameras.smtp_routes]]
+name = "revierwelt"
+enabled = true
+host = "smtp.revierwelt.de"
+port = 5025
+security = "none"
+from = "cam@revierwelt.de"
+to = "REPLACE_WITH_UCON_DEVICE@revierwelt.de"
+username = "cam@revierwelt.de"
+password = "mail"
+mode = "single"
+limit = 1
+image_footer = { enabled = true }
+
+# Example 3: UBox dual-route archive + Revierwelt with video_jpeg (disabled template)
+[[cameras]]
+name = "ubox-camera-1"
+provider = "ubox"
+uid = "REPLACE_WITH_UBOX_UID"
+enabled = false
+inactivity_warning = false
+inactivity_days = 7
+
+[cameras.download]
+reader = "native"
+camera_timezone = "Europe/Berlin"
+
+[cameras.image_footer]
+enabled = false
+
+[cameras.video_jpeg]
+max_panels = 2
+separator_px = 4
+min_score = 0.003
+secondary_min_ratio = 0.25
+min_separation_s = 2.0
+warmup_frames = 2
+initial_quality = 85
+min_quality = 35
+quality_step = 8
+target_mime_bytes = 7340032
+
+[[cameras.smtp_routes]]
+name = "archiv"
+enabled = true
+host = "smtp.example.invalid"
+port = 587
+security = "starttls"
+from = "sender@example.invalid"
+to = "ubox-archive@example.invalid"
+username = "sender@example.invalid"
+password_env = "SMTP_PASSWORD"
+mode = "single"
+limit = 3
+
+[[cameras.smtp_routes]]
+name = "revierwelt"
+enabled = true
+host = "smtp.revierwelt.de"
+port = 5025
+security = "none"
+from = "cam@revierwelt.de"
+to = "REPLACE_WITH_UBOX_DEVICE@revierwelt.de"
+username = "cam@revierwelt.de"
+password = "mail"
+mode = "single"
+limit = 1
+image_footer = { enabled = true }
+
+# ============================================================================
+# Reference: Configuration Options
+# ============================================================================
+# Setup and secret separation:
+# - Source checkout: copy to config.local.toml (ignored by Git).
+# - Installed target: copy to config/config.toml (mode 600).
+# - Store account and SMTP passwords only in .env / config/.env (mode 400/600),
+#   never in this TOML file. Keep existing local files on updates.
+# - Use exclusively synthetic placeholders in public templates; never commit
+#   real device UIDs, camera names, accounts, passwords, or private addresses.
+#
+# Top-level keys:
+# - timezone: valid IANA time zone name (default "Europe/Berlin") for capture
+#   and signal observation timestamps in photo emails.
+#
+# [logging] (opt-in --log-file only; systemd journal retention is separate):
+# - max_mib: integer 1-100 (default 5), max size per active log file.
+# - backups: integer 0-20 (default 5), rotated archive count.
+# - retention_days: integer 1-3650 (default 30), whole-file age limit.
+#
+# [smtp_pacing]:
+# - interval_seconds: integer 1-3600 (default 30), shared minimum seconds
+#   between image and alarm SMTP attempts (persisted in SQLite).
+#
+# [download]:
+# - batch_limit: integer 1-100 (default 3), maximum remote originals per
+#   historical export. Automatic DL04 downloads read one original per camera
+#   per cycle.
+#
+# [download_retry]:
+# - initial_minutes: integer 1-1440 (default 5), first retry delay.
+# - max_minutes: integer initial_minutes-1440 (default 360), max backoff cap.
+#
+# [retention]:
+# - automatic_days: integer 1-3650 (default 90), capture age horizon for
+#   automatic event queries, downloads, SMTP, and expired unsent cleanup.
+# - sent_image_hours: integer 1-87600 (default 24), hours after confirmed SMTP
+#   acceptance before accepted local image cleanup.
+# - metadata_days: integer 1-3650 (default 90), detailed event metadata horizon.
+# - delivery_receipt_days: integer 1-3650 (default 90), detailed delivery
+#   receipt horizon after SMTP acceptance.
+# - incomplete_days: integer 1-3650 (default 7), uncommitted download attempts.
+# - telemetry_days: integer 1-3650 (default 90), cloud telemetry history age.
+# - Legacy retention enabled=false / days settings remain supported if present.
+#
+# [alerts] and [alerts.smtp]:
+# - enabled: boolean (default false); true enables failure/recovery email alerts.
+# - login_minutes: integer 1-10080 (default 15), login failure threshold.
+# - api_minutes: integer 1-10080 (default 30), cloud API failure threshold.
+# - camera_hours: integer 1-720 (default 24), repeated download failure horizon.
+# - repeat_hours: integer 1-720 (default 24), minimum repeat interval.
+# - retry_minutes: integer 1-10080 (default 60), retry delay after unsent alert.
+# - recovery: boolean (default true), send recovery notice on next healthy check.
+# - [alerts.smtp] requires encrypted SMTP (security = "starttls" or "tls"),
+#   default port 587 (starttls) or 465 (tls), one bare sender/recipient address,
+#   no Revierwelt destination, and optional username + password_env pair.
+#
+# [[cameras]] (every block is validated, including enabled = false):
+# - name: globally unique alias, 1-64 ASCII chars [A-Za-z0-9_-].
+# - provider: mandatory "ucon" or "ubox" (no silent default).
+#   Use "ucon" for Ucon DL04 photo cameras (requires UCON_ACCOUNT/UCON_PASSWORD).
+#   Use "ubox" for UBox cameras (requires UBOX_ACCOUNT/UBOX_PASSWORD when enabled).
+#   In Phase 2, enabled UBox cameras support cloud telemetry, inactivity alerts,
+#   and manual video-jpeg queue delivery; automatic UBox clip download is Phase 3.
+# - uid: stable raw device UID from `devices`; unique per (provider, uid).
+#   The same raw UID is allowed under ucon and ubox with distinct name aliases.
+# - enabled: boolean (default true); disabled templates stay validated on load.
+# - inactivity_warning: boolean (default false); uses latest_active_utc with
+#   conservative photo-event fallback when unavailable on Ucon.
+# - inactivity_days: integer 1-365 (default 7).
+#
+# [cameras.download]:
+# - reader: "native" required for enabled Ucon DL04 cameras.
+# - camera_timezone: valid IANA time zone name matching the camera clock.
+# - batch_limit: optional integer 1-100 overriding global [download].batch_limit.
+#
+# [cameras.image_footer]:
+# - enabled: boolean (default false); appends status strip to email copies only.
+# - timezone: optional IANA override (falls back to camera_timezone, then timezone).
+#
+# [cameras.video_jpeg] (used by video-jpeg for video-derived JPEGs; defaults shown):
+# - max_panels: integer 1-3 (default 2).
+# - separator_px: integer 2-4 (default 4).
+# - min_score: float 0.0-1.0 (default 0.003).
+# - secondary_min_ratio: float 0.0-1.0 (default 0.25).
+# - min_separation_s: float 0.0-60.0 (default 2.0).
+# - warmup_frames: integer 0-30 (default 2).
+# - initial_quality: integer 1-95 (default 85).
+# - min_quality: integer 1-initial_quality (default 35).
+# - quality_step: integer 1-30 (default 8).
+# - target_mime_bytes: integer >= 1024 (default 7340032, 7 MiB).
+#
+# [[cameras.smtp_routes]] (at least one enabled route per enabled camera):
+# - name: unique route name per camera, 1-64 ASCII chars [A-Za-z0-9_-].
+#   Use a new route name to change a recipient mailbox; disabled routes retain
+#   their address bindings in SQLite.
+# - enabled: boolean (default true).
+# - host: SMTP hostname or IP address without URL scheme.
+# - port: integer 1-65535 (defaults: none=25, starttls=587, tls=465).
+# - security: "starttls" (default), "tls", or "none" (explicitly unencrypted).
+#   Private SMTP credentials require certificate-verified TLS or STARTTLS.
+# - from / to: exactly one bare email address each; recipients must be unique
+#   per camera (case-insensitive) and @revierwelt.de recipients must be globally
+#   unique across all cameras (including disabled blocks).
+# - username / password_env: optional auth pair referencing a key in .env.
+# - password: literal exception allowed ONLY as password = "mail" for
+#   smtp.revierwelt.de with an @revierwelt.de recipient (and username =
+#   "cam@revierwelt.de" when security = "none"); omit password_env then.
+# - max_message_bytes: optional positive integer (default 10485760, 10 MiB).
+# - mode: "single" (default, required for Revierwelt) or "grouped".
+# - limit: integer 1-10 (default 3), max originals per delivery batch.
+# - image_footer: optional per-route override table, e.g. { enabled = true }.

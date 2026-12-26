@@ -20,6 +20,7 @@ from PIL import Image
 from ucon_trailcam_smtp import trailcam_service
 from ucon_trailcam_smtp.camera_smtp import load_profiles, route_batch
 from ucon_trailcam_smtp.camera_telemetry import camera_observation
+from ucon_trailcam_smtp.cloud_api import ProviderSession
 from ucon_trailcam_smtp.cloud_image import validate_original
 from ucon_trailcam_smtp.cloud_intake import init_intake
 from ucon_trailcam_smtp.event_queue import ingest_events, open_queue
@@ -34,6 +35,7 @@ from ucon_trailcam_smtp.smtp_size import effective_limit, message_bytes
 START = 1_796_889_600
 TIMEZONE = 'America/New_York'
 UID = 'synthetic-dl04'
+KEY = f'ucon:{UID}'
 DEVICE = {'device_uid': UID, 'device_name': 'Wiese Süd', 'dynamic_info': {'signal': 3}}
 ITEMS = ('E2', 'E3', 'E4')
 GROUPS = (ITEMS[:2], ITEMS[2:])
@@ -59,21 +61,21 @@ class GroupedDispatchTests(unittest.TestCase):
         self.digests = {}
         self.write_config()
         with closing(open_queue(self.queue)) as db:
-            init_intake(db, [UID], START - 120)
+            init_intake(db, [KEY], START - 120)
         for index, item in enumerate(ITEMS):
             stamp = START - 90 + index * 10
-            ingest_events(self.queue, UID, [dict(uid=UID, itemid=item, et_utc=stamp, type=1)],
+            ingest_events(self.queue, KEY, [dict(uid=UID, itemid=item, et_utc=stamp, type=1)],
                           routes=load_profiles(self.config)[0].selected())
             original = self.media / f'{item}.jpg'
             pixels = random.Random(4200 + index).randbytes(128 * 96 * 3)
             Image.frombytes('RGB', (128, 96), pixels).save(original, 'JPEG', quality=85)
             details = digest_file(original, validate_original)
             self.digests[item] = details[0]
-            record_download(self.queue, UID, item, stamp, stamp, original, details)
+            record_download(self.queue, KEY, item, stamp, stamp, original, details)
 
         with closing(self.read_queue()) as db:
             profile, = load_profiles(self.config)[0].selected()
-            rows = ready_rows(db, START - 120, START + 1, 4, camera_uid=UID)
+            rows = ready_rows(db, START - 120, START + 1, 4, camera_uid=KEY)
             self.assertEqual(tuple(row[1] for row in rows), ITEMS)
             self.prepared = [(row, prepare(row, load_original, self.build, profile.sender,
                                            profile.recipient, camera_name=profile.name,
@@ -95,6 +97,7 @@ enabled = false
 interval_seconds = 30
 [[cameras]]
 name = "dl04"
+provider = "ucon"
 uid = "synthetic-dl04"
 [cameras.download]
 reader = "native"
@@ -166,7 +169,7 @@ limit = 3
         with (redirect_stdout(stdout),
               patch('time.time', lambda: self.now),
               patch.object(trailcam_service, 'Pacer', partial(Pacer, clock=lambda: self.now * NANOSECONDS)),
-              patch('ucon_trailcam_smtp.cloud_api.discover_devices', return_value=({}, [DEVICE])),
+              patch('ucon_trailcam_smtp.cloud_api.open_session', return_value=(ProviderSession('ucon', {}, 'https://portal-uni-acc.ubiam.com'), [DEVICE])),
               patch('ucon_trailcam_smtp.cloud_api.list_cloud_events', side_effect=list_events),
               patch('ucon_trailcam_smtp.ucon_auth.read_credentials', return_value=('fixture', 'fixture')),
               patch('ucon_trailcam_smtp.camera_smtp.read_secret_values', return_value={}),
@@ -288,8 +291,8 @@ limit = 3
         profile, = load_profiles(self.config)[0].selected()
         with closing(self.read_queue()) as db, patch('time.time', lambda: self.now):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM delivery_routes').fetchone(), (0,))
-            self.assertEqual(effective_limit(db, UID, profile.route(), profile.max_message_bytes), self.cap)
-            self.assertEqual(effective_limit(db, UID, profile.route(), self.cap - 1), self.cap - 1)
+            self.assertEqual(effective_limit(db, KEY, profile.route(), profile.max_message_bytes), self.cap)
+            self.assertEqual(effective_limit(db, KEY, profile.route(), self.cap - 1), self.cap - 1)
             self.assertIsNone(db.execute('SELECT 1 FROM smtp_retries').fetchone())
         self.now = START + 30
         self.assert_worker_succeeds()
